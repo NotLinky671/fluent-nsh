@@ -593,14 +593,95 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - 高对比度预览在独立 `#202020` 底色上确认静止青色、悬停白色、按下黄色、禁用灰色，四态均透出底色。[高对比度预览](../target/windows-hyperlink-review-fix/contrast.png) · [浅色](../target/windows-hyperlink-review-fix/light.png) · [深色](../target/windows-hyperlink-review-fix/dark.png)
 - 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、showcase 测试、Rustdoc 与 Gallery 编译检查通过。工程 Gallery 未构建或启动。真实 Windows 高对比度主题、其他 DPI、macOS 和浏览器实际启动未复验。
 
+### 2026-12-05 RepeatButton
+
+基准为 `6448fd9` 加工作树里的 RepeatButton，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方 [RepeatButton](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton?view=windows-app-sdk-2.0)、[Delay](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton.delay?view=windows-app-sdk-2.0) 与 [Interval](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton.interval?view=windows-app-sdk-2.0) 的默认值 250 毫秒。
+
+- **角色与盒**。四个按钮在 UI Automation 里都是 `Button`，盒高 32 DIP（±1），与 `fluent_button` 的 Default 外观一致。[浅色](../target/windows-repeat-button/light.png) · [深色](../target/windows-repeat-button/dark.png)
+- **默认节奏**。按下帧即计数 1，此后采样序列 `(0.05, 1) … (0.25, 1) (0.31, 2) … (0.79, 4) … (1.06, 5) (1.21, 5)`：第二次激活出现在按下后约 0.31 s，间隔稳定在约 0.25 s，1.2 s 内共 5 次。官网示例的 500／100 节奏在 1.2 s 内 8 次。
+- **一处按测量修正的实现**。首轮实现把 `Interval` 直接在 `Delay` 回调里起表，实测第二次激活落在 0.53 s，比 `Delay` 晚一整拍——因为 `set_interval` 的第一次触发在一个间隔之后。改成到点先激活一次再切 `Interval` 后，第二次激活回到 0.31 s，间隔仍为 0.25 s。
+- **停止**。松开后计数冻结；按住 0.6 s 后把指针移出按钮，计数同样冻结；勾选禁用后按住不计数。
+- **键盘**。点击按钮后焦点在按钮上，按住 Space 的计数由 1 升到 4（第一次立即触发，随后约每 250 ms 一次），松开停止；系统按键自动重复不重启计时器。基类 `ButtonElement` 本身不提供键盘方法，监听挂在外层包装视图上，靠键事件冒泡生效。
+- **破坏证据**。删 `on_press_down` 的 `start()` → `holding the button 80 ms reported 0 presses, not 1`；删 `on_press_up` 的 `stop()` → `the second press arrived at 0.05 s`（泄漏的计时器污染了下一个按住用例的基线，探针在更早的断言处就报错）；`REPEAT_INTERVAL_MS` 改 1000 → `holding 1.2 s reported 2 presses, fewer than 4`；删键盘的 `key_start()` → `holding Space reported 1 presses, the same 1 as before it`；去掉 `Delay` 节拍上的那次激活 → `the second press arrived at 0.59 s`。五条全部在旧行为上失败。
+- **回归**。独立 `repeat_button` 探针浅色三轮、深色一轮全部通过。
+- **边界**。探针用 `WM_LBUTTONDOWN`／`WM_MOUSEMOVE` 注入，未用真实指点设备或触控；"移出后移回不恢复重复"未覆盖；macOS 与 Linux 未实测；高对比度沿用 Button 规则，没有单独取样。
+
+### 2026-12-05 RepeatButton 审核修复
+
+基准为 `9bb809b` 加工作树修复。Windows x64 10.0.26200、150% DPI、NSH 0.7.2。用 `cargo build --locked --offline -p fluent-nsh-showcase` 分别构建 `--bin repeat_button` 和 `--bin button`；未构建或启动工程 Gallery。
+
+- [RepeatButton 探针](../scripts/windows/smoke_repeat_button.py)浅色、深色和高对比度预览全部通过。默认节奏保持按下即报，之后约每 250 ms 重复；500／100 毫秒的实例在 1.2 s 内报告 8–9 次。真实桌面指针从边界内侧约 2 DIP 移到外侧约 2 DIP 后停止、移回不续播；按钮内移动 12 DIP 不打断。
+- Windows 键盘消息覆盖 Space／Enter 的按住与松开、系统按键自动重复、Tab 失焦与重新聚焦，以及两个激活键交替按下时的归属。用 UIA Toggle 在不点击、不主动移焦的情况下禁用；指针、键盘原长按均停止，且重新启用或收到自动重复消息不补触发。UIA Invoke 在启用时仅回调一次，在禁用时不触发。
+- 浅色和深色以填充取样确认指针与 Space 按下反馈；高对比度预览以黑底上的黄字取样确认。针对普通 Button 的[独立探针](../scripts/windows/smoke_button_specimen.py)也通过，覆盖 Default／Accent／Subtle、配色、交互、过渡和响应式名称。
+- 用同一探针对旧版 `9bb809b` 单独运行六项负对照。旧版在越界、运行中禁用、Tab 失焦时继续计数，Invoke 不计数，第二个键抢占后另计一次，Space 长按时不显示按下反馈。[负对照输出](../target/repeat-button-fix/old-results.txt)
+- 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、库 Rustdoc（`-D warnings`）与差异空白检查通过。未使用真实系统高对比度主题，未实测其他 DPI、macOS、Linux、物理触控／笔设备。
+
+### 2026-12-05 ToggleButton
+
+基准为 `6448fd9` 加工作树里的 ToggleButton，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2。对照官方[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/winui3/release/1.5-stable/controls/dev/CommonStyles/ToggleButton_themeresources.xaml)与[控件实现](https://github.com/microsoft/microsoft-ui-xaml/blob/winui3/release/1.5-stable/dxaml/xcp/dxaml/lib/ToggleButton_Partial.cpp)。新增 `fluent_toggle_button`、`fluent_toggle_button_with`、`fluent_toggle_icon_button`，建立在 NSH 的 `Toggle` 之上。
+
+- **角色与盒**。六个用例在 UI Automation 里都是 `ControlType.Button` 且各自唯一；`Bold`、`Italic`、`Underline`、`Pin to top` 的 `ToggleState` 为 Off/On，两个禁用项为 Off/On 且 `enabled == false`；盒高 32 DIP（±1）。
+- **取值**。浅色未选中静止 251、悬停 246、按下 245，选中 (0,103,192)、(24,117,197)、(49,131,203)；按下字色 (93,93,93)（未选中）与 (193,218,239)（选中）。深色未选中 45／50／39，选中 (76,194,255)、(72,178,233)、(67,162,210)，按下字色 (33,81,105)。高对比度预览未选中黑底白字、选中 `Highlight` 黄底黑字、悬停的选中项反转为白底黑字。[浅色](../target/windows-toggle-button/light.png) · [深色](../target/windows-toggle-button/dark.png) · [高对比度预览](../target/windows-toggle-button/contrast.png) · [减少动效](../target/windows-toggle-button/reduced-motion.png)
+- **初版动效**。探针检查了悬停时的填充中间帧与减少动效时的瞬切，未采集实际切换的中间帧。初版描边随填充过渡的问题已在下方修复。
+- **交互**。`Bold` 点击后读回 `Bold: on`、再点回 `off`；`Pin to top` 走 on → off → on；按下后把指针移出到客户区左上再松开，状态不变；Tab 到 `Underline` 后 `Space` 切换为 on、`Enter` 切回 off；点击两个禁用项状态不变；勾选 `Disable Pin to top` 后该开关 `enabled == false` 且已选状态保留，取消勾选后恢复可切；对 `Italic` 调用 UI Automation `Toggle()` 后读回 `Italic: on`，再切回 `Italic: off`。
+- **回归**。`cargo fmt --all`、workspace Clippy（`--all-targets`，0 条警告）、20 项库测试、Rustdoc（`-D warnings`）、`cargo build -p fluent-nsh-showcase --bin toggle_button` 与独立 `toggle_button` 探针四轮（浅色、深色、高对比度预览、减少动效）通过。工程 Gallery 未构建或启动。
+
+#### ToggleButton 双向切换动画复验
+
+基准 `6448fd9` 加未提交的 ToggleButton 实现与动效修改。Windows x64 10.0.26200、150% DPI、Segoe UI、NSH 0.7.2，rustc 1.98.0。用已安装的官方 WinUI Gallery 3.0.4.0 比对浅色文本 ToggleButton，按住鼠标至按下色稳定后在按钮内松开。源码对照 [ToggleButton 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/6218d50ca186b6bbdd84c483be0845f7f4f11bfc/controls/dev/CommonStyles/ToggleButton_themeresources.xaml#L180-L304)及[合成过渡实现](https://github.com/microsoft/microsoft-ui-xaml/blob/6218d50ca186b6bbdd84c483be0845f7f4f11bfc/dxaml/xcp/components/comptree/SharedTransitionAnimations.cpp#L100-L139)：只过渡背景颜色；描边与填充范围随状态即时更新。鼠标仍在按钮内时，释放的目标色是新状态的悬停色。
+
+取消选中时，官方采到内部 `(49,131,202)` 保持蓝色、描边已回到浅灰 `(229,229,229)`；之后内部经过中间色，描边不动。[官方逐帧取样](../target/toggle-official.json)。旧本地程序在同帧采到内部 `(144,186,223)`、描边 `(157,190,219)`，新探针报 `border cross-faded`。修复后，浅色内部从 `(49,131,203)` 经 `(143,186,223)` 到 `(246,246,246)` 时，描边已经稳定为 `(222,222,222)`。这是同一窗口内的采样对照；两端描边值差异来自描边实现及取样位置，输入到采集的时间不能直接用来测量过渡时长。
+
+`cargo test -p fluent-nsh --lib`（20 项）、`cargo build -p fluent-nsh-showcase --bin toggle_button`、目标 Clippy（`-D warnings`）、`cargo fmt --all --check`、`git diff --check`，以及 [Windows 独立探针](../scripts/windows/smoke_toggle_button_specimen.py)均通过。探针在浅色和深色下捕获两个切换方向的中间帧并检查取消选中的描边瞬切；减少动效轮两个方向都只有起、终颜色，高对比度轮验证静止颜色。[浅色](../target/windows-toggle-button-motion/light.png) · [深色](../target/windows-toggle-button-motion/dark.png)。无公开 API 变更；工程 Gallery 未构建或启动，macOS 未复验，未断言和 WinUI 每帧的颜色完全相同。
+- **边界**。未加像素基线；未复验真实系统高对比度与减少动效开关、其它 DPI 和 macOS；强调色固定为 Windows 默认值，未跟系统 `AccentPalette` 联动；不支持 WinUI 的第三态 indeterminate。
+
+#### ToggleButton 审核回归
+
+基准为 `2f0adf4` 加本次修复，Windows x64、150% DPI、NSH 0.7.2、rustc 1.98.0。独立探针分别向聚焦的图标按钮发送 Space、Enter 的按下、重复按下和松键，核对 `ToggleState` 与应用回调计数：前两阶段不变，每次松键只产生一次切换；按住 Space 离开并重新进入焦点后再释放不切换。给原生 `ToggleGroup` 动态禁用时，已选子钮保留 On 且忽略点击，填充与直接禁用的已选按钮一致，外缘不再绘制填充或描边；恢复后可再次切换。
+
+高对比度预览采到选中悬停填充和侧边同为 `(255,255,255)`，按下同为 `(0,0,0)`。预览下 ButtonFace 和 HighlightText 都是黑色，库测试使用不同的值单独锁定这两个令牌，以确认按下确实取 HighlightText。`cargo test -p fluent-nsh --lib --locked`（20 项）、独立示例构建、目标 Clippy（`-D warnings`）和 [Windows 独立探针](../scripts/windows/smoke_toggle_button_specimen.py)四轮（浅色、深色、高对比度预览、减少动效）通过。未构建或运行工程 Gallery，未验证 macOS。
+
+### 2026-12-05 SplitButton
+
+基准为 `6448fd9` 加工作树里的 SplitButton 与独立案例，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方[控件实现](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/SplitButton/SplitButton.cpp)、[默认模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/SplitButton/SplitButton.xaml)与[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/SplitButton/SplitButton_themeresources.xaml)。
+
+- **盒与缝**。主半文字为「Green」时整体 97.33 × 32 DIP，次半 34.67 DIP，分隔线 1 物理像素宽、取 `#dedede`；左、右外描边同为 `#dedede`。浅色静止填充 251、悬停 246、按下 245，与按钮同一套 `ControlFillColor` 合成结果。[浅色](../target/windows-split-button/light.png) · [菜单展开](../target/windows-split-button/menu.png) · [深色](../target/windows-split-button/dark.png) · [高对比度预览](../target/windows-split-button/contrast.png)
+- **两半独立**。悬停主半只点亮主半，悬停次半只点亮次半；按住次半期间主半保持 251，松开后菜单展开且两半同时为 245。展开态点外部只收起菜单，主半计数不变。
+- **主半与菜单**。点击主半后计数 0 → 1、句子颜色不变、菜单保持关闭；菜单选 Orange 后标签、句子与「Applied」同步更新、菜单关闭。菜单 8 行、左沿与触发器对齐、首行距触发器 8.67 DIP（4 DIP 偏移加 5 DIP 行内缩）、行高约 27 DIP。
+- **键盘**。Space 执行主半（计数 → 1）；F4 展开 8 行并报 `Expanded`，Escape 收起并回焦；Alt+Down 同样展开。Alt 组合必须用真实按键注入，post 的 `WM_KEYDOWN` 不带 ALT 上下文。
+- **缺陷与修复**。首版把可聚焦的 wrapper 直接当作菜单锚点，菜单打开后同一帧被取消（`OpenChange(false, Cancel)`），探针在等待行数时超时。改成由无焦点的外层视图作锚点、`anchored_menu` 单独接收 `focus: ElementRef` 后恢复；`drop_down` 同步走这条路径，原探针仍通过。另一种变体（wrapper 不可聚焦）也能打开菜单，说明问题在锚点可聚焦，与动画或布局无关。
+- **禁用**。禁用副本报 `enabled=false`、Tab 跳过、两次点击都不计数；平台的 `IsKeyboardFocusable` 仍为 true，与 NSH 其他按钮一致。
+- **破坏证据**。把高度改成 36 DIP → `the control is 36.0 DIP tall`；删掉 wrapper 的 `.disabled(disabled)` → `the disabled split button reports enabled`。两条都实测。
+- **回归**。`cargo fmt --all --check`、库与 showcase 的 `cargo clippy --all-targets -- -D warnings`、16 项库测试、`cargo build -p fluent-nsh-showcase --bin split_button` 与三轮探针（浅色、深色、高对比度预览）通过。未加控件单测，交互由探针断言。
+- **边界**。未构建或启动工程 Gallery，未复验 macOS、其它 DPI、真实系统高对比度主题与减少动效开关；触屏的跨列按下态与 `ToggleSplitButton` 未实现。
+
+#### SplitButton 审核修复复验
+
+基准 `72d3cb1` 加工作树中的修复。Windows x64、150% DPI、NSH 0.7.2。构建独立案例后运行 `python scripts/windows/smoke_split_button.py --touch --out target/split-button-fix/final`。
+
+- **UIA 与键盘**。旧版的 Invoke 报 `Unsupported Pattern`，Expand 失败，Enter 和 Space 按下即计数。修复后 Invoke 只增加一次主操作计数，Expand／Collapse 只开关菜单；禁用副本拒绝这些操作、Tab 跳过。Enter 和 Space 按住或重复均不计数，松键各执行一次；Space 中途失焦再回焦后松开不执行。菜单关闭后焦点返回触发器。
+- **指针与触摸**。平级锚点把触发器移出 NSH ContextMenu 的长按监听路径。Windows 触摸注入在两半分别按住至少 750 ms；按住时只有当前半边变色，既不执行主操作也不展开。松手后主半执行一次、次半仅展开；关闭后控件回到静止状态。未用实体触屏复验。
+- **颜色与共享控件**。在句子的实际文字区域检查浅色及深色绘制像素；选 Orange 后，计数不变，标签和句子均更新，高对比度预览检查描边。[展开菜单](../target/split-button-fix/final/menu.png) · [实际应用橙色](../target/split-button-fix/final/applied.png)。[DropDownButton 探针](../scripts/windows/smoke_drop_down_button.py)和 [HyperlinkButton 探针](../scripts/windows/smoke_hyperlink.py)均通过：前者覆盖共享弹层、受控禁用、材质与减少动效，后者覆盖共用键盘匹配规则。
+- **工程检查**。格式、库与 showcase 的 Clippy、16 项库测试、独立 showcase 构建与库 Rustdoc 通过。Showcase Rustdoc 未完成：单独重跑等待另一 Cargo 任务持有的锁，随后取消。
+- **边界**。未构建或启动工程 Gallery。未复验 macOS、真实系统高对比度、其它 DPI、SplitButton 受控拒绝开关和按住时动态禁用。
+- **分隔线预览**。上述探针在 1 DIP 时运行；最终宽度调为 1.5 DIP，颜色和高度不变。只重新构建独立案例并拍摄[浅色预览](../target/split-button-1.5dip-preview.png)，未重跑测试。
+
 ### 2026-12-05 CheckBox
 
-基准为 `6448fd9` 加工作树里的 CheckBox，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CheckBox_themeresources.xaml)与[动画源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/AnimatedIcon/AnimatedVisuals/AnimatedAcceptVisualSource.cpp)。独立样张 `showcase/src/bin/checkbox.rs` 与探针 `scripts/windows/smoke_checkbox_specimen.py`。
+初版为 `a75d6cb`。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CheckBox_themeresources.xaml)与[动画源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/AnimatedIcon/AnimatedVisuals/AnimatedAcceptVisualSource.cpp)。独立样张 `showcase/src/bin/checkbox.rs` 与探针 `scripts/windows/smoke_checkbox_specimen.py`。
 
 - **几何**。UI Automation 里两态行盒 226×48 物理像素，即 150.7×32 DIP（`CheckBoxHeight`）；标记格 30 px，即 20 DIP（`CheckBoxSize`）。260 DIP 容器里的长标签行宽 390 px，即 260 DIP，高 90 px，即三行文字；标记在行内垂直居中，文字顶部对齐。此前 `.self_start()` 让行取 max-content、不按容器换行的问题，用 `min-width:120` + `max-width:100%` + `align-self:flex-start` 修正。
-- **颜色**（浅色页 #F3F3F3 上取色）：未选静止 237（`ControlAltFillColorSecondary` 2.4% 黑）、悬停 229（`Tertiary`）、按下 220（`Quaternary`），探针断言三层严格递减；选中填充 (0, 103, 192)。悬停与按压只加深标记框，行本身没有背景。深色下禁用填充 67、勾 166，与按钮文档的合成公式一致。
+- **颜色**（浅色页 #F3F3F3 上取色）：未选静止 237（`ControlAltFillColorSecondary` 2.4% 黑）、悬停 229（`Tertiary`）、按下 220（`Quarternary`），探针断言三层严格递减；选中填充 (0, 103, 192)。悬停与按压只加深标记框，行本身没有背景。深色下禁用填充 67、勾 166，与按钮文档的合成公式一致。
 - **动画**。点击未选框后连拍：第一帧还没有墨迹，随后出现部分勾，静置后白墨迹 28 像素；点击已选框，三帧内墨迹回落到 0。画入 19 帧 316.7 ms、抹除 4 帧 66.7 ms、缓动 `(0.55,0,0,1)` 与 `(0.167,0.167,0.833,0.833)` 来自 Lottie 标记表与实现配置；屏幕采样包含输入派发与 `PrintWindow` 的延迟，只用于证明“有中间帧”，不用于测时。`--reduced-motion` 轮点击后三帧都是 28，没有中间值。
-- **交互**。两态点击在 `unchecked` 与 `checked` 之间切换并同步状态文字；三次 `Cycle value` 之后进入 `Indeterminate` 且文字变 `Mixed`，再点击复选框请求 `Checked`；三个禁用标记在 UI Automation 里 `enabled == false`，点击后状态不变。混合态没有过渡（官方 Lottie 也没有从 `Indeterminate` 出发的段），探针按离散切换验收。
+- **交互**。两态点击在 `unchecked` 与 `checked` 之间切换并同步状态文字；两次 `Cycle value` 之后进入 `Indeterminate` 且文字变 `Mixed`，再点击复选框请求 `Checked`；三个禁用标记在 UI Automation 里 `enabled == false`，点击后状态不变。混合态没有过渡（官方 Lottie 也没有从 `Indeterminate` 出发的段），探针按离散切换验收。
 - **高对比度预览**。页面 #000000，未选描边取到 ButtonText（最亮 255），禁用选中填充 #C0C0C0（GrayText），勾取 WindowColor。此前禁用混合勾沿用 `AccentFillColorDisabled` 会与黑底同色，已改为 GrayText。
 - **回归**。`cargo fmt --all --check`、workspace Clippy（`--all-targets -- -D warnings`，含 Gallery 的编译检查）、21 项库测试、库的 Rustdoc 通过（`cargo doc -p fluent-nsh --no-deps`；showcase 各 bin 的 rustdoc 在本机未跑通，未计入）；独立 `checkbox` 样张的浅色、深色、高对比度预览与减少动效四轮探针通过。[浅色](../target/windows-checkbox-specimen/light.png) · [深色](../target/windows-checkbox-specimen/dark.png) · [高对比度预览](../target/windows-checkbox-specimen/contrast.png) · [减少动效](../target/windows-checkbox-specimen/reduced-motion.png)
 - **边界**。未构建或启动工程 Gallery；未复验真实系统高对比度与系统动画开关、其他 DPI、macOS；勾是按官方容器变换折算出的直线段近似（圆头、1.225 DIP），不是逐帧贝塞尔路径。
+
+#### CheckBox 审核修复复验
+
+审核修复 `2e2aaf5` 与主线 `0277a00` 合并后，重新构建独立样张：`cargo build -p fluent-nsh-showcase --bin checkbox --locked`；运行 [Windows 探针](../scripts/windows/smoke_checkbox_specimen.py)：`python scripts/windows/smoke_checkbox_specimen.py --out target/windows-checkbox-review`。
+
+浅色、深色、高对比度预览与减少动效四轮均通过。探针在勾刚开始画入时切到混合态，核对早期与稳定后的标记像素相同；画入与抹除都采到部分勾，减少动效轮直接落位。深色静止未选框核对黑色 `#19000000` 叠层；高对比度的悬停混合框核对 Highlight 描边与横线、HighlightText 填充。UIA 确认 Space 取消选中、`Toggle()` 重新选中，三个禁用标记提示禁用且点击不改变状态。
+
+格式、workspace Clippy（`--all-targets -- -D warnings`）、28 项库测试、库 Rustdoc（`-D warnings`）和 Git 差异检查通过。Gallery 仅做编译检查，未构建二进制或启动。截图见[浅色](../target/windows-checkbox-review/light.png)、[深色](../target/windows-checkbox-review/dark.png)、[高对比度预览](../target/windows-checkbox-review/contrast.png)与[减少动效](../target/windows-checkbox-review/reduced-motion.png)。

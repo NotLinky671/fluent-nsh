@@ -5,17 +5,22 @@ use std::rc::Rc;
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
     KeyCapture, KeyEvent,
-    element::{ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg},
+    element::{
+        ElementRef, ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg,
+    },
     keymap::{Key, Keystroke, Modifiers, When},
     prelude::*,
 };
 
 mod checkbox;
 mod drop_down_chevron;
+mod repeat_button;
+mod split_button;
 
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
 use self::drop_down_chevron::ChevronMotion;
+pub use self::split_button::fluent_split_button;
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
     theme::{FluentTheme, Palette},
@@ -38,6 +43,7 @@ const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
 const FILL_TRANSITION_MS: f32 = 83.0;
 const BUTTON_RADIUS: f32 = 4.0;
 const BUTTON_FILL_GROUP: &str = "fluent-button-fill";
+const TOGGLE_GROUP: &str = "fluent-toggle-button";
 const LINK_GROUP: &str = "fluent-link-fill";
 
 fn focus(style: StyleRefinement, palette: Palette) -> StyleRefinement {
@@ -68,6 +74,43 @@ pub fn fluent_button(
     ))
     .on_press(press)
     .child(button_text(label))
+}
+
+/// WinUI's default `RepeatButton.Delay`: time between the initial activation and the first repeat.
+pub const REPEAT_DELAY_MS: u64 = 250;
+
+/// WinUI's default `RepeatButton.Interval`: the gap between repeated activations.
+pub const REPEAT_INTERVAL_MS: u64 = 250;
+
+/// A button that activates on pointer down or on Space/Enter key down and
+/// repeats while that input is held. Releasing, leaving the button with the
+/// pointer, losing keyboard focus during a key hold, or disabling stops it.
+/// An assistive-technology activation calls `press` once without repeating.
+pub fn fluent_repeat_button(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    fluent_repeat_button_with(label, disabled, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, press)
+}
+
+/// A repeat button with a custom delay and interval in milliseconds.
+/// A zero delay skips the initial wait and starts the interval after the
+/// immediate activation. The interval is at least one millisecond.
+pub fn fluent_repeat_button_with(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    delay_ms: u64,
+    interval_ms: u64,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    repeat_button::repeat_button(
+        label.into(),
+        disabled.into(),
+        delay_ms,
+        interval_ms,
+        Rc::new(press),
+    )
 }
 
 /// A button with custom content and an optional accessible name override.
@@ -121,7 +164,7 @@ pub fn fluent_icon_button(
 }
 
 // WinUI's 11/5/11/6 content padding for text buttons.
-fn button_padding(button: nsh_base::ButtonElement) -> nsh_base::ButtonElement {
+fn button_padding<T: Styled>(button: T) -> T {
     button.px(px(11.0)).pt(px(5.0)).pb(px(6.0))
 }
 
@@ -139,6 +182,65 @@ fn button_shell(
     disabled: Prop<bool>,
     accessibility_label: Prop<Option<SharedString>>,
 ) -> nsh_base::ButtonElement {
+    button_chrome(
+        nsh_base::button()
+            .disabled(disabled)
+            .accessibility_label(accessibility_label),
+        theme,
+        appearance,
+        disabled,
+        None,
+    )
+}
+
+// A repeat button supplies its own held state; ordinary buttons keep their
+// native active selectors and native press behavior.
+trait ButtonSurface: Styled + ParentElement {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self;
+}
+
+impl ButtonSurface for nsh_base::ButtonElement {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self {
+        self.hover(hover)
+            .active(active)
+            .focus_visible(focus_visible)
+            .disabled_style(disabled)
+    }
+}
+
+impl ButtonSurface for nsh_core::element::View {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        _active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self {
+        self.hover(hover)
+            .focus_visible(focus_visible)
+            .disabled_style(disabled)
+    }
+}
+
+fn button_chrome<T: ButtonSurface>(
+    shell: T,
+    theme: FluentTheme,
+    appearance: ButtonAppearance,
+    disabled: Prop<bool>,
+    held: Option<Prop<bool>>,
+) -> T {
     use ButtonAppearance::*;
     let palette = theme.palette;
     let accent = appearance == Accent;
@@ -238,7 +340,8 @@ fn button_shell(
         disabled_fill.light.to_hex(),
         disabled_fill.dark.to_hex(),
     );
-    let fill = view()
+    let is_held = move || held.is_some_and(|held| held.get());
+    let mut fill = view()
         .absolute()
         .inset_0()
         .rounded(px(BUTTON_RADIUS - 1.0))
@@ -246,7 +349,6 @@ fn button_shell(
         .accessibility_elements_hidden(true)
         .bg(resting)
         .group_hover_named(BUTTON_FILL_GROUP, move |style| style.bg(hover))
-        .group_active_named(BUTTON_FILL_GROUP, move |style| style.bg(pressed))
         .app_class(Some(disabled_background.into()))
         .transition_colors()
         .duration(move || {
@@ -257,9 +359,52 @@ fn button_shell(
             }
         })
         .ease_linear();
-    let mut shell = nsh_base::button()
-        .disabled(disabled)
-        .accessibility_label(accessibility_label)
+    if held.is_some() {
+        fill = fill
+            .bg(move || if is_held() { pressed } else { resting })
+            .group_hover_named(BUTTON_FILL_GROUP, move |style| {
+                style.bg(move || if is_held() { pressed } else { hover })
+            });
+    } else {
+        fill = fill.group_active_named(BUTTON_FILL_GROUP, move |style| style.bg(pressed));
+    }
+    let pressed_style = move |style: StyleRefinement| {
+        let style = style.text_color(ink_pressed);
+        if accent {
+            style.border_color(CLEAR)
+        } else if palette.high_contrast {
+            style.border_color(palette.action_text)
+        } else if subtle {
+            style.border_color(pressed)
+        } else {
+            // Pressing collapses the gradient: every side takes the soft end.
+            style.border_t_color(soft).border_b_color(soft)
+        }
+    };
+    let hover_style = move |style: StyleRefinement| {
+        if held.is_some() {
+            let style = style.text_color(move || if is_held() { ink_pressed } else { ink_hover });
+            if palette.high_contrast {
+                return style.border_color(move || {
+                    if is_held() {
+                        palette.action_text
+                    } else {
+                        palette.action
+                    }
+                });
+            }
+            return style;
+        }
+        let style = style.text_color(ink_hover);
+        if palette.high_contrast {
+            style.border_color(palette.action)
+        } else if subtle {
+            style.border_color(hover)
+        } else {
+            style
+        }
+    };
+    let mut shell = shell
         .relative()
         .group_named(BUTTON_FILL_GROUP)
         .min_h(px(32.0))
@@ -269,62 +414,468 @@ fn button_shell(
         .border_1()
         .border_color(soft)
         .text_color(ink)
-        .hover(move |style| {
-            let style = style.text_color(ink_hover);
-            if palette.high_contrast {
-                style.border_color(palette.action)
-            } else if subtle {
-                style.border_color(hover)
-            } else {
-                style
-            }
-        })
-        .active(move |style| {
-            let style = style.text_color(ink_pressed);
-            if accent {
-                style.border_color(CLEAR)
-            } else if palette.high_contrast {
-                style.border_color(palette.action_text)
-            } else if subtle {
-                style.border_color(pressed)
-            } else {
-                // Pressing collapses the gradient: every side takes the soft end.
-                style.border_t_color(soft).border_b_color(soft)
-            }
-        })
-        .focus_visible(move |style| focus(style, palette))
-        .disabled_style(move |style| {
-            style.text_color(disabled_ink).border_color(
-                if accent || subtle || palette.high_contrast {
-                    CLEAR
-                } else {
-                    Palette::CONTROL_EDGE
-                },
-            )
-        })
+        .button_variants(
+            hover_style,
+            pressed_style,
+            move |style| focus(style, palette),
+            move |style| {
+                style.text_color(disabled_ink).border_color(
+                    if accent || subtle || palette.high_contrast {
+                        CLEAR
+                    } else {
+                        Palette::CONTROL_EDGE
+                    },
+                )
+            },
+        )
         .child(fill);
     if elevated {
         let disabled_edges = disabled;
         shell = shell
-            .border_t_color(move || if disabled.get() { soft } else { top_edge })
-            .border_b_color(move || if disabled.get() { soft } else { bottom_edge });
+            .border_t_color(move || {
+                if disabled.get() || is_held() {
+                    soft
+                } else {
+                    top_edge
+                }
+            })
+            .border_b_color(move || {
+                if disabled.get() || is_held() {
+                    soft
+                } else {
+                    bottom_edge
+                }
+            });
         if flipped {
             // The dark dictionary leaves the gradient unflipped, so the band
             // climbs back to the top there.
             shell = shell.dark(move |style| {
                 style
                     .border_t_color(move || {
-                        if disabled_edges.get() {
+                        if disabled_edges.get() || is_held() {
                             soft
                         } else {
                             bottom_edge
                         }
                     })
-                    .border_b_color(move || if disabled_edges.get() { soft } else { top_edge })
+                    .border_b_color(move || {
+                        if disabled_edges.get() || is_held() {
+                            soft
+                        } else {
+                            top_edge
+                        }
+                    })
             });
         }
     }
-    shell
+    if held.is_some() {
+        shell.style_when(is_held, pressed_style)
+    } else {
+        shell
+    }
+}
+
+// WinUI's elevation brushes are one vertical gradient whose light dictionary
+// flips with `ScaleTransform ScaleY="-1"` and whose dark dictionary does not,
+// so the strong edge sits on the bottom in light and on the top in dark. The pair
+// is folded into one constant per side: a `dark` override could not also let a
+// pressed toggle collapse both sides to the soft colour.
+const TOGGLE_EDGE_TOP: AdaptiveColor = AdaptiveColor {
+    light: Palette::CONTROL_EDGE.light,
+    dark: Palette::CONTROL_EDGE_STRONG.dark,
+};
+const TOGGLE_EDGE_BOTTOM: AdaptiveColor = AdaptiveColor {
+    light: Palette::CONTROL_EDGE_STRONG.light,
+    dark: Palette::CONTROL_EDGE.dark,
+};
+
+/// The two looks a toggle button switches between. WinUI's toggle button is the
+/// standard button while it is off and the accent button while it is on, so the
+/// fields restate [`button_shell`]'s `Default` and `Accent` colours as data.
+#[derive(Clone, Copy)]
+struct ToggleLook {
+    resting: AdaptiveColor,
+    hover: AdaptiveColor,
+    pressed: AdaptiveColor,
+    disabled_fill: AdaptiveColor,
+    ink: AdaptiveColor,
+    ink_hover: AdaptiveColor,
+    ink_pressed: AdaptiveColor,
+    disabled_ink: AdaptiveColor,
+    soft: AdaptiveColor,
+    top: AdaptiveColor,
+    bottom: AdaptiveColor,
+    hover_edge: AdaptiveColor,
+    pressed_edge: AdaptiveColor,
+    disabled_edge: AdaptiveColor,
+}
+
+fn toggle_look(palette: &Palette, accent: bool) -> ToggleLook {
+    let hc = palette.high_contrast;
+    if accent {
+        ToggleLook {
+            resting: palette.accent_fill,
+            hover: palette.accent_fill_hover,
+            pressed: if hc {
+                palette.action_text
+            } else {
+                palette.accent_fill_pressed
+            },
+            disabled_fill: palette.accent_fill_disabled,
+            ink: palette.on_accent,
+            // CheckedPointerOver uses ButtonText for the fill and stroke,
+            // and ButtonFace for the foreground.
+            ink_hover: if hc {
+                palette.control_fill
+            } else {
+                palette.on_accent
+            },
+            ink_pressed: palette.on_accent_pressed,
+            disabled_ink: palette.on_accent_disabled,
+            soft: if hc { CLEAR } else { Palette::ACCENT_EDGE },
+            top: if hc { CLEAR } else { Palette::ACCENT_EDGE },
+            bottom: if hc {
+                CLEAR
+            } else {
+                Palette::ACCENT_EDGE_STRONG
+            },
+            hover_edge: if hc {
+                palette.accent_fill_hover
+            } else {
+                Palette::ACCENT_EDGE
+            },
+            pressed_edge: if hc { palette.action_text } else { CLEAR },
+            disabled_edge: CLEAR,
+        }
+    } else {
+        ToggleLook {
+            resting: palette.control_fill,
+            hover: palette.control_fill_hover,
+            pressed: palette.control_fill_pressed,
+            disabled_fill: palette.control_fill_disabled,
+            ink: if hc {
+                palette.accent_fill_hover
+            } else {
+                palette.ink
+            },
+            ink_hover: if hc { palette.action } else { palette.ink },
+            ink_pressed: if hc { palette.action } else { palette.muted },
+            disabled_ink: palette.disabled_text,
+            soft: if hc { CLEAR } else { Palette::CONTROL_EDGE },
+            top: if hc { CLEAR } else { TOGGLE_EDGE_TOP },
+            bottom: if hc { CLEAR } else { TOGGLE_EDGE_BOTTOM },
+            hover_edge: if hc {
+                palette.action
+            } else {
+                Palette::CONTROL_EDGE
+            },
+            pressed_edge: if hc {
+                palette.action_text
+            } else {
+                Palette::CONTROL_EDGE
+            },
+            disabled_edge: if hc { CLEAR } else { Palette::CONTROL_EDGE },
+        }
+    }
+}
+
+fn toggle_field(
+    checked: Prop<bool>,
+    on: ToggleLook,
+    off: ToggleLook,
+    pick: impl Fn(&ToggleLook) -> AdaptiveColor,
+) -> impl Fn() -> AdaptiveColor {
+    move || pick(if checked.get() { &on } else { &off })
+}
+
+// NSH 0.7.2 has named hover/active builders but no named disabled builder.
+// Resolve these classes from the native root, whose disabled state also
+// includes the surrounding ToggleGroup or Toolbar.
+fn toggle_disabled_color(property: &str, color: AdaptiveColor) -> String {
+    format!(
+        "group-disabled/{TOGGLE_GROUP}:{property}-[{}]! dark:group-disabled/{TOGGLE_GROUP}:{property}-[{}]!",
+        color.light.to_hex(),
+        color.dark.to_hex(),
+    )
+}
+
+// Component roots accept native listeners (but not a key-capture host prop).
+// Attach the focus and release listeners without changing the public builder.
+struct ToggleInput(nsh_base::ToggleElement);
+
+impl IntoElement for ToggleInput {
+    fn into_element(self) -> AnyElement {
+        self.0.into_element()
+    }
+}
+
+impl Element for ToggleInput {
+    fn node(&mut self) -> &mut nsh_core::element::ElNode {
+        self.0.node()
+    }
+}
+
+impl Interactive for ToggleInput {}
+
+fn toggle_keyboard(
+    button: nsh_base::ToggleElement,
+    pending: Signal<Option<Key>>,
+    disabled: Prop<bool>,
+    activate: impl Fn() + 'static,
+) -> nsh_base::ToggleElement {
+    let focused = signal(false);
+    effect(move || {
+        if !focused.get() || disabled.get() {
+            pending.set(None);
+            return;
+        }
+        // The focus-scoped shortcuts consume native key-down activation and
+        // its repeats; pointer presses and UIA continue to use NSH's Toggle.
+        for (key, stroke) in [(Key::Enter, "enter"), (Key::Char(' '), "space")] {
+            for stroke in [stroke.to_owned(), format!("shift+{stroke}")] {
+                on_key_with(
+                    &stroke,
+                    KeyOptions {
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        if focused.get_untracked()
+                            && !disabled.get_untracked()
+                            && pending.get_untracked().is_none()
+                        {
+                            pending.set(Some(key));
+                        }
+                    },
+                );
+            }
+        }
+    });
+    ToggleInput(button)
+        .on_focus(move || focused.set(true))
+        .on_blur(move || {
+            focused.set(false);
+            pending.set(None);
+        })
+        .on_key_up(move |event: &KeyEvent| {
+            if let Some(key) = activation_key(event)
+                && pending.get_untracked() == Some(key)
+            {
+                pending.set(None);
+                if focused.get_untracked() && !disabled.get_untracked() {
+                    activate();
+                }
+            }
+        })
+        .0
+}
+
+// WinUI's toggle button is the standard button while it is off and the accent
+// button while it is on: same 1 DIP stroke, same radius, same 83 ms fill
+// transition. The native toggle reports both the press and the checked state,
+// so the styles read `checked` for the look and the toggle's own hover and
+// active states for the rest.
+fn toggle_button_shell(
+    theme: FluentTheme,
+    checked: Prop<bool>,
+    disabled: Prop<bool>,
+    accessibility_label: Prop<Option<SharedString>>,
+    change: impl Fn(bool) + 'static,
+) -> nsh_base::ToggleElement {
+    let palette = theme.palette;
+    let hc = palette.high_contrast;
+    let on = toggle_look(&palette, true);
+    let off = toggle_look(&palette, false);
+    let pending = signal(None::<Key>);
+    let pressing = move || pending.get().is_some();
+    let look = move |pick: fn(&ToggleLook) -> AdaptiveColor| toggle_field(checked, on, off, pick);
+    let with_press = move |normal: fn(&ToggleLook) -> AdaptiveColor,
+                           pressed: fn(&ToggleLook) -> AdaptiveColor| {
+        toggle_field(checked, on, off, move |look| {
+            if pressing() {
+                pressed(look)
+            } else {
+                normal(look)
+            }
+        })
+    };
+    let resting = with_press(|look| look.resting, |look| look.pressed);
+    let hover = with_press(|look| look.hover, |look| look.pressed);
+    let pressed = move || look(|look| look.pressed);
+    let edge = move || look(|look| look.pressed_edge);
+    // WinUI transitions a single Background brush, not the stroke or text.
+    // Absolute children are laid out inside the shell's reserved 1 DIP stroke.
+    // A checked, enabled fill extends to the outer edge; its sizing changes
+    // immediately while the same fill layer keeps animating its color.
+    let outer_fill = move || checked.get();
+    let fill = view()
+        .absolute()
+        .inset(move || px(if outer_fill() { -1.0 } else { 0.0 }))
+        .rounded(move || {
+            px(if outer_fill() {
+                BUTTON_RADIUS
+            } else {
+                BUTTON_RADIUS - 1.0
+            })
+        })
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .bg(resting)
+        .group_hover_named(TOGGLE_GROUP, move |style| style.bg(hover))
+        .group_active_named(TOGGLE_GROUP, move |style| style.bg(pressed()))
+        .app_class(move || {
+            let fill = if checked.get() { on.disabled_fill } else { off.disabled_fill };
+            Some(format!(
+                "{} group-disabled/{TOGGLE_GROUP}:inset-0! group-disabled/{TOGGLE_GROUP}:rounded-[3px]!",
+                toggle_disabled_color("bg", fill),
+            ).into())
+        })
+        .transition_colors()
+        .duration(move || {
+            if theme.reduced_motion() {
+                0.0
+            } else {
+                FILL_TRANSITION_MS
+            }
+        })
+        .ease_linear();
+    // The stroke must paint over the fill, including translucent accents.
+    let mut stroke = view()
+        .absolute()
+        .inset(px(-1.0))
+        .rounded(px(BUTTON_RADIUS))
+        .border_1()
+        .border_color(with_press(|look| look.soft, |look| look.pressed_edge))
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .group_hover_named(TOGGLE_GROUP, move |style| {
+            style.border_color(with_press(|look| look.hover_edge, |look| look.pressed_edge))
+        })
+        .group_active_named(TOGGLE_GROUP, move |style| {
+            style
+                .border_color(edge())
+                .border_t_color(edge())
+                .border_b_color(edge())
+        })
+        .app_class(move || {
+            let edge = if checked.get() {
+                on.disabled_edge
+            } else {
+                off.disabled_edge
+            };
+            Some(toggle_disabled_color("border", edge).into())
+        });
+    if !hc {
+        stroke = stroke
+            .border_t_color(with_press(|look| look.top, |look| look.pressed_edge))
+            .border_b_color(with_press(|look| look.bottom, |look| look.pressed_edge));
+    }
+    let change = Rc::new(change);
+    let key_change = Rc::clone(&change);
+    let button = nsh_base::toggle()
+        .pressed(checked)
+        .disabled(disabled)
+        .accessibility_label(accessibility_label)
+        .relative()
+        .group_named(TOGGLE_GROUP)
+        .min_h(px(32.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(BUTTON_RADIUS))
+        .border_1()
+        .border_color(CLEAR)
+        .text_color(with_press(|look| look.ink, |look| look.ink_pressed))
+        .hover(move |style| {
+            style.text_color(with_press(|look| look.ink_hover, |look| look.ink_pressed))
+        })
+        .active(move |style| style.text_color(look(|look| look.ink_pressed)))
+        .focus_visible(move |style| focus(style, palette))
+        .disabled_style(move |style| style.text_color(look(|look| look.disabled_ink)))
+        .child(fill)
+        .child(stroke)
+        .on_change(move |checked: &bool| change(*checked));
+    toggle_keyboard(button, pending, disabled, move || {
+        key_change(!checked.get_untracked())
+    })
+}
+
+// WinUI's 11/5/11/6 content padding for text buttons.
+fn toggle_padding(button: nsh_base::ToggleElement) -> nsh_base::ToggleElement {
+    button.px(px(11.0)).pt(px(5.0)).pb(px(6.0))
+}
+
+/// A button that keeps a checked state, like WinUI's `ToggleButton`: the
+/// standard button while off, the accent button while on, and activating it
+/// requests the opposite value. The callback proposes a value; the caller owns
+/// `checked`, so the state can live in a signal and drive other content.
+///
+/// Space and Enter activate once on release. NSH owns pointer activation and
+/// does not activate on release outside the button. Windows accessibility
+/// exposes a button with `IToggleProvider` and an On or Off state.
+///
+/// WinUI's third, indeterminate state is not part of this control: the shell
+/// carries a boolean only. Only the fill color animates (83 ms); its stroke,
+/// foreground and `OuterBorderEdge` sizing update immediately.
+pub fn fluent_toggle_button(
+    label: impl Into<Prop<SharedString>>,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    change: impl Fn(bool) + 'static,
+) -> nsh_base::ToggleElement {
+    let label = label.into();
+    let checked = checked.into();
+    let disabled = disabled.into();
+    toggle_padding(toggle_button_shell(
+        FluentTheme::current(),
+        checked,
+        disabled,
+        Prop::bind(move || Some(label.get())),
+        change,
+    ))
+    .child(button_text(label))
+}
+
+/// A toggle button with custom content and an optional accessible name
+/// override. Supply a name when the content does not provide one. The shell
+/// shares the states and fill of [`fluent_toggle_button`] but does not add
+/// the text entry point's padding. The caller sizes and pads its content.
+pub fn fluent_toggle_button_with(
+    accessibility_label: Prop<Option<SharedString>>,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    change: impl Fn(bool) + 'static,
+    content: impl IntoElement,
+) -> nsh_base::ToggleElement {
+    toggle_button_shell(
+        FluentTheme::current(),
+        checked.into(),
+        disabled.into(),
+        accessibility_label,
+        change,
+    )
+    .child(content)
+}
+
+/// An icon-only toggle button whose accessible name is supplied by the caller.
+/// The icon is decorative and the caller sets the icon and button dimensions.
+pub fn fluent_toggle_icon_button(
+    accessibility_label: impl Into<Prop<SharedString>>,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    change: impl Fn(bool) + 'static,
+    icon: impl IntoElement,
+) -> nsh_base::ToggleElement {
+    let label = accessibility_label.into();
+    fluent_toggle_button_with(
+        Prop::bind(move || Some(label.get())),
+        checked,
+        disabled,
+        change,
+        view()
+            .pointer_events(PointerEvents::None)
+            .accessibility_elements_hidden(true)
+            .child(icon),
+    )
 }
 
 /// A three-state checkbox. The callback proposes a value; the caller owns it.
@@ -904,19 +1455,11 @@ fn drop_down(
             local_open.set(next);
         }
     };
-    let trigger_ref = element_ref();
-    let surface_ref = element_ref();
-    let was_open = stored(false);
-    effect(move || {
-        let open = is_open.get();
-        if was_open.replace(open) && !open {
-            after_render(move || trigger_ref.focus_back(surface_ref));
-        }
-    });
     let pressed = signal(false);
     let chevron = ChevronMotion::new(theme, disabled, pressed);
+    let focus_ref = element_ref();
     let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
-        .element_ref(&trigger_ref)
+        .element_ref(&focus_ref)
         .on_press(move || change(!is_open.get_untracked()));
     let trigger = flyout_button_slot()
         .open(is_open)
@@ -928,6 +1471,38 @@ fn drop_down(
             }
         })
         .button(trigger);
+    anchored_menu(
+        theme,
+        move || is_open.get(),
+        change,
+        focus_ref,
+        trigger,
+        items,
+    )
+}
+
+/// The app-driven menu popup shared by DropDownButton and SplitButton: the
+/// entrance motion, the dismiss shield, the shadow and the focus handoff,
+/// around whatever `trigger` the caller places.
+///
+/// `change` receives every open or close request the popup itself makes — a
+/// menu selection or an outside press — so the caller owns the state.
+fn anchored_menu(
+    theme: FluentTheme,
+    is_open: impl Fn() -> bool + Copy + 'static,
+    change: impl Fn(bool) + Copy + 'static,
+    focus: ElementRef,
+    trigger: impl IntoElement,
+    items: impl IntoElement,
+) -> impl IntoElement {
+    let surface_ref = element_ref();
+    let was_open = stored(false);
+    effect(move || {
+        let open = is_open();
+        if was_open.replace(open) && !open {
+            after_render(move || focus.focus_back(surface_ref));
+        }
+    });
     let offset = animated_value(0.0);
     let placement = signal(None);
     let positioned = move || placement.get().is_some();
@@ -975,9 +1550,17 @@ fn drop_down(
             offset.set(0.0);
             placement.set(None);
         })
-        .open(move || Some(is_open.get()))
+        .open(move || Some(is_open()))
         .offset(px(MENU_GAP))
-        .trigger(view().child(trigger))
+        // A geometry-only sibling, not an ancestor of the real trigger.
+        // NSH's ContextMenu can cancel descendant touch presses on hold even
+        // with disabled(true). This anchor cannot receive those touches.
+        .trigger(
+            view()
+                .size_full()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true),
+        )
         .on_open_change(move |event: &ContextMenuEvents| {
             if let ContextMenuEvents::OpenChange(false, _) = event {
                 change(false);
@@ -989,11 +1572,11 @@ fn drop_down(
     // outside-press listener can dismiss it without activating the page.
     view()
         .child(when(
-            move || is_open.get() || positioned(),
+            move || is_open() || positioned(),
             move || {
                 overlay()
                     .pointer_events(move || {
-                        if is_open.get() {
+                        if is_open() {
                             PointerEvents::Auto
                         } else {
                             PointerEvents::None
@@ -1005,13 +1588,19 @@ fn drop_down(
                     .on_context_menu(|_: &ContextMenuEvent| {})
                     .on_press(|| {})
                     .when(!theme.palette.high_contrast, move |shield| {
-                        shield.child(menu_shadow(theme, placement, &offset, move || {
-                            is_open.get()
-                        }))
+                        shield.child(menu_shadow(theme, placement, &offset, is_open))
                     })
             },
         ))
-        .child(menu)
+        .relative()
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(menu.size_full().pointer_events(PointerEvents::BoxNone)),
+        )
+        .child(trigger)
 }
 
 /// A button that opens a menu flyout, WinUI's `DropDownButton` with a label.
@@ -1108,12 +1697,24 @@ fn hyperlink_fill(theme: FluentTheme) -> impl IntoElement {
         .ease_linear()
 }
 
-fn hyperlink_key(event: &KeyEvent) -> Option<Key> {
+fn activation_key(event: &KeyEvent) -> Option<Key> {
     match event.key.as_str() {
         "Enter" => Some(Key::Enter),
         " " => Some(Key::Char(' ')),
         _ => None,
     }
+}
+
+fn button_activation_keys() -> impl Iterator<Item = Keystroke> {
+    [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
+        [false, true].map(move |shift| Keystroke {
+            key,
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        })
+    })
 }
 
 fn hyperlink_shell(
@@ -1143,15 +1744,7 @@ fn hyperlink_shell(
         }
     });
     let activate_on_release = Rc::clone(&activate);
-    let activation_keys = [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
-        [false, true].map(move |shift| Keystroke {
-            key,
-            modifiers: Modifiers {
-                shift,
-                ..Default::default()
-            },
-        })
-    });
+    let activation_keys = button_activation_keys();
 
     // Use the same native pressable view as NSH Link. Key capture must be
     // installed on the mounted view alongside its native press listener.
@@ -1188,13 +1781,13 @@ fn hyperlink_shell(
                 && !event.repeat
                 && pending_key.get_untracked().is_none()
                 && !disabled.get_untracked()
-                && let Some(key) = hyperlink_key(event)
+                && let Some(key) = activation_key(event)
             {
                 pending_key.set(Some(key));
             }
         })
         .on_key_up(move |event: &KeyEvent| {
-            if let Some(key) = hyperlink_key(event)
+            if let Some(key) = activation_key(event)
                 && pending_key.get_untracked() == Some(key)
             {
                 pending_key.set(None);
@@ -1244,4 +1837,81 @@ pub fn fluent_hyperlink_with(
         press,
         content,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_off_look_is_the_standard_button() {
+        let palette = Palette::STANDARD;
+        let off = toggle_look(&palette, false);
+        assert_eq!(off.resting, palette.control_fill);
+        assert_eq!(off.hover, palette.control_fill_hover);
+        assert_eq!(off.pressed, palette.control_fill_pressed);
+        assert_eq!(off.disabled_fill, palette.control_fill_disabled);
+        assert_eq!(off.ink, palette.ink);
+        assert_eq!(off.ink_hover, palette.ink);
+        assert_eq!(off.ink_pressed, palette.muted);
+        assert_eq!(off.disabled_ink, palette.disabled_text);
+        assert_eq!(off.soft, Palette::CONTROL_EDGE);
+        assert_eq!(off.pressed_edge, Palette::CONTROL_EDGE);
+        assert_eq!(off.disabled_edge, Palette::CONTROL_EDGE);
+    }
+
+    #[test]
+    fn the_on_look_is_the_accent_button() {
+        let palette = Palette::STANDARD;
+        let on = toggle_look(&palette, true);
+        assert_eq!(on.resting, palette.accent_fill);
+        assert_eq!(on.hover, palette.accent_fill_hover);
+        assert_eq!(on.pressed, palette.accent_fill_pressed);
+        assert_eq!(on.disabled_fill, palette.accent_fill_disabled);
+        assert_eq!(on.ink, palette.on_accent);
+        assert_eq!(on.ink_hover, palette.on_accent);
+        assert_eq!(on.ink_pressed, palette.on_accent_pressed);
+        assert_eq!(on.disabled_ink, palette.on_accent_disabled);
+        assert_eq!(on.soft, Palette::ACCENT_EDGE);
+        assert_eq!(on.bottom, Palette::ACCENT_EDGE_STRONG);
+        // WinUI drops the checked stroke while pressed and while disabled.
+        assert_eq!(on.pressed_edge, CLEAR);
+        assert_eq!(on.disabled_edge, CLEAR);
+    }
+
+    #[test]
+    fn the_elevation_band_flips_only_in_the_light_theme() {
+        // `ControlElevationBorderBrush` is flipped by the light dictionary and
+        // left alone by the dark one, so the strong end is the bottom edge in
+        // light and the top edge in dark.
+        assert_eq!(TOGGLE_EDGE_TOP.light, Palette::CONTROL_EDGE.light);
+        assert_eq!(TOGGLE_EDGE_TOP.dark, Palette::CONTROL_EDGE_STRONG.dark);
+        assert_eq!(TOGGLE_EDGE_BOTTOM.light, Palette::CONTROL_EDGE_STRONG.light);
+        assert_eq!(TOGGLE_EDGE_BOTTOM.dark, Palette::CONTROL_EDGE.dark);
+    }
+
+    #[test]
+    fn high_contrast_uses_system_fills_and_drops_the_elevation() {
+        let mut palette = FluentTheme::system().with_high_contrast_preview().palette();
+        assert!(palette.high_contrast);
+        // Make ButtonFace distinct from HighlightText; both are black in the
+        // stock preview, so screenshots alone could miss a token mix-up.
+        palette.control_fill = AdaptiveColor::rgb(0x201040, 0x201040);
+        palette.accent_fill_pressed = palette.control_fill;
+        assert_ne!(palette.accent_fill_pressed, palette.action_text);
+        let off = toggle_look(&palette, false);
+        let on = toggle_look(&palette, true);
+        assert_eq!(off.soft, CLEAR);
+        assert_eq!(off.top, CLEAR);
+        assert_eq!(off.bottom, CLEAR);
+        assert_eq!(off.ink, palette.accent_fill_hover);
+        assert_eq!(off.ink_hover, palette.action);
+        assert_eq!(on.soft, CLEAR);
+        assert_eq!(on.hover, palette.accent_fill_hover);
+        assert_eq!(on.hover_edge, on.hover);
+        assert_eq!(on.ink_hover, palette.control_fill);
+        assert_eq!(on.pressed, palette.action_text);
+        assert_eq!(on.pressed_edge, on.pressed);
+        assert_eq!(on.ink_pressed, palette.action);
+    }
 }
