@@ -50,14 +50,14 @@ WinUI 的 SplitButton 把一次操作和一个菜单拆成左右两半：左半�
 
 ## 菜单
 
-菜单复用 [DropDownButton](drop-down-button.md) 的锚定弹层：触发器下方 4 DIP、左沿对齐、桌面最小宽 98 DIP、单行 27 DIP、In-app Acrylic、250 ms 裁剪滑入与 83 ms 淡出。宽度、行高、材质与阴影的推导不再重复。WinUI 的 SplitButton 固定用 `BottomEdgeAlignedLeft` 打开 Flyout，Flyout 自己的 `Placement` 被忽略；本库同样固定在触发器下方左对齐，不做贴边翻转。
+菜单复用 [DropDownButton](drop-down-button.md) 的锚定弹层：触发器下方 4 DIP、左沿对齐、桌面最小宽 98 DIP、单行 27 DIP、In-app Acrylic、250 ms 裁剪滑入与 83 ms 淡出。宽度、行高、材质与阴影的推导不再重复。WinUI 的 SplitButton 固定用 `BottomEdgeAlignedLeft` 打开 Flyout，Flyout 自己的 `Placement` 被忽略；本库优先在触发器下方左对齐；下方空间不足而上方可容纳时，由 NSH 翻到上方。
 
 ## 交互与无障碍
 
 - 整个控件是一个 Tab 停靠点。两半不进入 Tab 顺序，也不出现在 UI Automation 树里；`SplitButtonAutomationPeer` 同样报告零个子节点，次半的按钮只由控件内部的自动化名称「More Options」标记。
-- 指针：按主半执行动作，按次半展开菜单；菜单展开时点外部只收起菜单，不会穿透到下面的控件。
-- 键盘：Enter 与 Space 执行主半，F4 与 Alt+Down 展开菜单，Escape 收起并把焦点送回控件。WinUI 在松键时激活主半；NSH 的 Windows 后端在按下时就激活聚焦的 Button，本库跟随后端，在 key down 处理，并跳过重复事件。
-- 名称与状态：控件暴露 `Button` 角色、`Expanded`／`Collapsed`、`HasPopup`，名称为可见文字。禁用时 `IsEnabled` 为 false、Tab 跳过、点击无效；平台的 `IsKeyboardFocusable` 仍为 true，这是 NSH 节点的既有行为，不是本控件能改的。
+- 指针：按主半执行动作，按次半展开菜单。触屏长按不触发独立的上下文菜单，松手仍按所在半边执行；系统取消手势时清除按下样式。菜单展开时点外部只收起菜单，不会穿透到下面的控件。
+- 键盘：Enter 和 Space 按住时两半都显示按下样式，匹配的松键只执行一次主操作；重复按键不执行，失焦或中途禁用会取消。F4 与 Alt+Down 展开菜单，Escape 收起并把焦点送回控件。
+- 无障碍：NSH 以 `Button` 角色暴露一个节点，名称为可见文字。UIA Invoke 执行主操作，Expand／Collapse 只改变菜单开合（受控时由调用方确认）。禁用时 `IsEnabled` 为 false，Tab 跳过，指针和 UIA 不触发动作；`IsKeyboardFocusable` 仍可能为 true，这是 NSH 对此角色的报告方式。
 - 没有 `Command` 抽象：主半接收 `press` 回调，是否禁用由调用方通过 `disabled` 表达。WinUI 的 `CanExecute=false` 只禁用主半、控件仍可获得焦点并响应键盘，本库不复制这种半禁用状态。
 
 ## 上游行为核对
@@ -81,21 +81,22 @@ WinUI 的 SplitButton 把一次操作和一个菜单拆成左右两半：左半�
 | `open` | `impl Into<Prop<Option<bool>>>` | 受控开合。`None` 表示由组件自己维护。 |
 | `default_open` | `bool` | 非受控时的初始状态，只在首次渲染使用。 |
 | `on_open_change` | `impl Fn(bool) + 'static` | 每次开合请求都回调；受控时以属性为准，拒绝后再次操作会重新请求。 |
-| `press` | `impl Fn() + 'static` | 主半的激活回调。指针点击、Enter、Space 都走这里，菜单不会自动收起。 |
+| `press` | `impl Fn() + 'static` | 主半的激活回调。指针点击、Enter／Space 松键与 UIA Invoke 都走这里，菜单不会自动收起。 |
 | `items` | `impl IntoElement` | 菜单内容，可组合 `fluent_menu_item` 或 `fluent_menu_item_with_icon`。 |
 
 ### 落地方式
 
 两半是普通可按下视图而不是 NSH Button：`ButtonElement` 无法退出 Tab 顺序，而 SplitButton 必须只有一个停靠点；视图还能让两半各自持有填充层和半边描边。每半都是「绝对定位填充层 + 内容」，填充层负责静止、悬停、按下、禁用与展开强制按下五种底色，83 ms 过渡只作用于它；描边按上／下／外侧分配到两半，画在不透明填充之上，所以按下时换色不需要重排。
 
-外层 wrapper 负责角色、名称、展开状态、禁用、焦点环与键盘；它自己不是菜单定位的锚点。首版直接把 wrapper 当 `ContextMenu` 的触发器，结果菜单弹出的同一帧就被取消：popup 会把焦点交还给可聚焦的触发器，于是立刻关闭。现在 `anchored_menu` 额外接收一个 `focus: ElementRef`，触发器改用一层不含焦点的外层视图承载 wrapper，关闭后只把焦点还给 wrapper。`drop_down` 走同一条路径，行为不变。
+外层视图负责角色、名称、展开状态、禁用、焦点环与键盘。共享锚定弹层把定位交给与真实触发器平级的透明视图，不用 `ContextMenu` 包住触发器。这样，NSH 的上下文菜单长按监听不会取消真实触发器子视图的按压，关闭时则通过独立的焦点引用返回控件。
 
-Chevron 由 `ChevronMotion` 驱动：指向次半按下时记录按下态并播放下移关键帧，松开或菜单展开后归位；悬停只换色。WinUI 的键盘／触屏「次半跨满三列」没有复刻：按下瞬间两半都进入按下态即可，跨列会让 chevron 在按住时跳到最右侧，收益不抵复杂度。
+Chevron 由 `ChevronMotion` 驱动：次半按下时下移，松开时回弹；悬停只换色。未复刻 WinUI 的 `SecondaryButtonSpan`：键盘按住时两半同时换底色但不重排，触屏则维持两半独立的命中区和按下样式。
 
 | 项 | 本库取值 | 与上游 |
 | --- | --- | --- |
 | 高度 | 32 DIP | 一致 |
 | 次半宽 | 35 DIP（含右侧 1 DIP 描边） | 一致 |
+| 中间分隔线 | 1.5 DIP，全高，颜色沿用 `CONTROL_EDGE` | 上游宽 1 DIP；本库加宽 0.5 DIP |
 | 主半内边距 | 左右 11 DIP，文字垂直居中 | 模板为 11／6／11／7，本库用居中近似上下 6／7 |
 | 圆角 | 外层裁剪 4 DIP，两半各留外侧角 | 一致 |
 | 填充过渡 | 83 ms 线性，减少动效即时切换 | 一致 |
@@ -111,13 +112,13 @@ Chevron 由 `ChevronMotion` 驱动：指向次半按下时记录按下态并播�
 
 [Windows 探针](../../scripts/windows/smoke_split_button.py)启动该案例，覆盖浅色、深色与高对比度预览，断言：
 
-1. 关闭态：32 DIP 高、次半 35 DIP、分隔线存在、报告 `Collapsed`；禁用副本报 `enabled=false`，点击不计数，Tab 跳过。
+1. 关闭态：32 DIP 高、次半 35 DIP、在右侧列旁可见分隔线、报告 `Collapsed`；禁用副本报 `enabled=false`，点击不计数，Tab 跳过。
 2. 两半：悬停主半只点亮主半，悬停次半只点亮次半；按住次半时主半保持静止色，松开后菜单展开且两半同时进入按下色。
-3. 主半：点击后计数加一、菜单保持关闭；键盘 Space 同样计数；菜单打开时标签仍是当前颜色。
-4. 菜单：8 行、左沿对齐、首行距触发器 8.67 DIP（4 DIP 偏移加 5 DIP 行内缩）、行高约 27 DIP；选中一行后标签、句子颜色与「Applied」同步更新，菜单关闭。
-5. 键盘：F4 打开并报 `Expanded`，Escape 关闭并回焦；Alt+Down 同样打开。
-6. 颜色：浅色下选中 Orange 后句子取 `(202, 80, 16)`；深色下取对应亮色阶；高对比度取系统色。
-7. 像素：浅色静止 251、悬停 246、按下 245；深色与高对比度分别核对填充、描边与分隔线。
+3. 主半：点击后计数加一、菜单保持关闭；UIA Invoke 同样只执行主操作，Expand／Collapse 只开关菜单。
+4. 菜单：8 行、左沿对齐、首行距触发器约 9 DIP（4 DIP 偏移加 5 DIP 行内缩）、行高约 27 DIP；浅色下选 Orange 后，标签与「Applied」更新，句子中的文字实际渲染为 `(202, 80, 16)`，菜单关闭。
+5. 键盘：分别检查 Enter 和 Space 按住、重复、松开的计数与焦点丢失后的取消；F4 与 Alt+Down 打开并报 `Expanded`，Escape 关闭并回焦。
+6. 视觉复验：浅色静止 251、悬停 246、按下 245；深色检查页面底色与选色后的句子颜色，高对比度预览检查描边。
+7. 可选 `--touch`：用 Windows 触摸注入在两半分别长按 750 ms。按住时仅当前半边变色且不触发；松手时只执行该半边的动作，菜单关闭后两半回到静止状态。
 
 定向破坏：把控件高度从 32 改成 36，探针在第一条断言失败，报 `the control is 36.0 DIP tall`；删掉 wrapper 上的 `.disabled(disabled)`，探针报 `the disabled split button reports enabled`。两条都已实测。
 

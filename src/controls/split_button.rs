@@ -9,12 +9,16 @@
 use std::rc::Rc;
 
 use nsh_core::{
-    KeyEvent,
+    AccessibilityActionDef, KeyCapture, KeyEvent, TouchEvent, TouchPhase,
     element::{ImageSrc, View},
+    keymap::Key,
     prelude::*,
 };
 
-use super::{BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, anchored_menu, focus};
+use super::{
+    BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, anchored_menu, button_activation_key,
+    button_activation_keys, focus,
+};
 use crate::theme::{FluentTheme, Palette};
 
 /// WinUI's `SplitButtonPrimaryButtonSize`.
@@ -33,8 +37,9 @@ const SECONDARY_FILL_GROUP: &str = "fluent-split-secondary-fill";
 ///
 /// `label` is the visible text and the accessible name. `open` is the
 /// controlled value, `None` letting the control keep its own state. Keyboard
-/// activation is WinUI's: Enter/Space activate the primary half, F4 and
-/// Alt+Down open the flyout, and the control is a single tab stop.
+/// activation uses a single tab stop: Enter/Space activate the primary half on
+/// release, and F4 or Alt+Down opens the flyout. Assistive technology can invoke
+/// the primary action or request menu expansion and collapse independently.
 pub fn fluent_split_button(
     label: impl Into<Prop<SharedString>>,
     disabled: impl Into<Prop<bool>>,
@@ -97,25 +102,34 @@ pub fn fluent_split_button(
 
     let primary_down = signal(false);
     let secondary_down = signal(false);
-    let press = Rc::new(press);
+    let pending_key = signal(None::<Key>);
+    effect(move || {
+        if disabled.get() {
+            primary_down.set(false);
+            secondary_down.set(false);
+            pending_key.set(None);
+        }
+    });
+    let both_pressed = move || is_open.get() || pending_key.get().is_some();
+    let press = Rc::new(move || {
+        if !disabled.get_untracked() {
+            press();
+        }
+    });
 
     let primary = split_half(
         theme,
         PRIMARY_FILL_GROUP,
         disabled,
         primary_down,
-        move || is_open.get(),
+        both_pressed,
         (soft, top_edge, bottom_edge),
     )
     .on_press_down(move || primary_down.set(true))
     .on_press_up(move || primary_down.set(false))
     .on_press({
         let press = Rc::clone(&press);
-        move || {
-            if !disabled.get_untracked() {
-                press();
-            }
-        }
+        move || press()
     })
     .child(
         text(label)
@@ -165,7 +179,7 @@ pub fn fluent_split_button(
         SECONDARY_FILL_GROUP,
         disabled,
         secondary_down,
-        move || is_open.get(),
+        both_pressed,
         (soft, top_edge, bottom_edge),
     )
     // The half is a column, so the chevron is right-aligned on the cross axis.
@@ -183,7 +197,7 @@ pub fn fluent_split_button(
 
     let divider = view()
         .flex_none()
-        .w(px(1.0))
+        .w(px(1.5))
         .h_full()
         .bg(soft)
         .pointer_events(PointerEvents::None)
@@ -206,24 +220,69 @@ pub fn fluent_split_button(
         .disabled(disabled)
         .focusable(move || !disabled.get())
         .focus_visible(move |style| focus(style, palette))
-        .on_key_down({
+        // Keep accessibility activation distinct from pointer presses: an
+        // Invoke belongs to the primary half, never to the divider or menu.
+        .accessibility_actions(move || {
+            if disabled.get() {
+                return Vec::new();
+            }
+            ["activate", "expand", "collapse"]
+                .into_iter()
+                .map(|name| AccessibilityActionDef {
+                    name: name.into(),
+                    label: None,
+                })
+                .collect()
+        })
+        .on_accessibility_action({
             let press = Rc::clone(&press);
-            move |key: &KeyEvent| {
-                if key.repeat || key.default_prevented || disabled.get_untracked() {
-                    return;
-                }
-                let alt = key.modifiers.alt;
-                match key.key.as_str() {
-                    // WinUI activates the primary half on key up; NSH's Windows
-                    // backend activates a focused Button on key down, so the
-                    // wrapper follows the backend and acts there.
-                    "Enter" | " " if !alt => {
-                        press();
+            move |action: &str| {
+                if !disabled.get_untracked() {
+                    match action {
+                        "activate" => press(),
+                        "expand" => change(true),
+                        "collapse" => change(false),
+                        _ => {}
                     }
-                    "F4" => change(!is_open.get_untracked()),
-                    "ArrowDown" if alt => change(true),
-                    _ => {}
                 }
+            }
+        })
+        .capture_keys(KeyCapture::keys(button_activation_keys()))
+        .on_key_down(move |event: &KeyEvent| {
+            if event.repeat || disabled.get_untracked() {
+                return;
+            }
+            if event.default_prevented {
+                if pending_key.get_untracked().is_none()
+                    && let Some(key) = button_activation_key(event)
+                {
+                    pending_key.set(Some(key));
+                }
+                return;
+            }
+            let modifiers = event.modifiers;
+            if modifiers.ctrl || modifiers.cmd || modifiers.alt_graph || modifiers.shift {
+                return;
+            }
+            match event.key.as_str() {
+                "F4" if !modifiers.alt => change(true),
+                "ArrowDown" if modifiers.alt => change(true),
+                _ => {}
+            }
+        })
+        .on_key_up(move |event: &KeyEvent| {
+            if let Some(key) = button_activation_key(event)
+                && pending_key.get_untracked() == Some(key)
+            {
+                pending_key.set(None);
+                press();
+            }
+        })
+        .on_blur(move || pending_key.set(None))
+        .on_touch(move |event: &TouchEvent| {
+            if event.phase == TouchPhase::Cancel {
+                primary_down.set(false);
+                secondary_down.set(false);
             }
         })
         .child(primary)
@@ -236,16 +295,7 @@ pub fn fluent_split_button(
         move || is_open.get(),
         change,
         control_ref,
-        // The anchor NSH positions against must not be the focus stop itself:
-        // a focusable anchor makes the popup hand focus straight back and
-        // cancel on the frame it opens. The slot wrapper is inert, as in
-        // `drop_down`'s trigger.
-        move |trigger_ref| {
-            view()
-                .child(wrapper)
-                .element_ref(trigger_ref)
-                .into_element()
-        },
+        wrapper,
         items,
     )
 }
@@ -259,7 +309,7 @@ fn split_half(
     group: &'static str,
     disabled: Prop<bool>,
     down: Signal<bool>,
-    open: impl Fn() -> bool + Copy + 'static,
+    both_pressed: impl Fn() -> bool + Copy + 'static,
     (soft, top_edge, bottom_edge): (AdaptiveColor, AdaptiveColor, AdaptiveColor),
 ) -> View {
     let palette = theme.palette;
@@ -282,7 +332,7 @@ fn split_half(
                     )
                     .into(),
                 )
-            } else if down.get() || open() {
+            } else if down.get() || both_pressed() {
                 Some(
                     format!(
                         "bg-[{}]! dark:bg-[{}]!",
@@ -305,7 +355,7 @@ fn split_half(
         })
         .ease_linear();
 
-    let collapsed = move || disabled.get() || down.get() || open();
+    let collapsed = move || disabled.get() || down.get() || both_pressed();
     let mut half = view()
         .disabled(disabled)
         .focusable(false)

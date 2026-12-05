@@ -606,3 +606,14 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - **破坏证据**。把高度改成 36 DIP → `the control is 36.0 DIP tall`；删掉 wrapper 的 `.disabled(disabled)` → `the disabled split button reports enabled`。两条都实测。
 - **回归**。`cargo fmt --all --check`、库与 showcase 的 `cargo clippy --all-targets -- -D warnings`、16 项库测试、`cargo build -p fluent-nsh-showcase --bin split_button` 与三轮探针（浅色、深色、高对比度预览）通过。未加控件单测，交互由探针断言。
 - **边界**。未构建或启动工程 Gallery，未复验 macOS、其它 DPI、真实系统高对比度主题与减少动效开关；触屏的跨列按下态与 `ToggleSplitButton` 未实现。
+
+#### SplitButton 审核修复复验
+
+基准 `72d3cb1` 加工作树中的修复。Windows x64、150% DPI、NSH 0.7.2。构建独立案例后运行 `python scripts/windows/smoke_split_button.py --touch --out target/split-button-fix/final`。
+
+- **UIA 与键盘**。旧版的 Invoke 报 `Unsupported Pattern`，Expand 失败，Enter 和 Space 按下即计数。修复后 Invoke 只增加一次主操作计数，Expand／Collapse 只开关菜单；禁用副本拒绝这些操作、Tab 跳过。Enter 和 Space 按住或重复均不计数，松键各执行一次；Space 中途失焦再回焦后松开不执行。菜单关闭后焦点返回触发器。
+- **指针与触摸**。平级锚点把触发器移出 NSH ContextMenu 的长按监听路径。Windows 触摸注入在两半分别按住至少 750 ms；按住时只有当前半边变色，既不执行主操作也不展开。松手后主半执行一次、次半仅展开；关闭后控件回到静止状态。未用实体触屏复验。
+- **颜色与共享控件**。在句子的实际文字区域检查浅色及深色绘制像素；选 Orange 后，计数不变，标签和句子均更新，高对比度预览检查描边。[展开菜单](../target/split-button-fix/final/menu.png) · [实际应用橙色](../target/split-button-fix/final/applied.png)。[DropDownButton 探针](../scripts/windows/smoke_drop_down_button.py)和 [HyperlinkButton 探针](../scripts/windows/smoke_hyperlink.py)均通过：前者覆盖共享弹层、受控禁用、材质与减少动效，后者覆盖共用键盘匹配规则。
+- **工程检查**。格式、库与 showcase 的 Clippy、16 项库测试、独立 showcase 构建与库 Rustdoc 通过。Showcase Rustdoc 未完成：单独重跑等待另一 Cargo 任务持有的锁，随后取消。
+- **边界**。未构建或启动工程 Gallery。未复验 macOS、真实系统高对比度、其它 DPI、SplitButton 受控拒绝开关和按住时动态禁用。
+- **分隔线预览**。上述探针在 1 DIP 时运行；最终宽度调为 1.5 DIP，颜色和高度不变。只重新构建独立案例并拍摄[浅色预览](../target/split-button-1.5dip-preview.png)，未重跑测试。

@@ -961,29 +961,26 @@ fn drop_down(
     };
     let pressed = signal(false);
     let chevron = ChevronMotion::new(theme, disabled, pressed);
-    // The focus goes back to the button, not to the slot NSH anchors against.
     let focus_ref = element_ref();
+    let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
+        .element_ref(&focus_ref)
+        .on_press(move || change(!is_open.get_untracked()));
+    let trigger = flyout_button_slot()
+        .open(is_open)
+        .disabled(disabled)
+        .on_open(move || change(true))
+        .on_keyboard_press(move || {
+            if !pressed.get_untracked() {
+                chevron.tap();
+            }
+        })
+        .button(trigger);
     anchored_menu(
         theme,
         move || is_open.get(),
         change,
         focus_ref,
-        move |_| {
-            let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
-                .element_ref(&focus_ref)
-                .on_press(move || change(!is_open.get_untracked()));
-            flyout_button_slot()
-                .open(is_open)
-                .disabled(disabled)
-                .on_open(move || change(true))
-                .on_keyboard_press(move || {
-                    if !pressed.get_untracked() {
-                        chevron.tap();
-                    }
-                })
-                .button(trigger)
-                .into_element()
-        },
+        trigger,
         items,
     )
 }
@@ -999,10 +996,9 @@ fn anchored_menu(
     is_open: impl Fn() -> bool + Copy + 'static,
     change: impl Fn(bool) + Copy + 'static,
     focus: ElementRef,
-    trigger: impl FnOnce(&ElementRef) -> AnyElement,
+    trigger: impl IntoElement,
     items: impl IntoElement,
 ) -> impl IntoElement {
-    let trigger_ref = element_ref();
     let surface_ref = element_ref();
     let was_open = stored(false);
     effect(move || {
@@ -1060,7 +1056,15 @@ fn anchored_menu(
         })
         .open(move || Some(is_open()))
         .offset(px(MENU_GAP))
-        .trigger(view().child(trigger(&trigger_ref)))
+        // A geometry-only sibling, not an ancestor of the real trigger.
+        // NSH's ContextMenu can cancel descendant touch presses on hold even
+        // with disabled(true). This anchor cannot receive those touches.
+        .trigger(
+            view()
+                .size_full()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true),
+        )
         .on_open_change(move |event: &ContextMenuEvents| {
             if let ContextMenuEvents::OpenChange(false, _) = event {
                 change(false);
@@ -1092,7 +1096,15 @@ fn anchored_menu(
                     })
             },
         ))
-        .child(menu)
+        .relative()
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(menu.size_full().pointer_events(PointerEvents::BoxNone)),
+        )
+        .child(trigger)
 }
 
 /// A button that opens a menu flyout, WinUI's `DropDownButton` with a label.
@@ -1189,12 +1201,24 @@ fn hyperlink_fill(theme: FluentTheme) -> impl IntoElement {
         .ease_linear()
 }
 
-fn hyperlink_key(event: &KeyEvent) -> Option<Key> {
+fn button_activation_key(event: &KeyEvent) -> Option<Key> {
     match event.key.as_str() {
         "Enter" => Some(Key::Enter),
         " " => Some(Key::Char(' ')),
         _ => None,
     }
+}
+
+fn button_activation_keys() -> impl Iterator<Item = Keystroke> {
+    [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
+        [false, true].map(move |shift| Keystroke {
+            key,
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        })
+    })
 }
 
 fn hyperlink_shell(
@@ -1224,15 +1248,7 @@ fn hyperlink_shell(
         }
     });
     let activate_on_release = Rc::clone(&activate);
-    let activation_keys = [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
-        [false, true].map(move |shift| Keystroke {
-            key,
-            modifiers: Modifiers {
-                shift,
-                ..Default::default()
-            },
-        })
-    });
+    let activation_keys = button_activation_keys();
 
     // Use the same native pressable view as NSH Link. Key capture must be
     // installed on the mounted view alongside its native press listener.
@@ -1269,13 +1285,13 @@ fn hyperlink_shell(
                 && !event.repeat
                 && pending_key.get_untracked().is_none()
                 && !disabled.get_untracked()
-                && let Some(key) = hyperlink_key(event)
+                && let Some(key) = button_activation_key(event)
             {
                 pending_key.set(Some(key));
             }
         })
         .on_key_up(move |event: &KeyEvent| {
-            if let Some(key) = hyperlink_key(event)
+            if let Some(key) = button_activation_key(event)
                 && pending_key.get_untracked() == Some(key)
             {
                 pending_key.set(None);
