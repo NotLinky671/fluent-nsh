@@ -1,6 +1,6 @@
 //! Fluent styling over the published NSH base controls.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
@@ -65,6 +65,129 @@ pub fn fluent_button(
     ))
     .on_press(press)
     .child(button_text(label))
+}
+
+/// WinUI's default `RepeatButton.Delay`: how long the first press is held
+/// before the repeats begin.
+pub const REPEAT_DELAY_MS: u64 = 250;
+
+/// WinUI's default `RepeatButton.Interval`: the gap between repeated presses.
+pub const REPEAT_INTERVAL_MS: u64 = 250;
+
+/// A button that keeps reporting presses while the pointer holds it down.
+///
+/// WinUI's `RepeatButton` is a `Button` in `ClickMode=Press`: it reports the
+/// press as soon as the pointer goes down, then keeps reporting it after
+/// `Delay` and every `Interval` until the pointer is released or leaves. The
+/// visual states, fill, border, text and keyboard activation are the default
+/// button's, so this shares [`fluent_button`]'s shell.
+///
+/// `press` runs once on the pointer going down and then on every repeat.
+pub fn fluent_repeat_button(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    fluent_repeat_button_with(label, disabled, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, press)
+}
+
+/// A repeat button with a caller-chosen `Delay` and `Interval`, in
+/// milliseconds. WinUI rejects an interval of zero; this clamps it to 1 ms so a
+/// caller cannot spin the frame loop.
+///
+/// A zero delay starts repeating immediately.
+pub fn fluent_repeat_button_with(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    delay_ms: u64,
+    interval_ms: u64,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    let press = Rc::new(press);
+    let delay = Duration::from_millis(delay_ms);
+    let interval = Duration::from_millis(interval_ms.max(1));
+    // Two handles, because WinUI starts the timer with `Delay` and switches it
+    // to `Interval` on the first tick: the first wait and the repeat are
+    // separate tasks, and stopping cancels whichever is live.
+    let first = stored(None::<Spawned<()>>);
+    let ticks = stored(None::<Spawned<()>>);
+    let start: Rc<dyn Fn()> = {
+        let press = Rc::clone(&press);
+        Rc::new(move || {
+            stop_repeat(first, ticks);
+            press();
+            let tick = {
+                let press = Rc::clone(&press);
+                move || press()
+            };
+            if delay.is_zero() {
+                ticks.replace(Some(set_interval(interval, tick)));
+            } else {
+                // WinUI's `ButtonBase::OnTimeout` clicks on the first tick and
+                // only then switches the timer to `Interval`; starting the
+                // interval inside the delay would push the second press out to
+                // `Delay + Interval`.
+                first.replace(Some(set_timeout(delay, move || {
+                    tick();
+                    ticks.replace(Some(set_interval(interval, tick)));
+                })));
+            }
+        })
+    };
+    let stop: Rc<dyn Fn()> = Rc::new(move || stop_repeat(first, ticks));
+    let disabled = disabled.into();
+    let (key_start, key_stop) = (Rc::clone(&start), Rc::clone(&stop));
+    let off = disabled;
+    let button = button_padding(button_shell(
+        FluentTheme::current(),
+        ButtonAppearance::Default,
+        disabled,
+        Prop::bind(move || Some(label.get())),
+    ))
+    .on_press_down({
+        let start = Rc::clone(&start);
+        move |_: &()| start()
+    })
+    // The pointer leaving the button counts as a release, as WinUI's
+    // `m_pointerCausingRepeat` does.
+    .on_press_up(move |_: &()| stop())
+    .child(button_text(label));
+    // WinUI repeats a held Space or Return too (`m_keyboardCausingRepeat`),
+    // and the base button reports no key press of its own, so the repeat
+    // starts and stops here. The listener sits on a wrapper: key events bubble
+    // from the focused button to its ancestors, while the button keeps the only
+    // tab stop and its own focus ring. An auto-repeat must not restart the
+    // timer, so it is ignored.
+    view()
+        .on_key_down(move |event: &KeyEvent| {
+            if event.repeat || off.get() || !activates(event) {
+                return;
+            }
+            key_start();
+        })
+        .on_key_up(move |event: &KeyEvent| {
+            if activates(event) {
+                key_stop();
+            }
+        })
+        .child(button)
+}
+
+/// Whether a key press is a button activation: Space or Return, on the main key
+/// block or the numeric keypad.
+fn activates(event: &KeyEvent) -> bool {
+    matches!(event.key.as_ref(), " " | "Enter")
+        || matches!(event.code.as_ref(), "Space" | "Enter" | "NumpadEnter")
+}
+
+fn stop_repeat(first: Stored<Option<Spawned<()>>>, ticks: Stored<Option<Spawned<()>>>) {
+    if let Some(task) = first.replace(None) {
+        task.cancel();
+    }
+    if let Some(task) = ticks.replace(None) {
+        task.cancel();
+    }
 }
 
 /// A button with custom content and an optional accessible name override.

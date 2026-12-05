@@ -592,3 +592,17 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - 使用同一探针单独运行旧版的鼠标和键盘用例。按住后禁用再松开时旧版计数由 1 加到 2。Enter 首次按下时旧版计数由 2 加到 3，两个新增断言均检出回归。
 - 高对比度预览在独立 `#202020` 底色上确认静止青色、悬停白色、按下黄色、禁用灰色，四态均透出底色。[高对比度预览](../target/windows-hyperlink-review-fix/contrast.png) · [浅色](../target/windows-hyperlink-review-fix/light.png) · [深色](../target/windows-hyperlink-review-fix/dark.png)
 - 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、showcase 测试、Rustdoc 与 Gallery 编译检查通过。工程 Gallery 未构建或启动。真实 Windows 高对比度主题、其他 DPI、macOS 和浏览器实际启动未复验。
+
+### 2026-12-05 RepeatButton
+
+基准为 `6448fd9` 加工作树里的 RepeatButton，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方 [RepeatButton](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton?view=windows-app-sdk-2.0)、[Delay](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton.delay?view=windows-app-sdk-2.0) 与 [Interval](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.primitives.repeatbutton.interval?view=windows-app-sdk-2.0) 的默认值 250 毫秒。
+
+- **角色与盒**。四个按钮在 UI Automation 里都是 `Button`，盒高 32 DIP（±1），与 `fluent_button` 的 Default 外观一致。[浅色](../target/windows-repeat-button/light.png) · [深色](../target/windows-repeat-button/dark.png)
+- **默认节奏**。按下帧即计数 1，此后采样序列 `(0.05, 1) … (0.25, 1) (0.31, 2) … (0.79, 4) … (1.06, 5) (1.21, 5)`：第二次激活出现在按下后约 0.31 s，间隔稳定在约 0.25 s，1.2 s 内共 5 次。官网示例的 500／100 节奏在 1.2 s 内 8 次。
+- **一处按测量修正的实现**。首轮实现把 `Interval` 直接在 `Delay` 回调里起表，实测第二次激活落在 0.53 s，比 `Delay` 晚一整拍——因为 `set_interval` 的第一次触发在一个间隔之后。改成到点先激活一次再切 `Interval`（与 `ButtonBase::OnTimeout` 同序）后，第二次激活回到 0.31 s，间隔仍为 0.25 s。
+- **停止**。松开后计数冻结；按住 0.6 s 后把指针移出按钮，计数同样冻结；勾选禁用后按住不计数。
+- **键盘**。点击按钮后焦点在按钮上，按住 Space 的计数由 1 升到 4（第一次立即触发，随后约每 250 ms 一次），松开停止；系统按键自动重复不重启计时器。基类 `ButtonElement` 本身不提供键盘方法，监听挂在外层包装视图上，靠键事件冒泡生效。
+- **破坏证据**。删 `on_press_down` 的 `start()` → `holding the button 80 ms reported 0 presses, not 1`；删 `on_press_up` 的 `stop()` → `the second press arrived at 0.05 s`（泄漏的计时器污染了下一个按住用例的基线，探针在更早的断言处就报错）；`REPEAT_INTERVAL_MS` 改 1000 → `holding 1.2 s reported 2 presses, fewer than 4`；删键盘的 `key_start()` → `holding Space reported 1 presses, the same 1 as before it`；去掉 `Delay` 节拍上的那次激活 → `the second press arrived at 0.59 s`。五条全部在旧行为上失败。
+- **回归**。独立 `repeat_button` 探针浅色三轮、深色一轮全部通过。
+- **边界**。探针用 `WM_LBUTTONDOWN`／`WM_MOUSEMOVE` 注入，未用真实指点设备或触控；"移出后移回不恢复重复"未覆盖；macOS 与 Linux 未实测；高对比度沿用 Button 规则，没有单独取样。
+
