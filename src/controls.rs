@@ -10,8 +10,11 @@ use nsh_core::{
     prelude::*,
 };
 
+mod checkbox;
 mod drop_down_chevron;
 
+use self::checkbox::CheckboxMotion;
+pub use self::checkbox::CheckboxState;
 use self::drop_down_chevron::ChevronMotion;
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
@@ -324,15 +327,6 @@ fn button_shell(
     shell
 }
 
-/// A checkbox's controlled value. Activating a mixed box requests Checked.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum CheckboxState {
-    #[default]
-    Unchecked,
-    Checked,
-    Mixed,
-}
-
 /// A three-state checkbox. The callback proposes a value; the caller owns it.
 pub fn fluent_checkbox(
     label: &'static str,
@@ -340,44 +334,11 @@ pub fn fluent_checkbox(
     disabled: impl Into<Prop<bool>>,
     change: impl Fn(CheckboxState) + 'static,
 ) -> impl IntoElement {
-    let palette = FluentTheme::current().palette;
+    let theme = FluentTheme::current();
+    let palette = theme.palette;
     let state = state.into();
     let disabled = disabled.into();
-    let mark = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else {
-            palette.action_text
-        }
-    };
-    let guide = move || {
-        view()
-            .size(px(12.0))
-            .relative()
-            .child(
-                view()
-                    .absolute()
-                    .left(px(0.5))
-                    .top(px(6.5))
-                    .w(px(5.0))
-                    .h(px(1.5))
-                    .rounded_full()
-                    .rotate(nsh_core::geometry::deg(45.0))
-                    .bg(mark),
-            )
-            .child(
-                view()
-                    .absolute()
-                    .left(px(3.3))
-                    .top(px(5.1))
-                    .w(px(8.5))
-                    .h(px(1.5))
-                    .rounded_full()
-                    .rotate(nsh_core::geometry::deg(-49.0))
-                    .bg(mark),
-            )
-    };
-
+    let motion = CheckboxMotion::new(theme, state);
     nsh_base::checkbox()
         .accessibility_label(label)
         .checked(move || state.get() == CheckboxState::Checked)
@@ -390,52 +351,34 @@ pub fn fluent_checkbox(
                 CheckboxState::Unchecked
             })
         })
+        // `CheckBoxHeight`, `CheckBoxMinWidth` and `CheckBoxPadding`: the mark
+        // sits at the control's left edge and the label starts at 28 DIP with
+        // its first line 5 DIP down.
         .min_h(px(32.0))
+        .min_w(px(120.0))
+        .max_w(relative(1.0))
+        .self_start()
         .flex_row()
-        .items_center()
+        .items_start()
         .gap_2()
-        .px_1()
+        .px(px(0.0))
         .rounded(px(4.0))
+        .group_named(checkbox::GROUP)
         .focus_visible(move |s| focus(s, palette))
-        .indicator_style(move |s| {
-            s.size(px(16.0))
+        .indicator_style(|s| {
+            s.size(px(checkbox::MARK_SIZE))
                 .flex_shrink_0()
-                .rounded(px(3.0))
-                .border_1()
-                .items_center()
-                .justify_center()
-                .bg(move || {
-                    if disabled.get() {
-                        palette.disabled_surface
-                    } else if state.get() != CheckboxState::Unchecked {
-                        palette.action
-                    } else {
-                        CLEAR
-                    }
-                })
-                .border_color(move || {
-                    if disabled.get() {
-                        palette.disabled_text
-                    } else if state.get() != CheckboxState::Unchecked {
-                        palette.action
-                    } else {
-                        palette.muted
-                    }
-                })
+                .relative()
+                .self_center()
         })
-        .indicator(
+        .indicator(checkbox::indicator(palette, motion, state, disabled))
+        .child(
             view()
-                .size(px(12.0))
-                .items_center()
-                .justify_center()
-                .pointer_events(PointerEvents::None)
-                .child(when(move || state.get() == CheckboxState::Checked, guide))
-                .child(when(
-                    move || state.get() == CheckboxState::Mixed,
-                    move || view().w(px(8.0)).h(px(2.0)).rounded(px(1.0)).bg(mark),
-                )),
+                .pt(px(5.0))
+                .min_w(px(0.0))
+                .flex_shrink(1.0)
+                .child(control_label(label, palette, disabled)),
         )
-        .child(control_label(label, palette, disabled))
 }
 
 /// Groups radios without taking ownership of their selected value.

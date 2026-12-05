@@ -592,3 +592,15 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - 使用同一探针单独运行旧版的鼠标和键盘用例。按住后禁用再松开时旧版计数由 1 加到 2。Enter 首次按下时旧版计数由 2 加到 3，两个新增断言均检出回归。
 - 高对比度预览在独立 `#202020` 底色上确认静止青色、悬停白色、按下黄色、禁用灰色，四态均透出底色。[高对比度预览](../target/windows-hyperlink-review-fix/contrast.png) · [浅色](../target/windows-hyperlink-review-fix/light.png) · [深色](../target/windows-hyperlink-review-fix/dark.png)
 - 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、showcase 测试、Rustdoc 与 Gallery 编译检查通过。工程 Gallery 未构建或启动。真实 Windows 高对比度主题、其他 DPI、macOS 和浏览器实际启动未复验。
+
+### 2026-12-05 CheckBox
+
+基准为 `6448fd9` 加工作树里的 CheckBox，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。对照官方[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CheckBox_themeresources.xaml)与[动画源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/AnimatedIcon/AnimatedVisuals/AnimatedAcceptVisualSource.cpp)。独立样张 `showcase/src/bin/checkbox.rs` 与探针 `scripts/windows/smoke_checkbox_specimen.py`。
+
+- **几何**。UI Automation 里两态行盒 226×48 物理像素，即 150.7×32 DIP（`CheckBoxHeight`）；标记格 30 px，即 20 DIP（`CheckBoxSize`）。260 DIP 容器里的长标签行宽 390 px，即 260 DIP，高 90 px，即三行文字；标记在行内垂直居中，文字顶部对齐。此前 `.self_start()` 让行取 max-content、不按容器换行的问题，用 `min-width:120` + `max-width:100%` + `align-self:flex-start` 修正。
+- **颜色**（浅色页 #F3F3F3 上取色）：未选静止 237（`ControlAltFillColorSecondary` 2.4% 黑）、悬停 229（`Tertiary`）、按下 220（`Quaternary`），探针断言三层严格递减；选中填充 (0, 103, 192)。悬停与按压只加深标记框，行本身没有背景。深色下禁用填充 67、勾 166，与按钮文档的合成公式一致。
+- **动画**。点击未选框后连拍：第一帧还没有墨迹，随后出现部分勾，静置后白墨迹 28 像素；点击已选框，三帧内墨迹回落到 0。画入 19 帧 316.7 ms、抹除 4 帧 66.7 ms、缓动 `(0.55,0,0,1)` 与 `(0.167,0.167,0.833,0.833)` 来自 Lottie 标记表与实现配置；屏幕采样包含输入派发与 `PrintWindow` 的延迟，只用于证明“有中间帧”，不用于测时。`--reduced-motion` 轮点击后三帧都是 28，没有中间值。
+- **交互**。两态点击在 `unchecked` 与 `checked` 之间切换并同步状态文字；三次 `Cycle value` 之后进入 `Indeterminate` 且文字变 `Mixed`，再点击复选框请求 `Checked`；三个禁用标记在 UI Automation 里 `enabled == false`，点击后状态不变。混合态没有过渡（官方 Lottie 也没有从 `Indeterminate` 出发的段），探针按离散切换验收。
+- **高对比度预览**。页面 #000000，未选描边取到 ButtonText（最亮 255），禁用选中填充 #C0C0C0（GrayText），勾取 WindowColor。此前禁用混合勾沿用 `AccentFillColorDisabled` 会与黑底同色，已改为 GrayText。
+- **回归**。`cargo fmt --all --check`、workspace Clippy（`--all-targets -- -D warnings`，含 Gallery 的编译检查）、21 项库测试、库的 Rustdoc 通过（`cargo doc -p fluent-nsh --no-deps`；showcase 各 bin 的 rustdoc 在本机未跑通，未计入）；独立 `checkbox` 样张的浅色、深色、高对比度预览与减少动效四轮探针通过。[浅色](../target/windows-checkbox-specimen/light.png) · [深色](../target/windows-checkbox-specimen/dark.png) · [高对比度预览](../target/windows-checkbox-specimen/contrast.png) · [减少动效](../target/windows-checkbox-specimen/reduced-motion.png)
+- **边界**。未构建或启动工程 Gallery；未复验真实系统高对比度与系统动画开关、其他 DPI、macOS；勾是按官方容器变换折算出的直线段近似（圆头、1.225 DIP），不是逐帧贝塞尔路径。
