@@ -59,13 +59,14 @@ fluent_toggle_icon_button(
 ## 行为
 
 - 指针按下后在外壳内释放才切换；按下后移出再释放不切换，与 WinUI 的 Release 点击模式一致。
-- `Space` 和 `Enter` 都切换当前值。
+- `Space` 和 `Enter` 在松键时切换一次；长按产生的重复按键不切换，松键前失去焦点则取消。
 - 辅助技术看到 `Button` 角色加「按下」状态；Windows 上额外暴露 `IToggleProvider`，`ToggleState` 为 On / Off，`Toggle()` 与鼠标点击走同一条切换路径。
-- 组件是受控的：按下时只调用 `change(!checked)`，不改写传入的 `checked`。调用方写回后外壳才切换外观，因此状态可以放在应用自己的信号里，同时驱动其他内容。
+- 自身禁用或继承 NSH `ToggleGroup` / `Toolbar` 的禁用状态时，交互和样式都进入禁用态，保留原有选中值。
+- 组件是受控的：激活时只调用 `change(!checked)`，不改写传入的 `checked`。调用方写回后外壳才切换外观，因此状态可以放在应用自己的信号里，同时驱动其他内容。
 
 ## 样式默认值
 
-尺寸可在返回的原生切换元素上用 `.size()`、`.max_w()` 等方法调整。内置状态填充绘制在外壳内部，给原生元素追加 `.bg()` 会盖住选中填充。
+尺寸可在返回的原生切换元素上用 `.size()`、`.max_w()` 等方法调整。内置状态填充绘制在独立子层上，给外壳追加 `.bg()` 只会改变子层下方的底色，不会替换内置填充。
 
 | 项 | 值 | 依据 |
 | --- | --- | --- |
@@ -105,12 +106,12 @@ fluent_toggle_icon_button(
 
 | 状态 | 未选中 | 选中 | 高对比度 |
 | --- | --- | --- | --- |
-| 静止 | 上软下强 | 强调描边，强边在下 | 选中 Highlight，未选中透明 |
-| 悬停 | 同静止 | 同静止 | Highlight |
-| 按下 | 四边收成 `#DEDEDE` 或 `#303030` | 透明 | 选中透明，未选中 HighlightText |
+| 静止 | 随浅／深主题翻转的抬升描边 | 强调描边，强边在下 | 透明 |
+| 悬停 | 同静止 | 同静止 | 未选中 Highlight；选中 ButtonText |
+| 按下 | 四边收成 `#DEDEDE` 或 `#303030` | 透明 | HighlightText |
 | 禁用 | `#DEDEDE` 或 `#303030` | 透明 | 透明 |
 
-高对比度下未选中用 ButtonFace 与 ButtonText，悬停用 HighlightText 与 Highlight；选中用 Highlight 与 HighlightText，悬停反过来用 ButtonText 与 ButtonFace。
+高对比度下，选中静止使用 Highlight 填充和 HighlightText 前景。选中悬停时，填充和描边都是 ButtonText，前景是 ButtonFace；选中按下时，填充和描边都是 HighlightText，前景是 Highlight。
 
 ### 选中填充画到外边框
 
@@ -127,7 +128,7 @@ WinUI 用一个内容呈现器绘制背景。选中且启用时，填充范围�
 
 ## 验证
 
-[独立 ToggleButton 探针](../../scripts/windows/smoke_toggle_button_specimen.py)覆盖未选中与选中外观、`Space` / `Enter` 切换、按下移出后不切换、禁用、UI Automation 的 `IToggleProvider` 状态、双向切换的填充中间帧、取消选中时即时更新的边缘、减少动效以及高对比度预览。运行方式与结果记录见 [Windows 验证记录](../validation-windows.md)。
+[独立 ToggleButton 探针](../../scripts/windows/smoke_toggle_button_specimen.py)覆盖未选中与选中外观、`Space` / `Enter` 的按下／重复／释放各阶段、按下移出后不切换、直接和父组禁用、UI Automation 的 `IToggleProvider` 状态、双向切换的填充中间帧、取消选中时即时更新的边缘、减少动效，以及高对比度预览下选中静止、悬停和按下的颜色。运行方式与结果记录见 [Windows 验证记录](../validation-windows.md)。
 
 ## 用法
 

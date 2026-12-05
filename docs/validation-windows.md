@@ -634,3 +634,9 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 
 `cargo test -p fluent-nsh --lib`（20 项）、`cargo build -p fluent-nsh-showcase --bin toggle_button`、目标 Clippy（`-D warnings`）、`cargo fmt --all --check`、`git diff --check`，以及 [Windows 独立探针](../scripts/windows/smoke_toggle_button_specimen.py)均通过。探针在浅色和深色下捕获两个切换方向的中间帧并检查取消选中的描边瞬切；减少动效轮两个方向都只有起、终颜色，高对比度轮验证静止颜色。[浅色](../target/windows-toggle-button-motion/light.png) · [深色](../target/windows-toggle-button-motion/dark.png)。无公开 API 变更；工程 Gallery 未构建或启动，macOS 未复验，未断言和 WinUI 每帧的颜色完全相同。
 - **边界**。未加像素基线；未复验真实系统高对比度与减少动效开关、其它 DPI 和 macOS；强调色固定为 Windows 默认值，未跟系统 `AccentPalette` 联动；不支持 WinUI 的第三态 indeterminate。
+
+#### ToggleButton 审核回归
+
+基准为 `2f0adf4` 加本次修复，Windows x64、150% DPI、NSH 0.7.2、rustc 1.98.0。独立探针分别向聚焦的图标按钮发送 Space、Enter 的按下、重复按下和松键，核对 `ToggleState` 与应用回调计数：前两阶段不变，每次松键只产生一次切换；按住 Space 离开并重新进入焦点后再释放不切换。给原生 `ToggleGroup` 动态禁用时，已选子钮保留 On 且忽略点击，填充与直接禁用的已选按钮一致，外缘不再绘制填充或描边；恢复后可再次切换。
+
+高对比度预览采到选中悬停填充和侧边同为 `(255,255,255)`，按下同为 `(0,0,0)`。预览下 ButtonFace 和 HighlightText 都是黑色，库测试使用不同的值单独锁定这两个令牌，以确认按下确实取 HighlightText。`cargo test -p fluent-nsh --lib --locked`（20 项）、独立示例构建、目标 Clippy（`-D warnings`）和 [Windows 独立探针](../scripts/windows/smoke_toggle_button_specimen.py)四轮（浅色、深色、高对比度预览、减少动效）通过。未构建或运行工程 Gallery，未验证 macOS。

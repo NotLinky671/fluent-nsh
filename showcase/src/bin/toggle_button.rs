@@ -1,10 +1,10 @@
 //! The ToggleButton specimen.
 //!
 //! WinUI Gallery's ToggleButton page: a plain toggle, one with custom content,
-//! an icon toggle, a pre-checked one and disabled ones. The readout under the
-//! first toggle turns a press, a key or a UI Automation toggle into a value the
-//! probe can read back, and the checkbox disables a live toggle so a probe can
-//! watch the state survive a disabled spell.
+//! an icon toggle, a pre-checked one and disabled ones. The readouts expose app
+//! state, including a count of icon toggle callbacks so the probe can spot
+//! duplicate activations. The checkbox disables a native group so the probe
+//! can watch its checked child keep its state while inheriting disablement.
 
 use fluent_nsh::{
     controls::{
@@ -15,6 +15,7 @@ use fluent_nsh::{
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
 use fluent_nsh_showcase::{specimen, specimen_theme_with_appearance};
+use nsh_base::toggle_group;
 use nsh_core::{element::ImageSrc, prelude::*};
 
 const BOLD_ICON: &str = include_str!("../../../assets/settings-20-regular.svg");
@@ -42,9 +43,10 @@ fn ToggleButtonSpecimen() -> impl IntoElement {
             let bold = signal(false);
             let italic = signal(false);
             let underline = signal(false);
+            let underline_changes = signal(0_u32);
             let pinned = signal(true);
             let custom = signal(true);
-            let disabled = signal(false);
+            let group_disabled = signal(false);
             specimen(
                 view()
                     .items_start()
@@ -78,21 +80,30 @@ fn ToggleButtonSpecimen() -> impl IntoElement {
                                 "Underline",
                                 underline,
                                 false,
-                                move |on| underline.set(on),
+                                move |on| {
+                                    underline_changes.update(|count| *count += 1);
+                                    underline.set(on);
+                                },
                                 svg(ImageSrc::svg_markup(BOLD_ICON)).size(px(16.0)),
                             ))
-                            .child(readout(palette, "Underline", underline)),
+                            .child(readout(palette, "Underline", underline))
+                            .child(
+                                text(move || {
+                                    format!("Underline changes: {}", underline_changes.get())
+                                })
+                                .text_size(px(14.0))
+                                .text_color(palette.muted),
+                            ),
                     )
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .gap(px(12.0))
-                            .child(fluent_toggle_button(
-                                "Pin to top",
-                                pinned,
-                                computed(move || disabled.get()),
-                                move |on| pinned.set(on),
+                            .child(toggle_group().disabled(group_disabled).child(
+                                fluent_toggle_button("Pin to top", pinned, false, move |on| {
+                                    pinned.set(on)
+                                }),
                             ))
                             .child(readout(palette, "Pin to top", pinned)),
                     )
@@ -118,14 +129,14 @@ fn ToggleButtonSpecimen() -> impl IntoElement {
                     .child(fluent_checkbox(
                         "Disable Pin to top",
                         computed(move || {
-                            if disabled.get() {
+                            if group_disabled.get() {
                                 CheckboxState::Checked
                             } else {
                                 CheckboxState::Unchecked
                             }
                         }),
                         false,
-                        move |checked| disabled.set(checked == CheckboxState::Checked),
+                        move |checked| group_disabled.set(checked == CheckboxState::Checked),
                     ))
                     .child(fluent_switch(
                         "Dark theme",

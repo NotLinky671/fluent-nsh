@@ -3,9 +3,9 @@
 WinUI's ToggleButton is a Button that keeps its checked state: unchecked it is
 the standard button, checked it is the accent button, and WinUI paints the
 checked fill under the 1 DIP stroke (`BackgroundSizing=OuterBorderEdge`). This
-probe checks that split, the pointer and keyboard paths, the disabled and
-switch-driven cases, the `TogglePattern` state and action, the 83 ms fill fade,
-and captures the light, dark and high-contrast renders.
+probe checks that split, pointer and keyboard release, inherited group
+disablement, the `TogglePattern` state and action, and the 83 ms fill fade.
+It captures the light, dark and high-contrast renders.
 """
 
 import argparse
@@ -25,6 +25,7 @@ from smoke_windows import (
     helpers,
     key,
     named,
+    post,
     u,
 )
 
@@ -73,8 +74,9 @@ CONTRAST = {
     'off_ink': (255, 255, 255),
     'off_ink_hover': (255, 255, 0),
     'on_rest': (255, 255, 0),
-    'on_hover': (255, 255, 255),
-    'on_pressed': (0, 0, 0),
+    'on_hover': (255, 255, 255),  # ButtonText
+    'on_hover_edge': (255, 255, 255),  # ButtonText, not Highlight
+    'on_pressed': (0, 0, 0),  # HighlightText (also ButtonFace in this preview)
     'on_ink': (0, 0, 0),
     'on_ink_hover': (0, 0, 0),
     'on_ink_pressed': (255, 255, 0),
@@ -276,7 +278,7 @@ def check_tree(probe):
         assert node['role'] == 'ControlType.Button', f'{name!r} is {node["role"]}'
     assert exactly(probe, DISABLED_OFF)['enabled'] is False
     assert exactly(probe, DISABLED_ON)['enabled'] is False
-    assert exactly(probe, PIN)['enabled'] is True
+    assert exactly(probe, PIN, 'Button')['enabled'] is True
 
 
 def check_box(probe):
@@ -372,18 +374,23 @@ def check_toggle_motion(probe, theme, reduced=False):
         _, off_edge = frame()
         u.SetCursorPos(x + width // 2, y + height // 2)
         u.mouse_event(0x0001, 0, 0, 0, None)  # MOUSEEVENTF_MOVE
-        time.sleep(0.25)
+        eventually(lambda: near(frame()[0], theme['off_hover']), 'pointer did not reach Bold')
 
         got_intermediate = set()
         for _ in range(3):
             for source, target in [('off', 'on'), ('on', 'off')]:
                 u.mouse_event(2, 0, 0, 0, None)  # MOUSEEVENTF_LEFTDOWN
                 try:
-                    time.sleep(0.25)
                     previous, previous_edge = frame()
+
+                    def pressed_frame():
+                        nonlocal previous, previous_edge
+                        previous, previous_edge = frame()
+                        return near(previous, theme[f'{source}_pressed'])
+
+                    eventually(pressed_frame, f'{source} press never reached its pressed fill')
                 finally:
                     u.mouse_event(4, 0, 0, 0, None)  # MOUSEEVENTF_LEFTUP
-                assert near(previous, theme[f'{source}_pressed']), previous
 
                 start = time.perf_counter()
                 frames = []
@@ -434,10 +441,10 @@ def check_clicks(probe):
     shows(probe, 'Bold: off')
     eventually(lambda: exactly(probe, BOLD, 'Button')['toggle'] == 'Off', 'Bold never turned off')
 
-    press(probe, PIN)
+    press(probe, PIN, 'Button')
     shows(probe, 'Pin to top: off')
     eventually(lambda: exactly(probe, PIN, 'Button')['toggle'] == 'Off', 'Pin never turned off')
-    press(probe, PIN)
+    press(probe, PIN, 'Button')
     shows(probe, 'Pin to top: on')
 
 
@@ -463,13 +470,52 @@ def check_leave(probe):
         topmost(probe.hwnd, False)
 
 
+def stays_at(read, expected, action):
+    """Observe the state while queued input and accessibility updates can run."""
+    deadline = time.monotonic() + 0.25
+    while True:
+        current = read()
+        assert current == expected, f'{action}: expected {expected}, got {current}'
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.025)
+
+
 def check_keyboard(probe):
-    """Space and Enter toggle on release, like WinUI's ButtonBase."""
+    """Neither down nor repeat toggles; each key release calls change once."""
     tab_to(probe, UNDERLINE)
-    key(probe.hwnd, 0x20)  # Space
-    shows(probe, 'Underline: on')
-    key(probe.hwnd, 0x0D)  # Enter
-    shows(probe, 'Underline: off')
+
+    def status():
+        tree = probe.automation.request('tree')
+        (button,) = named(tree, UNDERLINE, 'Button')
+        prefix = 'Underline changes: '
+        (counter,) = [node['name'] for node in tree if node['name'].startswith(prefix)]
+        return button['toggle'], int(counter[len(prefix):])
+
+    before = ('Off', 0)
+    for vk, name, after in [(0x20, 'Space', ('On', 1)), (0x0D, 'Enter', ('Off', 2))]:
+        post(probe.hwnd, 0x0100, vk, 0x00000001)
+        try:
+            stays_at(status, before, f'{name} keydown')
+            # Bit 30 is the previous key state; set it for each repeat.
+            for _ in range(3):
+                post(probe.hwnd, 0x0100, vk, 0x40000001)
+            stays_at(status, before, f'{name} repeat keydowns')
+        finally:
+            post(probe.hwnd, 0x0101, vk, 0xC0000001)
+        eventually(lambda: status() == after, f'{name} keyup did not produce {after}')
+        stays_at(status, after, f'after {name} keyup')
+        before = after
+
+    post(probe.hwnd, 0x0100, 0x20, 0x00000001)
+    try:
+        stays_at(status, before, 'Space before focus leaves the toggle')
+        tab_to(probe, BOLD)
+        tab_to(probe, UNDERLINE)
+    finally:
+        post(probe.hwnd, 0x0101, 0x20, 0xC0000001)
+    stays_at(status, before, 'Space release after losing and regaining focus')
+    print('Space and Enter: no change on down/repeat, one on release, none after blur')
 
 
 def check_disabled(probe):
@@ -482,19 +528,44 @@ def check_disabled(probe):
     assert after == before, f'disabled toggles changed: {before} -> {after}'
 
 
-def check_switch(probe):
-    """The app's own switch disables a live toggle without losing its state."""
-    press(probe, PIN) if exactly(probe, PIN, 'Button')['toggle'] == 'Off' else None
-    eventually(lambda: exactly(probe, PIN, 'Button')['toggle'] == 'On', 'Pin never reached On')
+def check_disabled_group(probe):
+    """A native ToggleGroup disables both the interaction and the checked styling."""
+    def status():
+        node = exactly(probe, PIN, 'Button')
+        return node['enabled'], node['toggle']
+
+    def pin_edge_and_surface():
+        x, y, _, height = exactly(probe, PIN, 'Button')['bounds']
+        ox, oy = helpers.client_origin(probe.hwnd)
+        x, y = x - ox, y - oy + height // 2
+        image = capture(probe.hwnd, output_size=None)
+        return image.getpixel((x + int(probe.scale / 2), y)), image.getpixel((x - 8, y))
+
+    if status()[1] == 'Off':
+        press(probe, PIN, 'Button')
+    eventually(lambda: status() == (True, 'On'), 'Pin never reached enabled and On')
+    clear_hover(probe.hwnd)
+    enabled_fill = LIGHT['on_rest']
+    disabled_fill = fill(probe, DISABLED_ON)
+    assert near(fill(probe, PIN), enabled_fill), 'Pin started without its checked fill'
+    assert not near(disabled_fill, enabled_fill), 'the checked fills do not distinguish disablement'
+    edge, surface = pin_edge_and_surface()
+    assert not near(edge, surface), 'enabled Pin started without its checked edge'
+
     press(probe, DISABLE, 'CheckBox')
-    eventually(lambda: exactly(probe, PIN, 'Button')['enabled'] is False, 'the switch never disabled Pin')
-    press(probe, PIN)
-    time.sleep(0.4)
-    assert exactly(probe, PIN, 'Button')['toggle'] == 'On', 'a disabled Pin lost its checked state'
+    eventually(lambda: status() == (False, 'On'), 'the group never disabled its checked child')
+    eventually(lambda: near(fill(probe, PIN), disabled_fill),
+               f'group-disabled Pin did not match the directly disabled checked fill {disabled_fill}')
+    edge, surface = pin_edge_and_surface()
+    assert near(edge, surface), f'group-disabled Pin still paints an outer edge: {edge} vs {surface}'
+    press(probe, PIN, 'Button')
+    stays_at(status, (False, 'On'), 'clicking a child of the disabled ToggleGroup')
+
     press(probe, DISABLE, 'CheckBox')
-    eventually(lambda: exactly(probe, PIN, 'Button')['enabled'] is True, 'Pin stayed disabled')
-    press(probe, PIN)
-    shows(probe, 'Pin to top: off')
+    eventually(lambda: status() == (True, 'On'), 'Pin stayed disabled or lost its checked state')
+    eventually(lambda: near(fill(probe, PIN), enabled_fill), 'Pin did not restore its checked fill')
+    press(probe, PIN, 'Button')
+    eventually(lambda: status() == (True, 'Off'), 'Pin did not toggle after re-enabling its group')
 
 
 def check_uia_toggle(probe):
@@ -506,8 +577,47 @@ def check_uia_toggle(probe):
     shows(probe, 'Italic: off')
 
 
+def check_checked_contrast_pointer(probe):
+    """The checked hover and press use WinUI's same system color for fill and stroke."""
+    x, y, width, height = exactly(probe, PIN, 'Button')['bounds']
+    ox, oy = helpers.client_origin(probe.hwnd)
+    left, middle = x - ox, y - oy + height // 2
+    interior = (left + round(5 * probe.scale), middle)
+    edge = (left + int(probe.scale / 2), middle)
+
+    def expect(state, fill_color, edge_color):
+        actual = None
+
+        def matches():
+            nonlocal actual
+            frame = capture(probe.hwnd, output_size=None)
+            actual = frame.getpixel(interior), frame.getpixel(edge)
+            return near(actual[0], fill_color) and near(actual[1], edge_color)
+
+        try:
+            eventually(matches, f'checked {state} did not paint fill {fill_color} and edge {edge_color}')
+        except AssertionError as error:
+            raise AssertionError(f'{error}; last (fill, edge): {actual}') from error
+        print(f'checked contrast {state}: fill {actual[0]}, edge {actual[1]}')
+
+    topmost(probe.hwnd, True)
+    try:
+        u.SetCursorPos(x + width // 2, y + height // 2)
+        u.mouse_event(0x0001, 0, 0, 0, None)  # MOUSEEVENTF_MOVE
+        expect('hover', CONTRAST['on_hover'], CONTRAST['on_hover_edge'])
+        u.mouse_event(0x0002, 0, 0, 0, None)  # MOUSEEVENTF_LEFTDOWN
+        try:
+            expect('press', CONTRAST['on_pressed'], CONTRAST['on_pressed'])
+        finally:
+            u.SetCursorPos(2, 2)
+            u.mouse_event(0x0004, 0, 0, 0, None)  # MOUSEEVENTF_LEFTUP
+    finally:
+        topmost(probe.hwnd, False)
+        clear_hover(probe.hwnd)
+
+
 def check_contrast(probe):
-    """The high-contrast preview keeps WinUI's system pair: ButtonFace/Text, then Highlight."""
+    """Verify the unchecked and checked system colors, then checked pointer states."""
     for name, background, foreground, state in [
         (BOLD, CONTRAST['off_rest'], CONTRAST['off_ink'], 'Off'),
         (PIN, CONTRAST['on_rest'], CONTRAST['on_ink'], 'On'),
@@ -519,6 +629,8 @@ def check_contrast(probe):
         assert near(glyph(probe, name), foreground, tolerance=8), (
             f'{name!r} paints its label {glyph(probe, name)}, not {foreground}'
         )
+    check_checked_contrast_pointer(probe)
+    assert exactly(probe, PIN, 'Button')['toggle'] == 'On', 'the visual press changed checked state'
 
 
 def pose(probe):
@@ -527,7 +639,7 @@ def pose(probe):
         if exactly(probe, name, 'Button')['toggle'] == 'Off':
             press(probe, name)
     if exactly(probe, PIN, 'Button')['toggle'] == 'Off':
-        press(probe, PIN)
+        press(probe, PIN, 'Button')
     shows(probe, 'Bold: on')
     shows(probe, 'Underline: on')
     shows(probe, 'Pin to top: on')
@@ -544,7 +656,7 @@ def exercise(probe):
     check_leave(probe)
     check_keyboard(probe)
     check_disabled(probe)
-    check_switch(probe)
+    check_disabled_group(probe)
     check_uia_toggle(probe)
     pose(probe)
 
