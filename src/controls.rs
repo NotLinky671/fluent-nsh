@@ -1,6 +1,6 @@
 //! Fluent styling over the published NSH base controls.
 
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
@@ -11,6 +11,7 @@ use nsh_core::{
 };
 
 mod drop_down_chevron;
+mod repeat_button;
 
 use self::drop_down_chevron::ChevronMotion;
 use crate::{
@@ -67,22 +68,16 @@ pub fn fluent_button(
     .child(button_text(label))
 }
 
-/// WinUI's default `RepeatButton.Delay`: how long the first press is held
-/// before the repeats begin.
+/// WinUI's default `RepeatButton.Delay`: time between the initial activation and the first repeat.
 pub const REPEAT_DELAY_MS: u64 = 250;
 
-/// WinUI's default `RepeatButton.Interval`: the gap between repeated presses.
+/// WinUI's default `RepeatButton.Interval`: the gap between repeated activations.
 pub const REPEAT_INTERVAL_MS: u64 = 250;
 
-/// A button that keeps reporting presses while the pointer holds it down.
-///
-/// WinUI's `RepeatButton` is a `Button` in `ClickMode=Press`: it reports the
-/// press as soon as the pointer goes down, then keeps reporting it after
-/// `Delay` and every `Interval` until the pointer is released or leaves. The
-/// visual states, fill, border, text and keyboard activation are the default
-/// button's, so this shares [`fluent_button`]'s shell.
-///
-/// `press` runs once on the pointer going down and then on every repeat.
+/// A button that activates on pointer down or on Space/Enter key down and
+/// repeats while that input is held. Releasing, leaving the button with the
+/// pointer, losing keyboard focus during a key hold, or disabling stops it.
+/// An assistive-technology activation calls `press` once without repeating.
 pub fn fluent_repeat_button(
     label: impl Into<Prop<SharedString>>,
     disabled: impl Into<Prop<bool>>,
@@ -91,11 +86,9 @@ pub fn fluent_repeat_button(
     fluent_repeat_button_with(label, disabled, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, press)
 }
 
-/// A repeat button with a caller-chosen `Delay` and `Interval`, in
-/// milliseconds. WinUI rejects an interval of zero; this clamps it to 1 ms so a
-/// caller cannot spin the frame loop.
-///
-/// A zero delay starts repeating immediately.
+/// A repeat button with a custom delay and interval in milliseconds.
+/// A zero delay skips the initial wait and starts the interval after the
+/// immediate activation. The interval is at least one millisecond.
 pub fn fluent_repeat_button_with(
     label: impl Into<Prop<SharedString>>,
     disabled: impl Into<Prop<bool>>,
@@ -103,91 +96,13 @@ pub fn fluent_repeat_button_with(
     interval_ms: u64,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let label = label.into();
-    let press = Rc::new(press);
-    let delay = Duration::from_millis(delay_ms);
-    let interval = Duration::from_millis(interval_ms.max(1));
-    // Two handles, because WinUI starts the timer with `Delay` and switches it
-    // to `Interval` on the first tick: the first wait and the repeat are
-    // separate tasks, and stopping cancels whichever is live.
-    let first = stored(None::<Spawned<()>>);
-    let ticks = stored(None::<Spawned<()>>);
-    let start: Rc<dyn Fn()> = {
-        let press = Rc::clone(&press);
-        Rc::new(move || {
-            stop_repeat(first, ticks);
-            press();
-            let tick = {
-                let press = Rc::clone(&press);
-                move || press()
-            };
-            if delay.is_zero() {
-                ticks.replace(Some(set_interval(interval, tick)));
-            } else {
-                // WinUI's `ButtonBase::OnTimeout` clicks on the first tick and
-                // only then switches the timer to `Interval`; starting the
-                // interval inside the delay would push the second press out to
-                // `Delay + Interval`.
-                first.replace(Some(set_timeout(delay, move || {
-                    tick();
-                    ticks.replace(Some(set_interval(interval, tick)));
-                })));
-            }
-        })
-    };
-    let stop: Rc<dyn Fn()> = Rc::new(move || stop_repeat(first, ticks));
-    let disabled = disabled.into();
-    let (key_start, key_stop) = (Rc::clone(&start), Rc::clone(&stop));
-    let off = disabled;
-    let button = button_padding(button_shell(
-        FluentTheme::current(),
-        ButtonAppearance::Default,
-        disabled,
-        Prop::bind(move || Some(label.get())),
-    ))
-    .on_press_down({
-        let start = Rc::clone(&start);
-        move |_: &()| start()
-    })
-    // The pointer leaving the button counts as a release, as WinUI's
-    // `m_pointerCausingRepeat` does.
-    .on_press_up(move |_: &()| stop())
-    .child(button_text(label));
-    // WinUI repeats a held Space or Return too (`m_keyboardCausingRepeat`),
-    // and the base button reports no key press of its own, so the repeat
-    // starts and stops here. The listener sits on a wrapper: key events bubble
-    // from the focused button to its ancestors, while the button keeps the only
-    // tab stop and its own focus ring. An auto-repeat must not restart the
-    // timer, so it is ignored.
-    view()
-        .on_key_down(move |event: &KeyEvent| {
-            if event.repeat || off.get() || !activates(event) {
-                return;
-            }
-            key_start();
-        })
-        .on_key_up(move |event: &KeyEvent| {
-            if activates(event) {
-                key_stop();
-            }
-        })
-        .child(button)
-}
-
-/// Whether a key press is a button activation: Space or Return, on the main key
-/// block or the numeric keypad.
-fn activates(event: &KeyEvent) -> bool {
-    matches!(event.key.as_ref(), " " | "Enter")
-        || matches!(event.code.as_ref(), "Space" | "Enter" | "NumpadEnter")
-}
-
-fn stop_repeat(first: Stored<Option<Spawned<()>>>, ticks: Stored<Option<Spawned<()>>>) {
-    if let Some(task) = first.replace(None) {
-        task.cancel();
-    }
-    if let Some(task) = ticks.replace(None) {
-        task.cancel();
-    }
+    repeat_button::repeat_button(
+        label.into(),
+        disabled.into(),
+        delay_ms,
+        interval_ms,
+        Rc::new(press),
+    )
 }
 
 /// A button with custom content and an optional accessible name override.
@@ -241,7 +156,7 @@ pub fn fluent_icon_button(
 }
 
 // WinUI's 11/5/11/6 content padding for text buttons.
-fn button_padding(button: nsh_base::ButtonElement) -> nsh_base::ButtonElement {
+fn button_padding<T: Styled>(button: T) -> T {
     button.px(px(11.0)).pt(px(5.0)).pb(px(6.0))
 }
 
@@ -259,6 +174,65 @@ fn button_shell(
     disabled: Prop<bool>,
     accessibility_label: Prop<Option<SharedString>>,
 ) -> nsh_base::ButtonElement {
+    button_chrome(
+        nsh_base::button()
+            .disabled(disabled)
+            .accessibility_label(accessibility_label),
+        theme,
+        appearance,
+        disabled,
+        None,
+    )
+}
+
+// A repeat button supplies its own held state; ordinary buttons keep their
+// native active selectors and native press behavior.
+trait ButtonSurface: Styled + ParentElement {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self;
+}
+
+impl ButtonSurface for nsh_base::ButtonElement {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self {
+        self.hover(hover)
+            .active(active)
+            .focus_visible(focus_visible)
+            .disabled_style(disabled)
+    }
+}
+
+impl ButtonSurface for nsh_core::element::View {
+    fn button_variants(
+        self,
+        hover: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        _active: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        focus_visible: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        disabled: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self {
+        self.hover(hover)
+            .focus_visible(focus_visible)
+            .disabled_style(disabled)
+    }
+}
+
+fn button_chrome<T: ButtonSurface>(
+    shell: T,
+    theme: FluentTheme,
+    appearance: ButtonAppearance,
+    disabled: Prop<bool>,
+    held: Option<Prop<bool>>,
+) -> T {
     use ButtonAppearance::*;
     let palette = theme.palette;
     let accent = appearance == Accent;
@@ -358,7 +332,8 @@ fn button_shell(
         disabled_fill.light.to_hex(),
         disabled_fill.dark.to_hex(),
     );
-    let fill = view()
+    let is_held = move || held.is_some_and(|held| held.get());
+    let mut fill = view()
         .absolute()
         .inset_0()
         .rounded(px(BUTTON_RADIUS - 1.0))
@@ -366,7 +341,6 @@ fn button_shell(
         .accessibility_elements_hidden(true)
         .bg(resting)
         .group_hover_named(BUTTON_FILL_GROUP, move |style| style.bg(hover))
-        .group_active_named(BUTTON_FILL_GROUP, move |style| style.bg(pressed))
         .app_class(Some(disabled_background.into()))
         .transition_colors()
         .duration(move || {
@@ -377,9 +351,52 @@ fn button_shell(
             }
         })
         .ease_linear();
-    let mut shell = nsh_base::button()
-        .disabled(disabled)
-        .accessibility_label(accessibility_label)
+    if held.is_some() {
+        fill = fill
+            .bg(move || if is_held() { pressed } else { resting })
+            .group_hover_named(BUTTON_FILL_GROUP, move |style| {
+                style.bg(move || if is_held() { pressed } else { hover })
+            });
+    } else {
+        fill = fill.group_active_named(BUTTON_FILL_GROUP, move |style| style.bg(pressed));
+    }
+    let pressed_style = move |style: StyleRefinement| {
+        let style = style.text_color(ink_pressed);
+        if accent {
+            style.border_color(CLEAR)
+        } else if palette.high_contrast {
+            style.border_color(palette.action_text)
+        } else if subtle {
+            style.border_color(pressed)
+        } else {
+            // Pressing collapses the gradient: every side takes the soft end.
+            style.border_t_color(soft).border_b_color(soft)
+        }
+    };
+    let hover_style = move |style: StyleRefinement| {
+        if held.is_some() {
+            let style = style.text_color(move || if is_held() { ink_pressed } else { ink_hover });
+            if palette.high_contrast {
+                return style.border_color(move || {
+                    if is_held() {
+                        palette.action_text
+                    } else {
+                        palette.action
+                    }
+                });
+            }
+            return style;
+        }
+        let style = style.text_color(ink_hover);
+        if palette.high_contrast {
+            style.border_color(palette.action)
+        } else if subtle {
+            style.border_color(hover)
+        } else {
+            style
+        }
+    };
+    let mut shell = shell
         .relative()
         .group_named(BUTTON_FILL_GROUP)
         .min_h(px(32.0))
@@ -389,62 +406,65 @@ fn button_shell(
         .border_1()
         .border_color(soft)
         .text_color(ink)
-        .hover(move |style| {
-            let style = style.text_color(ink_hover);
-            if palette.high_contrast {
-                style.border_color(palette.action)
-            } else if subtle {
-                style.border_color(hover)
-            } else {
-                style
-            }
-        })
-        .active(move |style| {
-            let style = style.text_color(ink_pressed);
-            if accent {
-                style.border_color(CLEAR)
-            } else if palette.high_contrast {
-                style.border_color(palette.action_text)
-            } else if subtle {
-                style.border_color(pressed)
-            } else {
-                // Pressing collapses the gradient: every side takes the soft end.
-                style.border_t_color(soft).border_b_color(soft)
-            }
-        })
-        .focus_visible(move |style| focus(style, palette))
-        .disabled_style(move |style| {
-            style.text_color(disabled_ink).border_color(
-                if accent || subtle || palette.high_contrast {
-                    CLEAR
-                } else {
-                    Palette::CONTROL_EDGE
-                },
-            )
-        })
+        .button_variants(
+            hover_style,
+            pressed_style,
+            move |style| focus(style, palette),
+            move |style| {
+                style.text_color(disabled_ink).border_color(
+                    if accent || subtle || palette.high_contrast {
+                        CLEAR
+                    } else {
+                        Palette::CONTROL_EDGE
+                    },
+                )
+            },
+        )
         .child(fill);
     if elevated {
         let disabled_edges = disabled;
         shell = shell
-            .border_t_color(move || if disabled.get() { soft } else { top_edge })
-            .border_b_color(move || if disabled.get() { soft } else { bottom_edge });
+            .border_t_color(move || {
+                if disabled.get() || is_held() {
+                    soft
+                } else {
+                    top_edge
+                }
+            })
+            .border_b_color(move || {
+                if disabled.get() || is_held() {
+                    soft
+                } else {
+                    bottom_edge
+                }
+            });
         if flipped {
             // The dark dictionary leaves the gradient unflipped, so the band
             // climbs back to the top there.
             shell = shell.dark(move |style| {
                 style
                     .border_t_color(move || {
-                        if disabled_edges.get() {
+                        if disabled_edges.get() || is_held() {
                             soft
                         } else {
                             bottom_edge
                         }
                     })
-                    .border_b_color(move || if disabled_edges.get() { soft } else { top_edge })
+                    .border_b_color(move || {
+                        if disabled_edges.get() || is_held() {
+                            soft
+                        } else {
+                            top_edge
+                        }
+                    })
             });
         }
     }
-    shell
+    if held.is_some() {
+        shell.style_when(is_held, pressed_style)
+    } else {
+        shell
+    }
 }
 
 /// A checkbox's controlled value. Activating a mixed box requests Checked.
