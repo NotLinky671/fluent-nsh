@@ -583,3 +583,12 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - **一条无法构造的破坏**。"把 `duration` 改成恒定 83 ms"在减少动效下仍看不到渐变：定向实验（恒定 83 ms，分别以 `--light --reduced-motion` 与 `--light` 启动并采样）显示减少动效轮从页面色直接落到悬停色、没有中间样本，普通轮才有 `(242, 242, 242)`、`(238, 238, 238)` 等中间值，说明压制来自平台而不是本库那条分支，删掉它不改变可观察行为。教训：破坏必须打到能改变可观察行为的位置。
 - **回归**。`cargo fmt --all --check`、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、Rustdoc、`cargo check -p fluent-nsh-gallery` 通过；独立 `hyperlink_button` 探针四轮（浅色、深色、高对比度预览、减少动效）通过。
 - **边界**。未构建或启动工程 Gallery，未加像素基线；未复验 macOS、其它 DPI、真实系统高对比度与减少动效开关；静止色用库内固定的强调蓝，未跟系统 `AccentPalette` 联动；macOS 与 Linux 上该控件尚未实现。`ButtonPadding`、`ControlCornerRadius` 的字面值与 `UnderlineVisibleResourceDirective` 的默认值仍未在源码里找到。
+
+### 2026-12-05 HyperlinkButton 审核修复
+
+基准为 `8c6bbd1` 加工作树修复。Windows x64 10.0.26200、150% DPI、NSH 0.7.2。
+
+- 独立案例的浅色、深色、高对比度预览与减少动效四轮均通过。Tab 跳过禁用链接并显示焦点环。Enter 和 Space 的首次按下和重复按下均不计数，每次匹配的松键只计数一次。按住时失焦，或禁用后恢复并重新聚焦，均不补触发。指针按住后禁用再松开时计数保持不变。启用的链接通过 UI Automation Invoke 计数一次，禁用态没有 Invoke 模式。
+- 使用同一探针单独运行旧版的鼠标和键盘用例。按住后禁用再松开时旧版计数由 1 加到 2。Enter 首次按下时旧版计数由 2 加到 3，两个新增断言均检出回归。
+- 高对比度预览在独立 `#202020` 底色上确认静止青色、悬停白色、按下黄色、禁用灰色，四态均透出底色。[高对比度预览](../target/windows-hyperlink-review-fix/contrast.png) · [浅色](../target/windows-hyperlink-review-fix/light.png) · [深色](../target/windows-hyperlink-review-fix/dark.png)
+- 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、showcase 测试、Rustdoc 与 Gallery 编译检查通过。工程 Gallery 未构建或启动。真实 Windows 高对比度主题、其他 DPI、macOS 和浏览器实际启动未复验。

@@ -22,19 +22,6 @@ pub struct Palette {
     pub action: AdaptiveColor,
     pub action_text: AdaptiveColor,
     pub action_hover: AdaptiveColor,
-    /// `AccentTextFillColorPrimary` / `…Secondary` / `…Tertiary`: the text of a
-    /// hyperlink. The light theme rests on the official `Dark2` step
-    /// (`#003E92`), a deep blue rather than the accent button's fill blue; the
-    /// dark theme rests on `#93E1F4`. The pointer deepens the light text to
-    /// `#001464` and raises the fill (the dark text stays put); a press settles
-    /// on `#0063BE` in light and `#4CC3FF` in dark. WinUI walks `Dark2` →
-    /// `Dark3` → `Dark1`; see the deviations in `docs/controls/hyperlink-button.md`.
-    pub link: AdaptiveColor,
-    pub link_hover: AdaptiveColor,
-    pub link_pressed: AdaptiveColor,
-    /// A disabled hyperlink: WinUI's AccentTextFillColorDisabled, which is a
-    /// neutral at 36 % rather than the accent or the label grey.
-    pub link_disabled: AdaptiveColor,
     pub hover: AdaptiveColor,
     /// WinUI's button fills: `ControlFillColorDefault`, `…Secondary` under the
     /// pointer, `…Tertiary` while pressed and `…Disabled`. Each one is
@@ -225,16 +212,6 @@ impl Palette {
         action: AdaptiveColor::rgb(0x0f6cbd, 0x115ea3),
         action_text: AdaptiveColor::rgb(0xffffff, 0xffffff),
         action_hover: AdaptiveColor::rgb(0x115ea3, 0x0f6cbd),
-        // The accent button's own blue (`SystemAccentColorDark1` of the default
-        // The official resting step (`SystemAccentColorDark2`), so a light link
-        // reads as deep blue text rather than the accent button's fill blue. The
-        // pointer deepens the text to `#001464` and raises the fill; a press
-        // settles on a mid step. Dark rests on a pale cyan, keeps it under the
-        // pointer, and darkens on press.
-        link: AdaptiveColor::rgb(0x003e92, 0x93e1f4),
-        link_hover: AdaptiveColor::rgb(0x001464, 0x93e1f4),
-        link_pressed: AdaptiveColor::rgb(0x0063be, 0x4cc3ff),
-        link_disabled: edge(shade(92.0 / 255.0), veil(93.0 / 255.0)),
         hover: AdaptiveColor::rgb(0xf5f5f5, 0x383838),
         // `ControlFillColorDefault` / `…Secondary` / `…Tertiary` / `…Disabled`:
         // translucent, so the page behind the button shows through as in WinUI.
@@ -308,13 +285,6 @@ impl Palette {
             action: highlight,
             action_text: highlight_text,
             action_hover: highlight,
-            // A high-contrast hyperlink is the system accent text, which is the
-            // highlight colour; all three states take it, as the resource
-            // dictionary's `SystemControlHyperlinkTextBrush` does.
-            link: highlight,
-            link_hover: highlight,
-            link_pressed: highlight,
-            link_disabled: gray,
             hover: surface,
             // See WinUI Button_themeresources.xaml, HighContrast dictionary.
             control_fill: button_face,
@@ -383,14 +353,19 @@ pub const UI_FONT: Option<&str> = None;
 #[derive(Clone, Copy)]
 pub struct FluentTheme {
     pub(crate) palette: Palette,
+    contrast_hotlight: Option<AdaptiveColor>,
     force_reduce_motion: bool,
 }
 
 impl FluentTheme {
     /// Read the current system contrast palette. Controls also respect system motion preferences.
     pub fn system() -> Self {
+        let (palette, contrast_hotlight) = system_contrast()
+            .map(|(palette, hotlight)| (palette, Some(hotlight)))
+            .unwrap_or((Palette::STANDARD, None));
         Self {
-            palette: system_contrast().unwrap_or(Palette::STANDARD),
+            palette,
+            contrast_hotlight,
             force_reduce_motion: false,
         }
     }
@@ -405,6 +380,7 @@ impl FluentTheme {
             0xc0c0c0,
             (0x000000, 0xffffff),
         );
+        self.contrast_hotlight = Some(AdaptiveColor::rgb(0x00ffff, 0x00ffff));
         self
     }
 
@@ -422,6 +398,25 @@ impl FluentTheme {
     /// Colors used by controls and available for styling application content.
     pub fn palette(self) -> Palette {
         self.palette
+    }
+
+    /// Hyperlink foreground colors in rest, hover, pressed and disabled order.
+    pub(crate) fn hyperlink_foregrounds(self) -> [AdaptiveColor; 4] {
+        if let Some(hotlight) = self.contrast_hotlight {
+            return [
+                hotlight,
+                self.palette.ink,
+                self.palette.action,
+                self.palette.disabled_text,
+            ];
+        }
+
+        [
+            AdaptiveColor::rgb(0x003e92, 0x93e1f4),
+            AdaptiveColor::rgb(0x001464, 0x93e1f4),
+            AdaptiveColor::rgb(0x0063be, 0x4cc3ff),
+            edge(shade(92.0 / 255.0), veil(93.0 / 255.0)),
+        ]
     }
 
     /// The requested appearance after applying the system contrast preference.
@@ -454,11 +449,11 @@ impl FluentTheme {
 }
 
 #[cfg(windows)]
-fn system_contrast() -> Option<Palette> {
+fn system_contrast() -> Option<(Palette, AdaptiveColor)> {
     use windows::Win32::{
         Graphics::Gdi::{
             COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
-            COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
+            COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
@@ -486,14 +481,16 @@ fn system_contrast() -> Option<Palette> {
 
     // SAFETY: GetSysColor takes a system color index and returns a COLORREF.
     let color = |index| colorref_to_rgb(unsafe { GetSysColor(index) });
-    Some(Palette::contrast(
+    let palette = Palette::contrast(
         color(COLOR_WINDOW),
         color(COLOR_WINDOWTEXT),
         color(COLOR_HIGHLIGHT),
         color(COLOR_HIGHLIGHTTEXT),
         color(COLOR_GRAYTEXT),
         (color(COLOR_BTNFACE), color(COLOR_BTNTEXT)),
-    ))
+    );
+    let hotlight = color(COLOR_HOTLIGHT);
+    Some((palette, AdaptiveColor::rgb(hotlight, hotlight)))
 }
 
 #[cfg(windows)]
@@ -502,7 +499,7 @@ fn colorref_to_rgb(value: u32) -> u32 {
 }
 
 #[cfg(not(windows))]
-fn system_contrast() -> Option<Palette> {
+fn system_contrast() -> Option<(Palette, AdaptiveColor)> {
     None
 }
 

@@ -21,16 +21,24 @@ fn counting_link(
     palette: Palette,
     disabled: Signal<bool>,
     clicks: Signal<i32>,
+    contrast_preview: bool,
 ) -> impl IntoElement {
     view()
         .items_start()
         .gap_2()
-        .child(fluent_hyperlink(
-            "Count clicks",
-            None::<SharedString>,
-            computed(move || disabled.get()),
-            move || clicks.update(|count| *count += 1),
-        ))
+        .child(
+            // Distinguish a transparent contrast link from an incorrectly opaque fill.
+            view()
+                .when(contrast_preview, |view| {
+                    view.bg(AdaptiveColor::rgb(0x202020, 0x202020))
+                })
+                .child(fluent_hyperlink(
+                    "Count clicks",
+                    None::<SharedString>,
+                    computed(move || disabled.get()),
+                    move || clicks.update(|count| *count += 1),
+                )),
+        )
         .child(
             text(move || format!("Clicks: {}", clicks.get()))
                 .text_size(px(14.0))
@@ -41,6 +49,7 @@ fn counting_link(
 #[component]
 fn HyperlinkButtonSpecimen() -> impl IntoElement {
     let (theme, appearance) = specimen_theme_with_appearance();
+    let contrast_preview = std::env::args_os().any(|arg| arg == "--high-contrast-preview");
     fluent_window(
         "main",
         "HyperlinkButton",
@@ -86,7 +95,7 @@ fn HyperlinkButtonSpecimen() -> impl IntoElement {
                         true,
                         || {},
                     ))
-                    .child(counting_link(palette, disabled, clicks))
+                    .child(counting_link(palette, disabled, clicks, contrast_preview))
                     .child(fluent_checkbox(
                         "Disable the counting link",
                         computed(move || {

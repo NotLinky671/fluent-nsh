@@ -69,13 +69,15 @@ DARK_TEXT_PRESSED = (76, 195, 255)
 DARK_FILL_HOVER = (45, 45, 45)
 DARK_FILL_PRESSED = (41, 41, 41)
 
+CONTRAST_BACKDROP = (32, 32, 32)
+CONTRAST_TEXT = (0, 255, 255)
+CONTRAST_TEXT_HOVER = (255, 255, 255)
+CONTRAST_TEXT_PRESSED = (255, 255, 0)
+CONTRAST_TEXT_DISABLED = (192, 192, 192)
 
-def executable() -> Path:
-    return ROOT / 'target' / 'debug' / 'hyperlink_button.exe'
 
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
+def launch(exe, flags, log):
+    app = subprocess.Popen([str(exe), *flags], stdout=subprocess.DEVNULL, stderr=log)
     hwnd = None
     for _ in range(200):
         if app.poll() is not None:
@@ -126,17 +128,20 @@ def spot(probe, node, dx, dy):
     return (left - ox + round(dx * probe.scale), top - oy + round(dy * probe.scale))
 
 
-def fill(probe, node):
+def fill(probe, node, image=None):
     """The background just inside the link's left padding, clear of the label."""
-    return frame(probe).getpixel(spot(probe, node, 5.0, 16.0))[:3]
+    if image is None:
+        image = frame(probe)
+    return image.getpixel(spot(probe, node, 5.0, 16.0))[:3]
 
 
-def glyph(probe, node):
+def glyph(probe, node, image=None):
     """The label's stroke: the pixel that differs most from the link's fill."""
-    image = frame(probe)
+    if image is None:
+        image = frame(probe)
     left, top, width, height = node['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
-    background = image.getpixel(spot(probe, node, 5.0, 16.0))[:3]
+    background = fill(probe, node, image)
     best, found = -1, None
     for row in range(int(height * 0.25), int(height * 0.75)):
         for column in range(int(11 * probe.scale), int(width * 0.9)):
@@ -163,12 +168,18 @@ def unhover(probe):
     time.sleep(0.25)
 
 
+def center(probe, node):
+    left, top, width, height = node['bounds']
+    ox, oy = helpers.client_origin(probe.hwnd)
+    return left - ox + width // 2, top - oy + height // 2
+
+
 def hold(probe, name, settle=0.30):
     """Press the link and keep the button down, so the pressed state is stable."""
     node = link(probe, name)
     left, top, width, height = node['bounds']
-    ox, oy = helpers.client_origin(probe.hwnd)
-    point = (left - ox + width // 2) | ((top - oy + height // 2) << 16)
+    x, y = center(probe, node)
+    point = x | (y << 16)
     topmost(probe.hwnd, True)
     u.SetCursorPos(left + width // 2, top + height // 2)
     post(probe.hwnd, 0x0200, 0, point)
@@ -177,19 +188,19 @@ def hold(probe, name, settle=0.30):
     return node
 
 
-def release(probe, away=True):
-    """Let the button up, off the link when `away`, so no press is reported."""
-    if away:
+def release(probe, *, at=None):
+    if at is None:
         unhover(probe)
-    post(probe.hwnd, 0x0202, 0, 0)
+        at = (0, 0)
+    x, y = at
+    post(probe.hwnd, 0x0202, 0, x | (y << 16))
     time.sleep(0.2)
 
 
 def press(probe, name):
     node = link(probe, name)
-    left, top, width, height = node['bounds']
+    x, y = center(probe, node)
     ox, oy = helpers.client_origin(probe.hwnd)
-    x, y = left - ox + width // 2, top - oy + height // 2
     u.SetCursorPos(ox + x, oy + y)
     u.SetForegroundWindow(probe.hwnd)
     time.sleep(0.15)
@@ -262,46 +273,148 @@ def check_pressed(probe, *, dark=False):
         release(probe)
 
 
+def click_count(probe):
+    prefix = 'Clicks: '
+    labels = {node['name'] for node in tree(probe) if node['name'].startswith(prefix)}
+    assert len(labels) == 1, f'expected one click count in UI Automation, found {labels}'
+    return int(labels.pop()[len(prefix):])
+
+
+def wait_for_clicks(probe, expected, action):
+    def reached_count():
+        actual = click_count(probe)
+        assert actual <= expected, f'{action}: expected Clicks: {expected}, got Clicks: {actual}'
+        return actual == expected
+
+    eventually(reached_count, f'{action}: did not reach Clicks: {expected}')
+
+
+def expect_unchanged_clicks(probe, expected, action):
+    # Give the posted input and subsequent accessibility updates time to run.
+    deadline = time.monotonic() + 0.25
+    while True:
+        actual = click_count(probe)
+        assert actual == expected, f'{action}: expected Clicks: {expected}, got Clicks: {actual}'
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.025)
+
+
+def set_counting_disabled(probe, disabled):
+    probe.automation.request('focus ' + SWITCH)
+    eventually(lambda: one(probe, SWITCH)['focused'], 'the switch did not take focus')
+    key(probe.hwnd, 0x20)
+    state = 'disabled' if disabled else 'enabled'
+    eventually(lambda: link(probe, COUNTING)['enabled'] == (not disabled),
+               f'the switch did not make the counting link {state}')
+
+
 def check_click(probe):
+    assert click_count(probe) == 0
     press(probe, COUNTING)
-    eventually(lambda: named(tree(probe), 'Clicks: 1'), 'a press did not reach the app')
+    wait_for_clicks(probe, 1, 'first click')
+
+    node = hold(probe, COUNTING)
+    point = center(probe, node)
+    try:
+        set_counting_disabled(probe, True)
+    except BaseException:
+        release(probe)
+        raise
+    release(probe, at=point)
+    expect_unchanged_clicks(probe, 1, 'releasing a link disabled during the press')
+
+    set_counting_disabled(probe, False)
     press(probe, COUNTING)
-    eventually(lambda: named(tree(probe), 'Clicks: 2'), 'a second press did not reach the app')
+    wait_for_clicks(probe, 2, 'second click after re-enabling')
 
 
 def check_keyboard(probe):
-    # The click above left the keyboard on the link; Enter must press it again.
-    key(probe.hwnd, 0x0D)
-    eventually(lambda: named(tree(probe), 'Clicks: 3'), 'Enter did not press the focused link')
+    unhover(probe)
+    probe.automation.request('focus ' + WITH_ICON)
+    eventually(lambda: link(probe, WITH_ICON)['focused'], 'the preceding link did not take focus')
+    node = link(probe, COUNTING)
+    left, top = spot(probe, node, -6, 14)
+    right, bottom = spot(probe, node, -1, 18)
+    def focus_pixels():
+        image = frame(probe)
+        return [image.getpixel((x, y))[:3] for y in range(top, bottom) for x in range(left, right)]
+
+    assert all(near(pixel, LIGHT_PAGE) for pixel in focus_pixels()), (
+        'the counting link has a stroke outside its left edge before keyboard focus'
+    )
+
+    key(probe.hwnd, 0x09)
+    eventually(lambda: link(probe, COUNTING)['focused'], 'Tab did not focus the counting link')
+    eventually(lambda: any(max(pixel) < 100 for pixel in focus_pixels()),
+               'keyboard focus drew no visible ring outside the counting link')
+
+    expected = 2
+    for vk, name in ((0x0D, 'Enter'), (0x20, 'Space')):
+        post(probe.hwnd, 0x0100, vk, 0x00000001)
+        try:
+            expect_unchanged_clicks(probe, expected, f'{name} keydown')
+            # Bit 30 marks each repeated WM_KEYDOWN as an already-held key.
+            for _ in range(3):
+                post(probe.hwnd, 0x0100, vk, 0x40000001)
+            expect_unchanged_clicks(probe, expected, f'{name} repeat keydowns')
+        finally:
+            post(probe.hwnd, 0x0101, vk, 0xC0000001)
+        expected += 1
+        wait_for_clicks(probe, expected, f'{name} keyup')
+        expect_unchanged_clicks(probe, expected, f'after {name} keyup')
+
+    for disable_during_press in (False, True):
+        post(probe.hwnd, 0x0100, 0x0D, 0x00000001)
+        try:
+            expect_unchanged_clicks(probe, expected, 'Enter before cancellation')
+            if disable_during_press:
+                set_counting_disabled(probe, True)
+                set_counting_disabled(probe, False)
+            else:
+                probe.automation.request('focus ' + WITH_ICON)
+                eventually(lambda: link(probe, WITH_ICON)['focused'], 'focus did not leave the counting link')
+            probe.automation.request('focus ' + COUNTING)
+            eventually(lambda: link(probe, COUNTING)['focused'], 'focus did not return to the counting link')
+        finally:
+            post(probe.hwnd, 0x0101, 0x0D, 0xC0000001)
+        expect_unchanged_clicks(probe, expected, 'Enter keyup after cancellation')
+
+
+def check_invoke(probe):
+    probe.automation.request('invoke ' + COUNTING)
+    wait_for_clicks(probe, 5, 'UI Automation Invoke')
+    expect_unchanged_clicks(probe, 5, 'after UI Automation Invoke')
 
 
 def check_disabled(probe):
-    assert not named(tree(probe), 'Clicks: 4')
-    box = one(probe, SWITCH)
-    left, top, width, height = box['bounds']
-    ox, oy = helpers.client_origin(probe.hwnd)
-    click(probe.hwnd, left - ox + width // 2, top - oy + height // 2)
-    eventually(lambda: not link(probe, COUNTING)['enabled'],
-               'the switch did not disable the counting link')
-    # WinUI checks `!IsEnabled` first, so a disabled hyperlink never reaches the
-    # PointerOver or Pressed state: no fill, and the text keeps the disabled grey.
+    set_counting_disabled(probe, True)
+    try:
+        probe.automation.request('invoke ' + COUNTING)
+    except AssertionError as error:
+        assert 'unsupported pattern' in str(error).casefold(), (
+            f'disabled UI Automation Invoke failed with {error}, expected Unsupported Pattern'
+        )
+    else:
+        raise AssertionError('the disabled counting link still exposes UI Automation Invoke')
+
+    # WinUI checks IsEnabled before applying the pointer states.
     node = hover(probe, COUNTING)
     assert near(fill(probe, node), LIGHT_PAGE), (
         f'a disabled link paints a hover fill {fill(probe, node)}')
     assert near(glyph(probe, node), LIGHT_TEXT_DISABLED, tolerance=14), (
         f'hovering a disabled link draws its text {glyph(probe, node)}')
     hold(probe, COUNTING)
-    assert near(fill(probe, node), LIGHT_PAGE), (
-        f'pressing a disabled link paints {fill(probe, node)}')
-    assert near(glyph(probe, node), LIGHT_TEXT_DISABLED, tolerance=14), (
-        f'pressing a disabled link draws its text {glyph(probe, node)}')
-    release(probe)
+    try:
+        assert near(fill(probe, node), LIGHT_PAGE), (
+            f'pressing a disabled link paints {fill(probe, node)}')
+        assert near(glyph(probe, node), LIGHT_TEXT_DISABLED, tolerance=14), (
+            f'pressing a disabled link draws its text {glyph(probe, node)}')
+    finally:
+        release(probe)
     press(probe, COUNTING)
-    time.sleep(0.3)
-    assert not named(tree(probe), 'Clicks: 4'), 'a disabled link still pressed'
-    click(probe.hwnd, left - ox + width // 2, top - oy + height // 2)
-    eventually(lambda: link(probe, COUNTING)['enabled'],
-               'the switch did not enable the counting link again')
+    expect_unchanged_clicks(probe, 5, 'UI Automation Invoke and pointer input while disabled')
+    set_counting_disabled(probe, False)
 
 
 def check_no_hint(probe):
@@ -404,6 +517,7 @@ def exercise(probe):
     check_pressed(probe)
     check_click(probe)
     check_keyboard(probe)
+    check_invoke(probe)
     check_disabled(probe)
     check_no_hint(probe)
     check_rest(probe)
@@ -418,21 +532,43 @@ def exercise_dark(probe):
     check_rest(probe, dark=True)
 
 
+def check_contrast_state(probe, node, state, expected_text):
+    image = frame(probe)
+    actual_fill = fill(probe, node, image)
+    actual_text = glyph(probe, node, image)
+    assert actual_fill == CONTRAST_BACKDROP, (
+        f'contrast {state} fill is {actual_fill}, expected {CONTRAST_BACKDROP}'
+    )
+    assert near(actual_text, expected_text, tolerance=14), (
+        f'contrast {state} text is {actual_text}, expected {expected_text}'
+    )
+
+
 def exercise_contrast(probe):
     assert not one(probe, 'Dark theme')['enabled'], 'contrast must take precedence over preview theme'
-    node = link(probe, COUNTING)
-    hover(probe, COUNTING)
-    text = glyph(probe, node)
-    assert text[0] > 200 and text[1] > 200 and text[2] < 80, (
-        f'a high-contrast link draws {text}, not the system highlight'
-    )
     unhover(probe)
+    node = link(probe, COUNTING)
+    check_contrast_state(probe, node, 'resting', CONTRAST_TEXT)
+    node = hover(probe, COUNTING)
+    check_contrast_state(probe, node, 'hovered', CONTRAST_TEXT_HOVER)
+    node = hold(probe, COUNTING)
+    try:
+        check_contrast_state(probe, node, 'pressed', CONTRAST_TEXT_PRESSED)
+    finally:
+        release(probe)
+    set_counting_disabled(probe, True)
+    try:
+        node = hover(probe, COUNTING)
+        check_contrast_state(probe, node, 'disabled', CONTRAST_TEXT_DISABLED)
+    finally:
+        set_counting_disabled(probe, False)
+        unhover(probe)
 
 
-def render(flags, out, name, exercise_case):
+def render(exe, flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
     with log.open('wb') as errors:
-        app, hwnd = launch(flags, errors)
+        app, hwnd = launch(exe, flags, errors)
         automation = None
         try:
             automation = Automation(hwnd, errors)
@@ -449,15 +585,15 @@ def render(flags, out, name, exercise_case):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--exe', type=Path, default=ROOT / 'target' / 'debug' / 'hyperlink_button.exe')
     parser.add_argument('--out', type=Path, default=ROOT / 'target' / 'windows-hyperlink')
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
-    render(['--light'], arguments.out, 'light', exercise)
-    render(['--dark'], arguments.out, 'dark', exercise_dark)
-    render(['--high-contrast-preview'], arguments.out, 'contrast', exercise_contrast)
-    render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion', check_instant_fade)
-    print('HyperlinkButton specimen: role, box, text states, fill transition, disabled state, '
-          'keyboard and the missing destination hint passed')
+    render(arguments.exe, ['--light'], arguments.out, 'light', exercise)
+    render(arguments.exe, ['--dark'], arguments.out, 'dark', exercise_dark)
+    render(arguments.exe, ['--high-contrast-preview'], arguments.out, 'contrast', exercise_contrast)
+    render(arguments.exe, ['--light', '--reduced-motion'], arguments.out, 'reduced-motion', check_instant_fade)
+    print('HyperlinkButton specimen passed its visual, pointer, keyboard and UI Automation checks')
 
 
 if __name__ == '__main__':

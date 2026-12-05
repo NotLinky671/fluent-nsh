@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
+    KeyCapture, KeyEvent,
     element::{ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg},
-    keymap::When,
+    keymap::{Key, Keystroke, Modifiers, When},
     prelude::*,
 };
 
@@ -1126,37 +1127,16 @@ fn link_text(label: Prop<SharedString>) -> nsh_core::element::Text {
         .accessibility_elements_hidden(true)
 }
 
-// WinUI's `HyperlinkButton`: the native Link owns the behaviour (the link role,
-// the pointing hand, Return and Space, the disabled state and the focus stop)
-// and this owns the look.
-//
-// The link carries no `href`: `Link` shows the destination in a hint bubble
-// while the pointer rests on it, and WinUI's HyperlinkButton does not. A press
-// therefore opens the URL here, in the order WinUI uses: the app's handler
-// first, then the shell. `Link`'s own `href` would also hand the URL to a
-// terminal or a web view as a platform hyperlink, which a desktop window has no
-// use for.
-fn hyperlink_shell(
-    theme: FluentTheme,
-    disabled: Prop<bool>,
-    accessibility_label: Prop<Option<SharedString>>,
-) -> nsh_base::LinkElement {
+fn hyperlink_fill(theme: FluentTheme) -> impl IntoElement {
     let palette = theme.palette;
-    // WinUI animates only the background: a `BrushTransition` of 83 ms on the
-    // content presenter, while the foreground swaps through a discrete key
-    // frame at time 0. The fill is therefore a child layer of its own, and the
-    // label keeps its colour out of any transition.
-    //
-    // WinUI checks `!IsEnabled` first in `ChangeVisualState`, so a disabled
-    // hyperlink never reaches the PointerOver or Pressed state: no fill and no
-    // text change. The group states still fire under the pointer, so the
-    // disabled state overrides both fills.
+    // WinUI keeps the foreground discrete and transitions only the fill layer.
+    // A disabled link has no hover or pressed fill even when it is under the pointer.
     let disabled_background = format!(
         "group-disabled/{LINK_GROUP}:bg-[{}]! dark:group-disabled/{LINK_GROUP}:bg-[{}]!",
         CLEAR.light.to_hex(),
         CLEAR.dark.to_hex(),
     );
-    let fill = view()
+    view()
         .absolute()
         .inset_0()
         .rounded(px(BUTTON_RADIUS - 1.0))
@@ -1176,10 +1156,65 @@ fn hyperlink_shell(
                 FILL_TRANSITION_MS
             }
         })
-        .ease_linear();
-    nsh_base::link()
+        .ease_linear()
+}
+
+fn hyperlink_key(event: &KeyEvent) -> Option<Key> {
+    match event.key.as_str() {
+        "Enter" => Some(Key::Enter),
+        " " => Some(Key::Char(' ')),
+        _ => None,
+    }
+}
+
+fn hyperlink_shell(
+    accessibility_label: Prop<Option<SharedString>>,
+    href: Prop<Option<SharedString>>,
+    disabled: Prop<bool>,
+    press: impl Fn() + 'static,
+    content: impl IntoElement,
+) -> impl Element + Styled {
+    let theme = FluentTheme::current();
+    let palette = theme.palette;
+    let [rest, hover, pressed, inactive] = theme.hyperlink_foregrounds();
+    let pending_key = signal(None::<Key>);
+    effect(move || {
+        if disabled.get() {
+            pending_key.set(None);
+        }
+    });
+    let activate = Rc::new(move || {
+        // A pointer release can arrive after the control became disabled.
+        if disabled.get_untracked() {
+            return;
+        }
+        press();
+        if let Some(href) = href.get_untracked() {
+            drop(open_url(href.to_string()));
+        }
+    });
+    let activate_on_release = Rc::clone(&activate);
+    let activation_keys = [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
+        [false, true].map(move |shift| Keystroke {
+            key,
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        })
+    });
+
+    // Use the same native pressable view as NSH Link. Key capture must be
+    // installed on the mounted view alongside its native press listener.
+    view()
         .disabled(disabled)
-        .accessibility_label(accessibility_label)
+        .style_when(
+            move || !disabled.get(),
+            |style| style.cursor(Cursor::Pointer),
+        )
+        .role(AccessibilityRole::Link)
+        .optional_label(accessibility_label)
+        .on_press(move || activate())
         .relative()
         .group_named(LINK_GROUP)
         .min_h(px(32.0))
@@ -1187,66 +1222,77 @@ fn hyperlink_shell(
         .pt(px(5.0))
         .pb(px(6.0))
         .rounded(px(BUTTON_RADIUS))
-        // WinUI's `HyperlinkButtonBorderThemeThickness` is 1 in every state and
-        // every theme, with a transparent brush: the border keeps the content
-        // off the edge, and nothing draws.
         .border_1()
         .border_color(CLEAR)
-        .text_color(palette.link)
-        .hover(move |style| style.text_color(palette.link_hover))
-        .active(move |style| style.text_color(palette.link_pressed))
+        .text_color(rest)
+        .hover(move |style| style.text_color(hover))
+        .active(move |style| style.text_color(pressed))
         .focus_visible(move |style| focus(style, palette))
-        .disabled_style(move |style| style.text_color(palette.link_disabled))
-        .child(fill)
+        .disabled_style(move |style| style.text_color(inactive))
+        .when(!palette.high_contrast, |link| {
+            link.child(hyperlink_fill(theme))
+        })
+        .child(content)
+        .capture_keys(KeyCapture::keys(activation_keys))
+        .on_key_down(move |event: &KeyEvent| {
+            if event.default_prevented
+                && !event.repeat
+                && pending_key.get_untracked().is_none()
+                && !disabled.get_untracked()
+                && let Some(key) = hyperlink_key(event)
+            {
+                pending_key.set(Some(key));
+            }
+        })
+        .on_key_up(move |event: &KeyEvent| {
+            if let Some(key) = hyperlink_key(event)
+                && pending_key.get_untracked() == Some(key)
+            {
+                pending_key.set(None);
+                activate_on_release();
+            }
+        })
+        .on_blur(move || pending_key.set(None))
 }
 
 /// A hyperlink that looks and measures like WinUI's `HyperlinkButton`.
 ///
-/// `label` is both the visible text and the accessible name. `href` is where a
-/// press goes: `None` keeps it a link that goes nowhere, which is what a
-/// `HyperlinkButton` without a `NavigateUri` is. `press` runs first, before the
-/// shell is asked to open the URL, as WinUI raises `Click` before it calls the
-/// launcher. A URL the platform refuses (`javascript:`, a `file:` path, a bare
-/// `C:/…`) opens nothing and says nothing, which is also WinUI's behaviour.
+/// `label` is both the visible text and the accessible name. `href` is the single
+/// destination, and `None` makes activation run only `press`. Enter and Space
+/// activate once on release. The callback runs before the shell opens the URL.
 pub fn fluent_hyperlink(
     label: impl Into<Prop<SharedString>>,
     href: impl Into<Prop<Option<SharedString>>>,
     disabled: impl Into<Prop<bool>>,
     press: impl Fn() + 'static,
-) -> nsh_base::LinkElement {
+) -> impl Element + Styled {
     let label = label.into();
-    let href = href.into();
-    let name = Prop::bind(move || Some(label.get()));
-    hyperlink_shell(FluentTheme::current(), disabled.into(), name)
-        .on_press(move || {
-            press();
-            if let Some(href) = href.get_untracked() {
-                drop(open_url(href.to_string()));
-            }
-        })
-        .child(link_text(label))
+    hyperlink_shell(
+        Prop::bind(move || Some(label.get())),
+        href.into(),
+        disabled.into(),
+        press,
+        link_text(label),
+    )
 }
 
 /// A hyperlink with custom content, for an icon or a label with an icon.
 ///
-/// `accessibility_label` names it: the content is the app's, so the name cannot
-/// be derived from it.
+/// Supply the accessible name and use the `content` for the link's visuals.
+/// The destination and activation follow the same rules as [`fluent_hyperlink`].
 pub fn fluent_hyperlink_with(
     accessibility_label: impl Into<Prop<SharedString>>,
     href: impl Into<Prop<Option<SharedString>>>,
     disabled: impl Into<Prop<bool>>,
     press: impl Fn() + 'static,
     content: impl IntoElement,
-) -> nsh_base::LinkElement {
+) -> impl Element + Styled {
     let label = accessibility_label.into();
-    let href = href.into();
-    let name = Prop::bind(move || Some(label.get()));
-    hyperlink_shell(FluentTheme::current(), disabled.into(), name)
-        .on_press(move || {
-            press();
-            if let Some(href) = href.get_untracked() {
-                drop(open_url(href.to_string()));
-            }
-        })
-        .child(content)
+    hyperlink_shell(
+        Prop::bind(move || Some(label.get())),
+        href.into(),
+        disabled.into(),
+        press,
+        content,
+    )
 }
