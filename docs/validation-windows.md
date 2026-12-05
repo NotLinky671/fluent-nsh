@@ -615,3 +615,22 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 - 浅色和深色以填充取样确认指针与 Space 按下反馈；高对比度预览以黑底上的黄字取样确认。针对普通 Button 的[独立探针](../scripts/windows/smoke_button_specimen.py)也通过，覆盖 Default／Accent／Subtle、配色、交互、过渡和响应式名称。
 - 用同一探针对旧版 `9bb809b` 单独运行六项负对照。旧版在越界、运行中禁用、Tab 失焦时继续计数，Invoke 不计数，第二个键抢占后另计一次，Space 长按时不显示按下反馈。[负对照输出](../target/repeat-button-fix/old-results.txt)
 - 格式检查、workspace Clippy（`--all-targets -- -D warnings`）、16 项库测试、库 Rustdoc（`-D warnings`）与差异空白检查通过。未使用真实系统高对比度主题，未实测其他 DPI、macOS、Linux、物理触控／笔设备。
+
+### 2026-12-05 ToggleButton
+
+基准为 `6448fd9` 加工作树里的 ToggleButton，未提交。Windows x64 10.0.26200、150% DPI、NSH 0.7.2。对照官方[主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/winui3/release/1.5-stable/controls/dev/CommonStyles/ToggleButton_themeresources.xaml)与[控件实现](https://github.com/microsoft/microsoft-ui-xaml/blob/winui3/release/1.5-stable/dxaml/xcp/dxaml/lib/ToggleButton_Partial.cpp)。新增 `fluent_toggle_button`、`fluent_toggle_button_with`、`fluent_toggle_icon_button`，建立在 NSH 的 `Toggle` 之上。
+
+- **角色与盒**。六个用例在 UI Automation 里都是 `ControlType.Button` 且各自唯一；`Bold`、`Italic`、`Underline`、`Pin to top` 的 `ToggleState` 为 Off/On，两个禁用项为 Off/On 且 `enabled == false`；盒高 32 DIP（±1）。
+- **取值**。浅色未选中静止 251、悬停 246、按下 245，选中 (0,103,192)、(24,117,197)、(49,131,203)；按下字色 (93,93,93)（未选中）与 (193,218,239)（选中）。深色未选中 45／50／39，选中 (76,194,255)、(72,178,233)、(67,162,210)，按下字色 (33,81,105)。高对比度预览未选中黑底白字、选中 `Highlight` 黄底黑字、悬停的选中项反转为白底黑字。[浅色](../target/windows-toggle-button/light.png) · [深色](../target/windows-toggle-button/dark.png) · [高对比度预览](../target/windows-toggle-button/contrast.png) · [减少动效](../target/windows-toggle-button/reduced-motion.png)
+- **初版动效**。探针检查了悬停时的填充中间帧与减少动效时的瞬切，未采集实际切换的中间帧。初版描边随填充过渡的问题已在下方修复。
+- **交互**。`Bold` 点击后读回 `Bold: on`、再点回 `off`；`Pin to top` 走 on → off → on；按下后把指针移出到客户区左上再松开，状态不变；Tab 到 `Underline` 后 `Space` 切换为 on、`Enter` 切回 off；点击两个禁用项状态不变；勾选 `Disable Pin to top` 后该开关 `enabled == false` 且已选状态保留，取消勾选后恢复可切；对 `Italic` 调用 UI Automation `Toggle()` 后读回 `Italic: on`，再切回 `Italic: off`。
+- **回归**。`cargo fmt --all`、workspace Clippy（`--all-targets`，0 条警告）、20 项库测试、Rustdoc（`-D warnings`）、`cargo build -p fluent-nsh-showcase --bin toggle_button` 与独立 `toggle_button` 探针四轮（浅色、深色、高对比度预览、减少动效）通过。工程 Gallery 未构建或启动。
+
+#### ToggleButton 双向切换动画复验
+
+基准 `6448fd9` 加未提交的 ToggleButton 实现与动效修改。Windows x64 10.0.26200、150% DPI、Segoe UI、NSH 0.7.2，rustc 1.98.0。用已安装的官方 WinUI Gallery 3.0.4.0 比对浅色文本 ToggleButton，按住鼠标至按下色稳定后在按钮内松开。源码对照 [ToggleButton 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/6218d50ca186b6bbdd84c483be0845f7f4f11bfc/controls/dev/CommonStyles/ToggleButton_themeresources.xaml#L180-L304)及[合成过渡实现](https://github.com/microsoft/microsoft-ui-xaml/blob/6218d50ca186b6bbdd84c483be0845f7f4f11bfc/dxaml/xcp/components/comptree/SharedTransitionAnimations.cpp#L100-L139)：只过渡背景颜色；描边与填充范围随状态即时更新。鼠标仍在按钮内时，释放的目标色是新状态的悬停色。
+
+取消选中时，官方采到内部 `(49,131,202)` 保持蓝色、描边已回到浅灰 `(229,229,229)`；之后内部经过中间色，描边不动。[官方逐帧取样](../target/toggle-official.json)。旧本地程序在同帧采到内部 `(144,186,223)`、描边 `(157,190,219)`，新探针报 `border cross-faded`。修复后，浅色内部从 `(49,131,203)` 经 `(143,186,223)` 到 `(246,246,246)` 时，描边已经稳定为 `(222,222,222)`。这是同一窗口内的采样对照；两端描边值差异来自描边实现及取样位置，输入到采集的时间不能直接用来测量过渡时长。
+
+`cargo test -p fluent-nsh --lib`（20 项）、`cargo build -p fluent-nsh-showcase --bin toggle_button`、目标 Clippy（`-D warnings`）、`cargo fmt --all --check`、`git diff --check`，以及 [Windows 独立探针](../scripts/windows/smoke_toggle_button_specimen.py)均通过。探针在浅色和深色下捕获两个切换方向的中间帧并检查取消选中的描边瞬切；减少动效轮两个方向都只有起、终颜色，高对比度轮验证静止颜色。[浅色](../target/windows-toggle-button-motion/light.png) · [深色](../target/windows-toggle-button-motion/dark.png)。无公开 API 变更；工程 Gallery 未构建或启动，macOS 未复验，未断言和 WinUI 每帧的颜色完全相同。
+- **边界**。未加像素基线；未复验真实系统高对比度与减少动效开关、其它 DPI 和 macOS；强调色固定为 Windows 默认值，未跟系统 `AccentPalette` 联动；不支持 WinUI 的第三态 indeterminate。

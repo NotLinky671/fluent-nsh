@@ -118,7 +118,7 @@ fluent_icon_button(
 
 - Accent 使用 Windows 默认强调色 `#0067C0` 和 `#4CC2FF`。系统强调色的动态读取待实现。
 - Default 抬升描边使用预合成颜色。在带色背景上的合成仍有差异。
-- 两态操作属于 ToggleButton。
+- 两态操作属于 [ToggleButton](toggle-button.md)。
 
 ## 验证
 

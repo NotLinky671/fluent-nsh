@@ -128,7 +128,7 @@ while ($request = [Console]::ReadLine()) {
             'tree' {
                 $result = @($root.FindAll('Descendants', $condition) | ForEach-Object { Read-Element $_ })
             }
-            { $_ -match '^(focus|invoke|expand|collapse) ' } {
+            { $_ -match '^(focus|invoke|expand|collapse|toggle) ' } {
                 $operation, $name = $request.Split(' ', 2)
                 $match = [Windows.Automation.PropertyCondition]::new(
                     [Windows.Automation.AutomationElement]::NameProperty, $name)
@@ -139,6 +139,7 @@ while ($request = [Console]::ReadLine()) {
                     'invoke' { $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
                     'expand' { $element.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() }
                     'collapse' { $element.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() }
+                    'toggle' { $element.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
                 }
                 $result = $true
             }
