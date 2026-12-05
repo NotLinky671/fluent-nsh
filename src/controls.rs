@@ -5,14 +5,18 @@ use std::rc::Rc;
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
     KeyCapture, KeyEvent,
-    element::{ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg},
+    element::{
+        ElementRef, ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg,
+    },
     keymap::{Key, Keystroke, Modifiers, When},
     prelude::*,
 };
 
 mod drop_down_chevron;
+mod split_button;
 
 use self::drop_down_chevron::ChevronMotion;
+pub use self::split_button::fluent_split_button;
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
     theme::{FluentTheme, Palette},
@@ -955,30 +959,58 @@ fn drop_down(
             local_open.set(next);
         }
     };
+    let pressed = signal(false);
+    let chevron = ChevronMotion::new(theme, disabled, pressed);
+    // The focus goes back to the button, not to the slot NSH anchors against.
+    let focus_ref = element_ref();
+    anchored_menu(
+        theme,
+        move || is_open.get(),
+        change,
+        focus_ref,
+        move |_| {
+            let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
+                .element_ref(&focus_ref)
+                .on_press(move || change(!is_open.get_untracked()));
+            flyout_button_slot()
+                .open(is_open)
+                .disabled(disabled)
+                .on_open(move || change(true))
+                .on_keyboard_press(move || {
+                    if !pressed.get_untracked() {
+                        chevron.tap();
+                    }
+                })
+                .button(trigger)
+                .into_element()
+        },
+        items,
+    )
+}
+
+/// The app-driven menu popup shared by DropDownButton and SplitButton: the
+/// entrance motion, the dismiss shield, the shadow and the focus handoff,
+/// around whatever `trigger` the caller places.
+///
+/// `change` receives every open or close request the popup itself makes — a
+/// menu selection or an outside press — so the caller owns the state.
+fn anchored_menu(
+    theme: FluentTheme,
+    is_open: impl Fn() -> bool + Copy + 'static,
+    change: impl Fn(bool) + Copy + 'static,
+    focus: ElementRef,
+    trigger: impl FnOnce(&ElementRef) -> AnyElement,
+    items: impl IntoElement,
+) -> impl IntoElement {
     let trigger_ref = element_ref();
     let surface_ref = element_ref();
     let was_open = stored(false);
     effect(move || {
-        let open = is_open.get();
+        let open = is_open();
         if was_open.replace(open) && !open {
-            after_render(move || trigger_ref.focus_back(surface_ref));
+            after_render(move || focus.focus_back(surface_ref));
         }
     });
-    let pressed = signal(false);
-    let chevron = ChevronMotion::new(theme, disabled, pressed);
-    let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
-        .element_ref(&trigger_ref)
-        .on_press(move || change(!is_open.get_untracked()));
-    let trigger = flyout_button_slot()
-        .open(is_open)
-        .disabled(disabled)
-        .on_open(move || change(true))
-        .on_keyboard_press(move || {
-            if !pressed.get_untracked() {
-                chevron.tap();
-            }
-        })
-        .button(trigger);
     let offset = animated_value(0.0);
     let placement = signal(None);
     let positioned = move || placement.get().is_some();
@@ -1026,9 +1058,9 @@ fn drop_down(
             offset.set(0.0);
             placement.set(None);
         })
-        .open(move || Some(is_open.get()))
+        .open(move || Some(is_open()))
         .offset(px(MENU_GAP))
-        .trigger(view().child(trigger))
+        .trigger(view().child(trigger(&trigger_ref)))
         .on_open_change(move |event: &ContextMenuEvents| {
             if let ContextMenuEvents::OpenChange(false, _) = event {
                 change(false);
@@ -1040,11 +1072,11 @@ fn drop_down(
     // outside-press listener can dismiss it without activating the page.
     view()
         .child(when(
-            move || is_open.get() || positioned(),
+            move || is_open() || positioned(),
             move || {
                 overlay()
                     .pointer_events(move || {
-                        if is_open.get() {
+                        if is_open() {
                             PointerEvents::Auto
                         } else {
                             PointerEvents::None
@@ -1056,9 +1088,7 @@ fn drop_down(
                     .on_context_menu(|_: &ContextMenuEvent| {})
                     .on_press(|| {})
                     .when(!theme.palette.high_contrast, move |shield| {
-                        shield.child(menu_shadow(theme, placement, &offset, move || {
-                            is_open.get()
-                        }))
+                        shield.child(menu_shadow(theme, placement, &offset, is_open))
                     })
             },
         ))
