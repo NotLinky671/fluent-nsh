@@ -362,6 +362,11 @@ pub fn fluent_checkbox(
         .items_start()
         .gap_2()
         .px(px(0.0))
+        .bg(if palette.high_contrast {
+            palette.surface
+        } else {
+            AdaptiveColor::TRANSPARENT
+        })
         .rounded(px(4.0))
         .group_named(checkbox::GROUP)
         .focus_visible(move |s| focus(s, palette))
@@ -373,11 +378,12 @@ pub fn fluent_checkbox(
         })
         .indicator(checkbox::indicator(palette, motion, state, disabled))
         .child(
-            view()
-                .pt(px(5.0))
-                .min_w(px(0.0))
-                .flex_shrink(1.0)
-                .child(control_label(label, palette, disabled)),
+            view().pt(px(5.0)).min_w(px(0.0)).flex_shrink(1.0).child(
+                text(label)
+                    .text_size(px(14.0))
+                    .text_color(move || checkbox::label_ink(palette, state.get(), disabled.get()))
+                    .accessibility_elements_hidden(true),
+            ),
         )
 }
 

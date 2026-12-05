@@ -20,6 +20,7 @@ from smoke_windows import (
     ROOT,
     capture,
     click,
+    close_app,
     eventually,
     helpers,
     key,
@@ -27,12 +28,10 @@ from smoke_windows import (
     u,
 )
 
-TITLE = 'CheckBox'
 TWO = 'Two-state checkbox'
 TWO_OFF = 'Two-state checkbox is unchecked'
 TWO_ON = 'Two-state checkbox is checked'
 THREE = 'Three-state checkbox'
-THREE_OFF = 'Three-state checkbox is Unchecked'
 CYCLE = 'Cycle value'
 WRAPPED = ('This is a longer checkbox label that wraps onto a second line and '
            'keeps the mark centered')
@@ -100,10 +99,9 @@ def toggle(probe, name):
 def box(probe, name):
     """The 20 DIP mark, in client pixels: the row's top-left corner plus its
     vertically centered `CheckBoxSize` cell."""
-    left, top, width, height = node(probe, name)['bounds']
+    left, top, _, height = node(probe, name)['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
-    scale = (width / 150.0)  # the label's row is 150 DIP at most; the client is 150 %
-    size = round(MARK * 1.5)
+    size = round(MARK * probe.scale)
     return round(left - ox), round(top - oy + (height - size) / 2), size, size
 
 
@@ -116,14 +114,14 @@ def inside(probe, name):
     return x, y, size
 
 
-def ink(probe, name):
+def ink(hwnd, mark):
     """Count the check's white pixels inside the mark.
 
     The empty box sits on a 2.4 % wash (237 grey on the light page) and the
     filled box on the accent, so only the ink is near white.
     """
-    image = capture(probe.hwnd, output_size=None)
-    x, y, size = inside(probe, name)
+    image = capture(hwnd, output_size=None)
+    x, y, size = mark
     data = image.crop((x + 3, y + 3, x + size - 3, y + size - 3)).tobytes()
     return sum(1 for i in range(0, len(data), 3) if min(data[i:i + 3]) >= 245)
 
@@ -154,11 +152,10 @@ def clear_hover(hwnd):
 
 
 def hover_and_press(probe, resting):
-    """`ControlAltFillColorSecondary` on hover and `...Quaternary` on press."""
-    x, y = client_point(probe, TWO)
+    """Check the unchecked mark at rest, under the pointer, and held down."""
     topmost(probe.hwnd, True)
+    mouse_down = False
     try:
-        u.SetCursorPos(*(helpers.client_origin(probe.hwnd)[i] for i in (0, 1)))
         clear_hover(probe.hwnd)
         resting_fill = fill_at(probe, TWO)
         # The empty box already sits on `ControlAltFillColorSecondary`, a 2.4 %
@@ -170,9 +167,11 @@ def hover_and_press(probe, resting):
         time.sleep(0.25)
         hovered = fill_at(probe, TWO)
         u.mouse_event(0x0002, 0, 0, 0, None)
+        mouse_down = True
         time.sleep(0.08)
         pressed = capture(probe.hwnd, output_size=None)
         u.mouse_event(0x0004, 0, 0, 0, None)
+        mouse_down = False
         time.sleep(0.4)
         bx, by, size = inside(probe, TWO)
         pressed_fill = pressed.getpixel((bx + size // 2, by + size - 5))
@@ -182,27 +181,29 @@ def hover_and_press(probe, resting):
             f'hover fill {hovered} is not darker than rest {resting_fill}')
         assert toggle(probe, TWO) == 'On'
     finally:
+        if mouse_down:
+            u.mouse_event(0x0004, 0, 0, 0, None)
         u.SetCursorPos(2, 2)
         topmost(probe.hwnd, False)
         time.sleep(0.2)
-    return x
 
 
-def frames_after(probe, action, count):
-    action()
-    out = []
-    for _ in range(count):
-        out.append(ink(probe, TWO))
-    return out
+def frames_after(probe, mark, point, seconds):
+    click(probe.hwnd, *point)
+    deadline = time.monotonic() + seconds
+    frames = []
+    while time.monotonic() < deadline:
+        frames.append(ink(probe.hwnd, mark))
+    return frames
 
 
 def check_draw(probe):
     """The check draws in over 19 frames; the pixels between prove it."""
     assert toggle(probe, TWO) == 'Off', 'the draw check starts from the empty box'
-    frames = frames_after(probe, lambda: press(probe, TWO), 4)
-    time.sleep(0.4)
-    settled = ink(probe, TWO)
-    assert settled >= 20, f'the settled check paints only {settled} pixels'
+    mark = inside(probe, TWO)
+    frames = frames_after(probe, mark, client_point(probe, TWO), 0.38)
+    settled = ink(probe.hwnd, mark)
+    assert settled >= max(5, round(8 * probe.scale ** 2)), f'the settled check paints only {settled} pixels'
     assert frames[0] < settled, f'the first frame already shows the whole check: {frames}'
     assert any(0 < count < settled for count in frames), f'no partial check appeared: {frames}'
     assert toggle(probe, TWO) == 'On'
@@ -212,21 +213,31 @@ def check_draw(probe):
 def check_erase(probe):
     """The check erases in 4 frames from its first corner."""
     assert toggle(probe, TWO) == 'On', 'the erase check starts from the check'
-    full = ink(probe, TWO)
-    frames = frames_after(probe, lambda: press(probe, TWO), 3)
-    time.sleep(0.4)
-    empty = ink(probe, TWO)
+    mark = inside(probe, TWO)
+    full = ink(probe.hwnd, mark)
+    frames = frames_after(probe, mark, client_point(probe, TWO), 0.18)
+    empty = ink(probe.hwnd, mark)
     assert empty <= 2, f'the erased box still shows {empty} ink pixels'
-    assert any(count < full for count in frames), f'no frame shows a partial erase: {frames}'
+    assert any(empty < count < full for count in frames), f'no frame shows a partial erase: {frames}'
     assert toggle(probe, TWO) == 'Off'
     shows(probe, TWO_OFF)
 
 
 def check_mixed(probe):
-    press(probe, CYCLE)
-    time.sleep(0.2)
-    press(probe, CYCLE)
-    time.sleep(0.3)
+    x, y, size = inside(probe, THREE)
+    point = client_point(probe, CYCLE)
+    mark = (x, y, size)
+    click(probe.hwnd, *point)
+    # Interrupt the draw only after a visible check has started. A blank
+    # first frame could otherwise hide a regression in the interruption.
+    eventually(lambda: ink(probe.hwnd, mark) > 0, 'three-state draw never started', timeout=0.2)
+    click(probe.hwnd, *point)
+    time.sleep(0.06)
+    def crop_mark():
+        return capture(probe.hwnd, output_size=None).crop((x, y, x + size, y + size))
+    early = crop_mark()
+    time.sleep(0.32)
+    assert early.tobytes() == crop_mark().tobytes(), 'mixed did not immediately replace the check'
     assert toggle(probe, THREE) == 'Indeterminate', toggle(probe, THREE)
     shows(probe, 'Three-state checkbox is Mixed')
     press(probe, THREE)
@@ -244,9 +255,20 @@ def check_disabled(probe):
 
 
 def check_wrapped(probe):
-    left, _, width, height = node(probe, WRAPPED)['bounds']
-    assert round(width / 1.5) == 260, f'the wrapped row is {width / 1.5} DIP wide'
-    assert round(height / 1.5) >= 32, height
+    _, _, width, height = node(probe, WRAPPED)['bounds']
+    assert round(width / probe.scale) == 260, f'the wrapped row is {width / probe.scale} DIP wide'
+    assert round(height / probe.scale) > 32, 'label did not wrap'
+
+
+def check_activation(probe):
+    probe.automation.request(f'focus {TWO}')
+    eventually(lambda: node(probe, TWO)['focused'], 'the checkbox did not get focus')
+    key(probe.hwnd, 0x20)
+    shows(probe, TWO_OFF)
+    assert toggle(probe, TWO) == 'Off'
+    probe.automation.request(f'toggle {TWO}')
+    shows(probe, TWO_ON)
+    assert toggle(probe, TWO) == 'On'
 
 
 def exercise(probe):
@@ -257,17 +279,25 @@ def exercise(probe):
     check_draw(probe)
     check_mixed(probe)
     check_disabled(probe)
+    check_activation(probe)
+
+
+def check_dark(probe):
+    check_wrapped(probe)
+    assert distance(fill_at(probe, TWO), (29, 29, 29)) <= 2, (
+        f'dark unchecked fill is {fill_at(probe, TWO)}, not the #19000000 overlay')
 
 
 def check_reduced(probe):
     """`--reduced-motion` lands the check without a draw."""
     assert toggle(probe, TWO) == 'Off'
+    mark = inside(probe, TWO)
     press(probe, TWO)
-    time.sleep(0.02)  # one frame to pick the posted click up
-    immediates = [ink(probe, TWO) for _ in range(3)]
+    time.sleep(0.04)  # one frame to pick the posted click up
+    immediates = [ink(probe.hwnd, mark) for _ in range(3)]
     time.sleep(0.3)
-    settled = ink(probe, TWO)
-    assert settled >= 20, settled
+    settled = ink(probe.hwnd, mark)
+    assert settled >= max(5, round(8 * probe.scale ** 2)), settled
     assert all(count >= settled - 4 for count in immediates), (
         f'reduced motion still drew the check in: {immediates} then {settled}')
     assert toggle(probe, TWO) == 'On'
@@ -288,6 +318,31 @@ def check_contrast(probe):
     assert distance(marked, (0xC0, 0xC0, 0xC0)) <= 12, (
         f'the disabled mark fill is {marked}, not GrayText')
 
+    press(probe, CYCLE)
+    press(probe, CYCLE)
+    shows(probe, 'Three-state checkbox is Mixed')
+    x, y, size = inside(probe, THREE)
+    left, top, width, height = node(probe, THREE)['bounds']
+    topmost(probe.hwnd, True)
+    try:
+        u.SetCursorPos(left + width // 2, top + height // 2)
+
+        def mixed_hover():
+            frame = capture(probe.hwnd, output_size=None)
+            middle = y + size // 2
+            edge = [frame.getpixel((x + i, middle)) for i in range(3)]
+            fill = frame.getpixel((x + size // 2, y + size // 4))
+            dash = frame.getpixel((x + size // 2, middle - 1))
+            highlight = (255, 255, 0)
+            return (distance(fill, (0, 0, 0)) <= 5
+                    and any(distance(pixel, highlight) <= 8 for pixel in edge)
+                    and distance(dash, highlight) <= 55)
+
+        eventually(mixed_hover, 'mixed hover did not use Highlight stroke and dash on HighlightText')
+    finally:
+        clear_hover(probe.hwnd)
+        topmost(probe.hwnd, False)
+
 
 def render(flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
@@ -300,9 +355,10 @@ def render(flags, out, name, exercise_case):
             clear_hover(hwnd)
             capture(hwnd, output_size=None).save(out / f'{name}.png')
         finally:
-            automation.close()
-            subprocess.run(['taskkill', '/PID', str(app.pid), '/T', '/F'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            try:
+                automation.close()
+            finally:
+                close_app(app, hwnd)
 
 
 def main():
@@ -312,7 +368,7 @@ def main():
     arguments.out.mkdir(parents=True, exist_ok=True)
 
     render(['--light'], arguments.out, 'light', exercise)
-    render(['--dark'], arguments.out, 'dark', check_wrapped)
+    render(['--dark'], arguments.out, 'dark', check_dark)
     render(['--high-contrast-preview'], arguments.out, 'contrast', check_contrast)
     render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion', check_reduced)
     print('CheckBox specimen: states, mixed, disabled, wrapping, fills and motion passed')

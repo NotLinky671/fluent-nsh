@@ -30,17 +30,6 @@ pub struct Palette {
     pub control_fill_hover: AdaptiveColor,
     pub control_fill_pressed: AdaptiveColor,
     pub control_fill_disabled: AdaptiveColor,
-    /// WinUI's `ControlAltFillColor*` marks: the unchecked box's resting,
-    /// pointer-over, pressed and disabled fills. Light theme overlays black,
-    /// dark theme overlays white, so the page shows through as in WinUI.
-    pub control_alt_fill: AdaptiveColor,
-    pub control_alt_fill_hover: AdaptiveColor,
-    pub control_alt_fill_pressed: AdaptiveColor,
-    pub control_alt_fill_disabled: AdaptiveColor,
-    /// `ControlStrongStrokeColorDefault` and `…Disabled`: the unchecked box's
-    /// outline, and the outline a checked box keeps while disabled.
-    pub control_strong_stroke: AdaptiveColor,
-    pub control_strong_stroke_disabled: AdaptiveColor,
     /// `SubtleFillColorSecondary` and `…Tertiary`, the fills a subtle button
     /// shows under the pointer and while pressed.
     pub subtle_fill_hover: AdaptiveColor,
@@ -61,7 +50,7 @@ pub struct Palette {
 
 /// A translucent black: WinUI's light-theme control strokes are black at 6%
 /// (`ControlStrokeColorDefault`), 16% (`…Secondary`) and 40% under an accent.
-const fn shade(alpha: f32) -> Hsla {
+pub(crate) const fn shade(alpha: f32) -> Hsla {
     Hsla {
         h: 0.0,
         s: 0.0,
@@ -72,7 +61,7 @@ const fn shade(alpha: f32) -> Hsla {
 
 /// A translucent white: WinUI's dark-theme control strokes
 /// (`#12FFFFFF` and `#18FFFFFF`).
-const fn veil(alpha: f32) -> Hsla {
+pub(crate) const fn veil(alpha: f32) -> Hsla {
     Hsla {
         h: 0.0,
         s: 0.0,
@@ -106,7 +95,7 @@ const fn grey(level: f32, alpha: f32) -> Hsla {
 }
 
 /// One stroke for each appearance.
-const fn edge(light: Hsla, dark: Hsla) -> AdaptiveColor {
+pub(crate) const fn edge(light: Hsla, dark: Hsla) -> AdaptiveColor {
     AdaptiveColor { light, dark }
 }
 
@@ -230,17 +219,6 @@ impl Palette {
         control_fill_hover: edge(grey(249.0 / 255.0, 128.0 / 255.0), veil(21.0 / 255.0)),
         control_fill_pressed: edge(grey(249.0 / 255.0, 77.0 / 255.0), veil(8.0 / 255.0)),
         control_fill_disabled: edge(grey(249.0 / 255.0, 77.0 / 255.0), veil(11.0 / 255.0)),
-        // `ControlAltFillColorSecondary` / `…Tertiary` / `…Quarternary` /
-        // `…Disabled`: 2.4 %, 5.9 %, 9.4 % black in light and 10 %, 4.3 %, 7 %
-        // white in dark.
-        control_alt_fill: edge(shade(6.0 / 255.0), veil(25.0 / 255.0)),
-        control_alt_fill_hover: edge(shade(15.0 / 255.0), veil(11.0 / 255.0)),
-        control_alt_fill_pressed: edge(shade(24.0 / 255.0), veil(18.0 / 255.0)),
-        control_alt_fill_disabled: AdaptiveColor::TRANSPARENT,
-        // `ControlStrongStrokeColorDefault`: 44.7 % black / 54.5 % white;
-        // `…Disabled` is 21.6 % black / 15.7 % white.
-        control_strong_stroke: edge(shade(114.0 / 255.0), veil(139.0 / 255.0)),
-        control_strong_stroke_disabled: edge(shade(55.0 / 255.0), veil(40.0 / 255.0)),
         // `SubtleFillColorSecondary` / `…Tertiary`.
         subtle_fill_hover: edge(shade(9.0 / 255.0), veil(15.0 / 255.0)),
         subtle_fill_pressed: edge(shade(6.0 / 255.0), veil(10.0 / 255.0)),
@@ -313,16 +291,6 @@ impl Palette {
             control_fill_hover: highlight_text,
             control_fill_pressed: highlight_text,
             control_fill_disabled: button_face,
-            // See WinUI CheckBox_themeresources.xaml, HighContrast dictionary:
-            // the unchecked mark is ButtonFace on ButtonText, its pointer and
-            // pressed fills are HighlightText and Highlight, and a disabled
-            // mark keeps the page's WindowColor.
-            control_alt_fill: button_face,
-            control_alt_fill_hover: highlight_text,
-            control_alt_fill_pressed: highlight,
-            control_alt_fill_disabled: surface,
-            control_strong_stroke: button_text,
-            control_strong_stroke_disabled: gray,
             subtle_fill_hover: highlight_text,
             subtle_fill_pressed: highlight_text,
             accent_fill: highlight,

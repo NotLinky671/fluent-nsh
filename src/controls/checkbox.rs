@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use crate::theme::{FluentTheme, Palette};
+use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// The pointer's place in WinUI's `CombinedStates`, modulo the three checked
 /// values.
@@ -83,7 +83,7 @@ const SECOND_ARM: Bar = Bar {
 /// The indeterminate glyph: the composition's dash with its round caps.
 const INDETERMINATE: Bar = Bar {
     left: 5.789_1,
-    top: 9.911_7,
+    top: 9.349_2,
     width: 8.460_2,
     height: CHECK_STROKE,
     rotation: 0.0,
@@ -154,8 +154,7 @@ fn plan(Segment { from, to }: Segment) -> Plan {
 
 #[derive(Default)]
 struct Transitions {
-    /// The last state asked for; the drawing is one request behind while a
-    /// segment plays.
+    /// The last state asked for, which can be ahead of the drawing.
     requested: Option<CheckboxState>,
     running: bool,
     generation: u64,
@@ -169,6 +168,12 @@ impl Transitions {
         }
         let from = self.requested.unwrap_or(to);
         self.requested = Some(to);
+        // Mixed has no transition marker: its static glyph must replace the
+        // check now, not share the mark while an older segment plays.
+        if from == CheckboxState::Mixed || to == CheckboxState::Mixed {
+            self.pending.clear();
+            return Some(Segment { from, to });
+        }
         if !self.running {
             return Some(Segment { from, to });
         }
@@ -195,7 +200,9 @@ pub(super) struct CheckboxMotion {
 
 fn ink_at_rest(state: CheckboxState) -> (f32, f32) {
     match state {
-        CheckboxState::Checked => (1.0, 1.0),
+        // Both tracks cover the same path. Paint just one at rest so translucent
+        // ink does not get blended twice on initially checked or disabled rows.
+        CheckboxState::Checked => (1.0, 0.0),
         CheckboxState::Unchecked | CheckboxState::Mixed => (0.0, 0.0),
     }
 }
@@ -345,61 +352,30 @@ pub(super) fn indicator(
     state: Prop<CheckboxState>,
     disabled: Prop<bool>,
 ) -> impl IntoElement {
-    let ink = move |pointer: Pointer| glyph_ink(palette, state.get(), pointer, disabled.get());
+    let ink = move |style| glyph_style(style, palette, state.get(), disabled.get());
     let corner_arms = motion.corner_arms;
     let tip_arms = motion.tip_arms;
-    let indeterminate_hover = move |style: StyleRefinement| {
-        style.bg(if palette.high_contrast {
-            palette.action
-        } else {
-            palette.on_accent
-        })
-    };
-    let indeterminate_pressed = move |style: StyleRefinement| {
-        style.bg(if palette.high_contrast {
-            palette.action_text
-        } else {
-            palette.on_accent_pressed
-        })
-    };
     view()
         .size(px(MARK_SIZE))
         .relative()
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
-        .child(mark_layer(
-            palette,
-            CheckboxState::Unchecked,
-            false,
-            move || !disabled.get() && state.get() == CheckboxState::Unchecked,
-        ))
-        .child(mark_layer(
-            palette,
-            CheckboxState::Checked,
-            false,
-            move || !disabled.get() && state.get() == CheckboxState::Checked,
-        ))
-        .child(mark_layer(
-            palette,
-            CheckboxState::Mixed,
-            false,
-            move || !disabled.get() && state.get() == CheckboxState::Mixed,
-        ))
-        .child(mark_layer(
-            palette,
-            CheckboxState::Unchecked,
-            true,
-            move || disabled.get() && state.get() == CheckboxState::Unchecked,
-        ))
-        .child(mark_layer(
-            palette,
-            CheckboxState::Checked,
-            true,
-            move || disabled.get() && state.get() == CheckboxState::Checked,
-        ))
-        .child(mark_layer(palette, CheckboxState::Mixed, true, move || {
-            disabled.get() && state.get() == CheckboxState::Mixed
-        }))
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .size(px(MARK_SIZE))
+                .rounded(px(MARK_RADIUS))
+                .border_1()
+                .style_with(move |style| {
+                    let (state, disabled) = (state.get(), disabled.get());
+                    pointer_styles(style, disabled, |style, pointer| {
+                        let skin = skin(palette, state, pointer, disabled);
+                        style.bg(skin.fill).border_color(skin.stroke)
+                    })
+                }),
+        )
         .child(bar(FIRST_ARM, ink, corner_arms[0], true))
         .child(bar(FIRST_ARM, ink, tip_arms[0], false))
         .child(bar(SECOND_ARM, ink, corner_arms[1], true))
@@ -412,9 +388,7 @@ pub(super) fn indicator(
                 .w(px(INDETERMINATE.width))
                 .h(px(INDETERMINATE.height))
                 .rounded_full()
-                .bg(move || ink(Pointer::Rest))
-                .group_hover_named(GROUP, indeterminate_hover)
-                .group_active_named(GROUP, indeterminate_pressed)
+                .style_with(ink)
                 .opacity(move || {
                     if state.get() == CheckboxState::Mixed {
                         1.0_f32
@@ -425,44 +399,51 @@ pub(super) fn indicator(
         )
 }
 
-/// One of the box's twelve states, as a layer that only the right cell shows.
-fn mark_layer(
-    palette: Palette,
-    cell: CheckboxState,
-    cell_disabled: bool,
-    visible: impl Fn() -> bool + Copy + 'static,
-) -> impl IntoElement {
-    let resting = skin(palette, cell, Pointer::Rest, cell_disabled);
-    let mut layer = view()
-        .absolute()
-        .left(px(0.0))
-        .top(px(0.0))
-        .w(px(MARK_SIZE))
-        .h(px(MARK_SIZE))
-        .rounded(px(MARK_RADIUS))
-        .border_1()
-        .bg(resting.fill)
-        .border_color(resting.stroke)
-        .opacity(move || if visible() { 1.0_f32 } else { 0.0_f32 });
-    if !cell_disabled {
-        let hovered = skin(palette, cell, Pointer::Hover, cell_disabled);
-        let pressed = skin(palette, cell, Pointer::Pressed, cell_disabled);
-        layer = layer
-            .group_hover_named(GROUP, move |style: StyleRefinement| {
-                style.bg(hovered.fill).border_color(hovered.stroke)
-            })
-            .group_active_named(GROUP, move |style: StyleRefinement| {
-                style.bg(pressed.fill).border_color(pressed.stroke)
-            });
+/// Rebuild the complete style, including group variants, when the app's
+/// value or disabled flag changes. Static group closures would freeze them
+/// at mount; a disabled mark must not take the group's hover or press style.
+fn pointer_styles(
+    style: StyleRefinement,
+    disabled: bool,
+    paint: impl Fn(StyleRefinement, Pointer) -> StyleRefinement,
+) -> StyleRefinement {
+    let style = paint(style, Pointer::Rest);
+    if disabled {
+        style
+    } else {
+        style
+            .group_hover_named(GROUP, |s| paint(s, Pointer::Hover))
+            .group_active_named(GROUP, |s| paint(s, Pointer::Pressed))
     }
-    layer
+}
+
+fn glyph_style(
+    style: StyleRefinement,
+    palette: Palette,
+    state: CheckboxState,
+    disabled: bool,
+) -> StyleRefinement {
+    pointer_styles(style, disabled, |style, pointer| {
+        style.bg(glyph_ink(palette, state, pointer, disabled))
+    })
+}
+
+pub(super) fn label_ink(palette: Palette, state: CheckboxState, disabled: bool) -> AdaptiveColor {
+    match (palette.high_contrast, disabled, state) {
+        (true, true, _) => palette.disabled_text,
+        (true, false, CheckboxState::Unchecked | CheckboxState::Checked) => {
+            palette.accent_fill_hover
+        }
+        (false, true, _) => edge(shade(92.0 / 255.0), veil(93.0 / 255.0)),
+        _ => palette.ink,
+    }
 }
 
 /// One arm of the check: the ink anchored at the arm's start grows it, and the
 /// copy anchored at its end erases it from the start of the check.
 fn bar(
     arm: Bar,
-    ink: impl Fn(Pointer) -> AdaptiveColor + Copy + 'static,
+    ink: impl Fn(StyleRefinement) -> StyleRefinement + 'static,
     scale: AnimatedNode,
     anchored_at_start: bool,
 ) -> impl IntoElement {
@@ -470,13 +451,7 @@ fn bar(
         .w(px(arm.width))
         .h(px(arm.height))
         .rounded_full()
-        .bg(move || ink(Pointer::Rest))
-        .group_hover_named(GROUP, move |style: StyleRefinement| {
-            style.bg(ink(Pointer::Hover))
-        })
-        .group_active_named(GROUP, move |style: StyleRefinement| {
-            style.bg(ink(Pointer::Pressed))
-        })
+        .style_with(ink)
         .bind_transform(nsh_core::TransformKind::ScaleX, &scale);
     let ink = if anchored_at_start {
         ink.origin_top_left()
@@ -502,63 +477,45 @@ struct Skin {
 }
 
 fn skin(palette: Palette, state: CheckboxState, pointer: Pointer, disabled: bool) -> Skin {
-    let marked = state != CheckboxState::Unchecked;
-    let mixed = state == CheckboxState::Mixed;
-    if disabled {
-        // A disabled mark keeps its outline and loses the accent fill; the
-        // empty box shows the page instead of a fill of its own. High contrast
-        // swaps the accent fill for `GrayText`, the template's disabled fill.
-        let fill = if marked {
-            if palette.high_contrast {
-                palette.disabled_text
-            } else {
-                palette.accent_fill_disabled
-            }
-        } else if palette.high_contrast {
-            palette.surface
-        } else {
-            AdaptiveColor::TRANSPARENT
-        };
-        let stroke = if palette.high_contrast {
-            palette.disabled_text
-        } else {
-            palette.control_strong_stroke_disabled
-        };
-        return Skin { fill, stroke };
-    }
-    if marked && !palette.high_contrast {
-        // `AccentFillColorDefault` and its 90 % hover and 80 % pressed layers.
-        let fill = match pointer {
-            Pointer::Rest => palette.accent_fill,
-            Pointer::Hover => palette.accent_fill_hover,
-            Pointer::Pressed => palette.accent_fill_pressed,
-        };
-        return Skin { fill, stroke: fill };
-    }
-    if marked {
-        // The high contrast dictionary inverts the accent fill.
-        let fill = match (mixed, pointer) {
-            (true, Pointer::Hover) => palette.action_text,
-            (false, Pointer::Hover) => palette.control_strong_stroke,
-            (false, Pointer::Pressed) => palette.control_alt_fill,
-            _ => palette.action,
-        };
-        return Skin { fill, stroke: fill };
-    }
-    let fill = match pointer {
-        Pointer::Rest => palette.control_alt_fill,
-        Pointer::Hover => palette.control_alt_fill_hover,
-        Pointer::Pressed => palette.control_alt_fill_pressed,
-    };
-    let stroke = if palette.high_contrast {
-        match pointer {
-            Pointer::Rest => palette.control_strong_stroke,
-            Pointer::Hover | Pointer::Pressed => palette.action,
+    use CheckboxState::{Checked, Mixed, Unchecked};
+    use Pointer::{Hover, Pressed, Rest};
+
+    let (fill, stroke) = if palette.high_contrast {
+        // These shared contrast tokens resolve to the system brushes.
+        let (face, text) = (palette.control_fill, palette.accent_fill_hover);
+        let (highlight, highlight_text) = (palette.action, palette.action_text);
+        let gray = palette.disabled_text;
+        match (state, pointer, disabled) {
+            (Unchecked, _, true) => (palette.surface, gray),
+            (_, _, true) => (gray, gray),
+            (Unchecked, Rest, false) => (face, text),
+            (Unchecked | Mixed, Hover, false) => (highlight_text, highlight),
+            (Checked, Hover, false) => (text, text),
+            (Checked, Pressed, false) => (face, face),
+            _ => (highlight, highlight),
         }
     } else {
-        match pointer {
-            Pointer::Rest | Pointer::Hover => palette.control_strong_stroke,
-            Pointer::Pressed => palette.control_strong_stroke_disabled,
+        let strong = edge(shade(114.0 / 255.0), veil(139.0 / 255.0));
+        let strong_disabled = edge(shade(55.0 / 255.0), veil(40.0 / 255.0));
+        match (state, pointer, disabled) {
+            (Unchecked, _, true) => (AdaptiveColor::TRANSPARENT, strong_disabled),
+            (_, _, true) => (palette.accent_fill_disabled, strong_disabled),
+            // ControlAltFillColorSecondary is black in both themes. Only the
+            // Tertiary and Quarternary dark fills use a white overlay.
+            (Unchecked, Rest, false) => (edge(shade(6.0 / 255.0), shade(25.0 / 255.0)), strong),
+            (Unchecked, Hover, false) => (edge(shade(15.0 / 255.0), veil(11.0 / 255.0)), strong),
+            (Unchecked, Pressed, false) => (
+                edge(shade(24.0 / 255.0), veil(18.0 / 255.0)),
+                strong_disabled,
+            ),
+            (_, pointer, false) => {
+                let fill = match pointer {
+                    Rest => palette.accent_fill,
+                    Hover => palette.accent_fill_hover,
+                    Pressed => palette.accent_fill_pressed,
+                };
+                (fill, fill)
+            }
         }
     };
     Skin { fill, stroke }
@@ -571,30 +528,24 @@ fn glyph_ink(
     pointer: Pointer,
     disabled: bool,
 ) -> AdaptiveColor {
-    if disabled {
-        if palette.high_contrast {
-            palette.surface
-        } else if state != CheckboxState::Unchecked {
-            palette.on_accent_disabled
-        } else {
-            palette.surface
+    use CheckboxState::{Checked, Mixed, Unchecked};
+    use Pointer::{Hover, Pressed, Rest};
+
+    if palette.high_contrast {
+        match (state, pointer, disabled) {
+            (Unchecked, _, true) => palette.disabled_text,
+            (_, _, true) => palette.surface,
+            (Unchecked, Rest, false) | (Checked, Hover, false) => palette.control_fill,
+            (Unchecked | Mixed, Hover, false) => palette.action,
+            (Checked, Pressed, false) => palette.accent_fill_hover,
+            _ => palette.action_text,
         }
-    } else if !palette.high_contrast {
-        match pointer {
-            Pointer::Pressed => palette.on_accent_pressed,
-            Pointer::Rest | Pointer::Hover => palette.on_accent,
-        }
-    } else if state == CheckboxState::Mixed {
-        match pointer {
-            Pointer::Hover => palette.action,
-            Pointer::Rest | Pointer::Pressed => palette.action_text,
-        }
+    } else if disabled {
+        palette.on_accent_disabled
+    } else if pointer == Pressed && state != Unchecked {
+        palette.on_accent_pressed
     } else {
-        match pointer {
-            Pointer::Hover => palette.control_alt_fill,
-            Pointer::Pressed => palette.control_strong_stroke,
-            Pointer::Rest => palette.action_text,
-        }
+        palette.on_accent
     }
 }
 
@@ -605,11 +556,11 @@ mod tests {
     /// The composition stacks a 1.05 scale about the 48 unit box over a −24
     /// offset, then a 0.7 sprite at (24, 23); the mark is that box at 20 DIP and
     /// the template shifts the glyph down one DIP.
-    fn mark_point((x, y): (f32, f32)) -> (f32, f32) {
-        let sprite = (0.7 * x + 24.0, 0.7 * y + 23.0);
+    fn mark_point((x, y): (f32, f32), sprite_y: f32, template_y: f32) -> (f32, f32) {
+        let sprite = (0.7 * x + 24.0, 0.7 * y + sprite_y);
         let layer = (1.05 * sprite.0 - 1.2, 1.05 * sprite.1 - 1.2);
         let scale = MARK_SIZE / 48.0;
-        (layer.0 * scale, layer.1 * scale + 1.0)
+        (layer.0 * scale, layer.1 * scale + template_y)
     }
 
     fn bar_between(a: (f32, f32), b: (f32, f32)) -> Bar {
@@ -645,9 +596,9 @@ mod tests {
     #[test]
     fn the_check_is_the_compositions_path_warped_into_the_mark() {
         // The marker's path: A(-15.172, 0.016), V(-5.0, 10.188), C(15.337, -10.337).
-        let corner = mark_point((-15.172, 0.016));
-        let vertex = mark_point((-5.0, 10.188));
-        let tip = mark_point((15.337, -10.337));
+        let corner = mark_point((-15.172, 0.016), 23.0, 1.0);
+        let vertex = mark_point((-5.0, 10.188), 23.0, 1.0);
+        let tip = mark_point((15.337, -10.337), 23.0, 1.0);
         assert_bar(bar_between(corner, vertex), FIRST_ARM);
         assert_bar(bar_between(vertex, tip), SECOND_ARM);
         let first = (corner.0 - vertex.0).hypot(corner.1 - vertex.1);
@@ -658,11 +609,35 @@ mod tests {
     #[test]
     fn the_indeterminate_line_is_the_compositions_dash() {
         // M(-11.75, -0.125) L(11.875, -0.125).
-        let left = mark_point((-11.75, -0.125));
-        let right = mark_point((11.875, -0.125));
+        // The dash sprite is offset by (24, 24), with zero template margin.
+        let left = mark_point((-11.75, -0.125), 24.0, 0.0);
+        let right = mark_point((11.875, -0.125), 24.0, 0.0);
         assert_bar(bar_between(left, right), INDETERMINATE);
         assert_near(FIRST_ARM.end(), SECOND_ARM.start, "contiguous arms");
         assert_near(SECOND_ARM.end(), 1.0, "the check ends at the path's end");
+    }
+
+    #[test]
+    fn dark_unchecked_resolves_the_authored_black_overlay() {
+        let skin = skin(
+            Palette::STANDARD,
+            CheckboxState::Unchecked,
+            Pointer::Rest,
+            false,
+        );
+        assert_eq!(skin.fill.dark, shade(25.0 / 255.0));
+    }
+
+    #[test]
+    fn contrast_mixed_hover_uses_separate_fill_and_stroke() {
+        let palette = FluentTheme::system().with_high_contrast_preview().palette();
+        let skin = skin(palette, CheckboxState::Mixed, Pointer::Hover, false);
+        assert_eq!(skin.fill, palette.action_text);
+        assert_eq!(skin.stroke, palette.action);
+        assert_eq!(
+            glyph_ink(palette, CheckboxState::Mixed, Pointer::Hover, false),
+            palette.action
+        );
     }
 
     #[test]
@@ -691,13 +666,33 @@ mod tests {
             (CheckboxState::Checked, CheckboxState::Mixed),
             (CheckboxState::Unchecked, CheckboxState::Mixed),
             (CheckboxState::Mixed, CheckboxState::Unchecked),
+            (CheckboxState::Mixed, CheckboxState::Checked),
         ] {
             assert_near(plan(Segment { from, to }).frames, 0.0, "instant swap");
         }
         assert_eq!(ink_at_rest(CheckboxState::Mixed), (0.0, 0.0));
-        // The checked pose holds both trims complete: the corner trim's end and
-        // the tip trim's start, which is how the composition authors it.
-        assert_eq!(ink_at_rest(CheckboxState::Checked), (1.0, 1.0));
+        assert_eq!(ink_at_rest(CheckboxState::Checked), (1.0, 0.0));
+    }
+
+    #[test]
+    fn mixed_interrupts_the_draw_and_discards_older_requests() {
+        use CheckboxState::{Checked, Mixed, Unchecked};
+        let mut transitions = Transitions {
+            requested: Some(Unchecked),
+            ..Transitions::default()
+        };
+        assert!(transitions.push(Checked).is_some());
+        transitions.running = true;
+        assert!(transitions.push(Unchecked).is_none());
+        let mixed = transitions.push(Mixed).expect("mixed must not wait");
+        assert_eq!(plan(mixed).corner, (0.0, 0.0));
+        assert_eq!(plan(mixed).tip, (0.0, 0.0));
+        assert!(transitions.pending.is_empty());
+        let checked = transitions
+            .push(Checked)
+            .expect("leaving mixed must not wait");
+        assert_eq!(plan(checked).corner, (1.0, 1.0));
+        assert_eq!(plan(checked).tip, (0.0, 0.0));
     }
 
     #[test]
