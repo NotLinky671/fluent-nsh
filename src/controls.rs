@@ -5,15 +5,19 @@ use std::rc::Rc;
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
     KeyCapture, KeyEvent,
-    element::{ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg},
+    element::{
+        ElementRef, ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg,
+    },
     keymap::{Key, Keystroke, Modifiers, When},
     prelude::*,
 };
 
 mod drop_down_chevron;
 mod repeat_button;
+mod split_button;
 
 use self::drop_down_chevron::ChevronMotion;
+pub use self::split_button::fluent_split_button;
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
     theme::{FluentTheme, Palette},
@@ -1502,19 +1506,11 @@ fn drop_down(
             local_open.set(next);
         }
     };
-    let trigger_ref = element_ref();
-    let surface_ref = element_ref();
-    let was_open = stored(false);
-    effect(move || {
-        let open = is_open.get();
-        if was_open.replace(open) && !open {
-            after_render(move || trigger_ref.focus_back(surface_ref));
-        }
-    });
     let pressed = signal(false);
     let chevron = ChevronMotion::new(theme, disabled, pressed);
+    let focus_ref = element_ref();
     let trigger = drop_down_trigger(theme, content, name, disabled, pressed, chevron)
-        .element_ref(&trigger_ref)
+        .element_ref(&focus_ref)
         .on_press(move || change(!is_open.get_untracked()));
     let trigger = flyout_button_slot()
         .open(is_open)
@@ -1526,6 +1522,38 @@ fn drop_down(
             }
         })
         .button(trigger);
+    anchored_menu(
+        theme,
+        move || is_open.get(),
+        change,
+        focus_ref,
+        trigger,
+        items,
+    )
+}
+
+/// The app-driven menu popup shared by DropDownButton and SplitButton: the
+/// entrance motion, the dismiss shield, the shadow and the focus handoff,
+/// around whatever `trigger` the caller places.
+///
+/// `change` receives every open or close request the popup itself makes — a
+/// menu selection or an outside press — so the caller owns the state.
+fn anchored_menu(
+    theme: FluentTheme,
+    is_open: impl Fn() -> bool + Copy + 'static,
+    change: impl Fn(bool) + Copy + 'static,
+    focus: ElementRef,
+    trigger: impl IntoElement,
+    items: impl IntoElement,
+) -> impl IntoElement {
+    let surface_ref = element_ref();
+    let was_open = stored(false);
+    effect(move || {
+        let open = is_open();
+        if was_open.replace(open) && !open {
+            after_render(move || focus.focus_back(surface_ref));
+        }
+    });
     let offset = animated_value(0.0);
     let placement = signal(None);
     let positioned = move || placement.get().is_some();
@@ -1573,9 +1601,17 @@ fn drop_down(
             offset.set(0.0);
             placement.set(None);
         })
-        .open(move || Some(is_open.get()))
+        .open(move || Some(is_open()))
         .offset(px(MENU_GAP))
-        .trigger(view().child(trigger))
+        // A geometry-only sibling, not an ancestor of the real trigger.
+        // NSH's ContextMenu can cancel descendant touch presses on hold even
+        // with disabled(true). This anchor cannot receive those touches.
+        .trigger(
+            view()
+                .size_full()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true),
+        )
         .on_open_change(move |event: &ContextMenuEvents| {
             if let ContextMenuEvents::OpenChange(false, _) = event {
                 change(false);
@@ -1587,11 +1623,11 @@ fn drop_down(
     // outside-press listener can dismiss it without activating the page.
     view()
         .child(when(
-            move || is_open.get() || positioned(),
+            move || is_open() || positioned(),
             move || {
                 overlay()
                     .pointer_events(move || {
-                        if is_open.get() {
+                        if is_open() {
                             PointerEvents::Auto
                         } else {
                             PointerEvents::None
@@ -1603,13 +1639,19 @@ fn drop_down(
                     .on_context_menu(|_: &ContextMenuEvent| {})
                     .on_press(|| {})
                     .when(!theme.palette.high_contrast, move |shield| {
-                        shield.child(menu_shadow(theme, placement, &offset, move || {
-                            is_open.get()
-                        }))
+                        shield.child(menu_shadow(theme, placement, &offset, is_open))
                     })
             },
         ))
-        .child(menu)
+        .relative()
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(menu.size_full().pointer_events(PointerEvents::BoxNone)),
+        )
+        .child(trigger)
 }
 
 /// A button that opens a menu flyout, WinUI's `DropDownButton` with a label.
@@ -1714,6 +1756,18 @@ fn activation_key(event: &KeyEvent) -> Option<Key> {
     }
 }
 
+fn button_activation_keys() -> impl Iterator<Item = Keystroke> {
+    [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
+        [false, true].map(move |shift| Keystroke {
+            key,
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        })
+    })
+}
+
 fn hyperlink_shell(
     accessibility_label: Prop<Option<SharedString>>,
     href: Prop<Option<SharedString>>,
@@ -1741,15 +1795,7 @@ fn hyperlink_shell(
         }
     });
     let activate_on_release = Rc::clone(&activate);
-    let activation_keys = [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
-        [false, true].map(move |shift| Keystroke {
-            key,
-            modifiers: Modifiers {
-                shift,
-                ..Default::default()
-            },
-        })
-    });
+    let activation_keys = button_activation_keys();
 
     // Use the same native pressable view as NSH Link. Key capture must be
     // installed on the mounted view alongside its native press listener.
