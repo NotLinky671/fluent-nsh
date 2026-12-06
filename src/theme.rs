@@ -101,7 +101,7 @@ pub(crate) const fn edge(light: Hsla, dark: Hsla) -> AdaptiveColor {
 
 // WinUI's Composition ThemeShadow recipe uses half the Z translation as
 // elevation. Keep its two layers in paint order (the first is on top).
-fn theme_shadow_layers(translation_z: f32, dark: bool) -> Vec<BoxShadow> {
+fn theme_shadow_layers(translation_z: f32, dark: bool, opacity: f32) -> Vec<BoxShadow> {
     let elevation = (translation_z / 2.0).min(64.0);
     if elevation < 2.0 {
         return Vec::new();
@@ -120,14 +120,14 @@ fn theme_shadow_layers(translation_z: f32, dark: bool) -> Vec<BoxShadow> {
         offset_y: px(if flyout { 9.0 } else { elevation * 0.5 }),
         blur: px(if flyout { 12.0 } else { elevation }),
         spread: px(if flyout { -2.0 } else { 0.0 }),
-        color: shade(directional_opacity).into(),
+        color: shade(directional_opacity * opacity).into(),
         ..Default::default()
     }];
     if elevation > 16.0 {
         layers.push(BoxShadow {
             offset_y: px(2.0),
             blur: px(elevation / 3.0),
-            color: shade(if dark { 0.37 } else { 0.15 }).into(),
+            color: shade(opacity * if dark { 0.37 } else { 0.15 }).into(),
             ..Default::default()
         });
     }
@@ -139,12 +139,23 @@ impl Palette {
     /// geometry is used in both themes, with theme-specific black opacity.
     /// High-contrast palettes suppress the shadow.
     pub fn theme_shadow(self, style: StyleRefinement, translation_z: f32) -> StyleRefinement {
-        if self.high_contrast || !translation_z.is_finite() || translation_z < 4.0 {
+        self.theme_shadow_with_opacity(style, translation_z, 1.0)
+    }
+
+    /// Adjust only the opacity so the shadow retains its final shape as it fades in.
+    pub(crate) fn theme_shadow_with_opacity(
+        self,
+        style: StyleRefinement,
+        translation_z: f32,
+        opacity: f32,
+    ) -> StyleRefinement {
+        if self.high_contrast || !translation_z.is_finite() || translation_z < 4.0 || opacity <= 0.0
+        {
             return style.shadow_none();
         }
         style
-            .shadow(theme_shadow_layers(translation_z, false))
-            .dark(|style| style.shadow(theme_shadow_layers(translation_z, true)))
+            .shadow(theme_shadow_layers(translation_z, false, opacity))
+            .dark(|style| style.shadow(theme_shadow_layers(translation_z, true, opacity)))
     }
 
     pub(crate) const CARD_EDGE: AdaptiveColor = edge(shade(15.0 / 255.0), shade(25.0 / 255.0));
@@ -530,9 +541,9 @@ mod tests {
 
     #[test]
     fn theme_shadow_uses_winui_depth_and_theme() {
-        assert!(theme_shadow_layers(2.0, false).is_empty());
-        let light = theme_shadow_layers(32.0, false);
-        let dark = theme_shadow_layers(32.0, true);
+        assert!(theme_shadow_layers(2.0, false, 1.0).is_empty());
+        let light = theme_shadow_layers(32.0, false, 1.0);
+        let dark = theme_shadow_layers(32.0, true, 1.0);
         assert_eq!(light.len(), 1);
         assert_eq!(dark.len(), 1);
         assert_eq!(light[0].blur, px(12.0));
@@ -542,8 +553,22 @@ mod tests {
         assert_eq!(dark[0].offset_y, light[0].offset_y);
         assert_eq!(light[0].color, shade(0.14).into());
         assert_eq!(dark[0].color, shade(0.26).into());
+        assert_eq!(
+            theme_shadow_layers(32.0, false, 0.5)[0],
+            BoxShadow {
+                color: shade(0.07).into(),
+                ..light[0]
+            }
+        );
+        assert_eq!(
+            theme_shadow_layers(32.0, true, 0.5)[0],
+            BoxShadow {
+                color: shade(0.13).into(),
+                ..dark[0]
+            }
+        );
 
-        let dialog = theme_shadow_layers(256.0, false);
+        let dialog = theme_shadow_layers(256.0, false, 1.0);
         assert_eq!(dialog.len(), 2);
         assert_eq!(dialog[0].blur, px(64.0));
         assert_eq!(dialog[1].offset_y, px(2.0));

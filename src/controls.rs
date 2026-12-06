@@ -13,12 +13,14 @@ use nsh_core::{
 };
 
 mod checkbox;
+mod combo_box;
 mod drop_down_chevron;
 mod repeat_button;
 mod split_button;
 
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
+pub use self::combo_box::fluent_combo_box;
 use self::drop_down_chevron::ChevronMotion;
 pub use self::split_button::fluent_split_button;
 use crate::{
