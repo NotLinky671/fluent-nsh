@@ -700,3 +700,21 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 浅色、深色、高对比度预览与减少动效四轮均通过。探针在勾刚开始画入时切到混合态，核对早期与稳定后的标记像素相同；画入与抹除都采到部分勾，减少动效轮直接落位。深色静止未选框核对黑色 `#19000000` 叠层；高对比度的悬停混合框核对 Highlight 描边与横线、HighlightText 填充。UIA 确认 Space 取消选中、`Toggle()` 重新选中，三个禁用标记提示禁用且点击不改变状态。
 
 格式、workspace Clippy（`--all-targets -- -D warnings`）、28 项库测试、库 Rustdoc（`-D warnings`）和 Git 差异检查通过。Gallery 仅做编译检查，未构建二进制或启动。截图见[浅色](../target/windows-checkbox-review/light.png)、[深色](../target/windows-checkbox-review/dark.png)、[高对比度预览](../target/windows-checkbox-review/contrast.png)与[减少动效](../target/windows-checkbox-review/reduced-motion.png)。
+
+### 2026-12-06 RadioButton
+
+#### 问题与结果
+
+被测版本为 `1a2c947` 加本次未提交的修复。对照官方 [RadioButton 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/RadioButton_themeresources.xaml#L194)、[RadioButtons 组资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/RadioButtons/RadioButtons_themeresources.xaml)、[Gallery 示例 XAML](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml#L21-L74)和[颜色处理](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml.cs)。旧版默认选择 Option 1，Gallery 缺少颜色示例，样张又用两个色板；现在两处共用[同一份示例](../examples/shared/radio_button.rs)，初始无选中项，Background / Border 只更新同一块色板的对应属性。
+
+`fluent_radio` 现在返回可直接组成数组的 `RadioOption`（仍可直接作为子元素）；[内置单列／单行组](../src/controls/radio_group_layout.rs)避免竖组响应左右键或方向键首尾循环。自定义 `fluent_radio_group` 和独立选项仍走 NSH 原入口。修复不改变 RadioButton 的绘制状态矩阵，也不改动 CheckBox / ToggleButton 的实现；复验由库测试覆盖。中英文 README、[子系统索引](subsystems/README.md)和 [RadioButton API](controls/radio-button.md)已同步。
+
+#### 验证记录
+
+Windows x64 10.0.26200，NSH 0.7.2，rustc 1.98.0，NSH 原生 Windows 窗口、Segoe UI、150% DPI。
+
+- **通过：原生样张**。`cargo build -p fluent-nsh-showcase --bins --locked`；`python scripts/windows/smoke_radio_button_specimen.py --out target/windows-radio-review`。核对初始提示、同组单一 Tab 停点、Space、纵横组方向键、跳过禁用项、点击与 UIA `Select`、260 DIP 长标签换行。两种禁用用例的 UIA `Select` 都报 `element-not-enabled`，禁用回调计数始终为零。共享预览为 50 DIP 高、10 DIP 边框，两组各三项的色值和互不干扰均通过。
+- **通过：样式与动效**。浅色已选内点静止／悬停／按下实测为 14／16／12 px；本轮悬停转按下按帧采到 16 → 14 → 12 px，没有回弹。减少动效首个可采帧已在目标尺寸（悬停约 62 ms、按下约 55 ms；不推断这之前的实际画面）。未选按住的白点只缩放、不淡入。深色核对未选叠层与强调色；高对比度预览核对 Highlight 描边与内点、HighlightText 选中填充。截图：[浅色](../target/windows-radio-review/light.png) · [深色](../target/windows-radio-review/dark.png) · [高对比度预览](../target/windows-radio-review/contrast.png) · [减少动效](../target/windows-radio-review/reduced-motion.png)。
+- **通过：静态验证**。`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test -p fluent-nsh --lib --locked`（39 项）、库 Rustdoc（`cargo doc -p fluent-nsh --no-deps --locked`，`RUSTDOCFLAGS=-D warnings`）和离线 `cargo deny --offline --locked check`。RustSec 数据库为本地缓存 `7720381`（2026-12-05），未在线复核撤回状态；只有重复版本警告。
+- **回归失败证据**。用 NSH 原组按修复后的「未选中时进出组」流程运行同一探针，曾在第二个 Tab 失败（仍未离开 Options）；改为每组一个原生焦点停点后通过。探针只在验证按住像素时注入真实按下，且失败也会释放鼠标。
+- **未验证**。工程 Gallery 只做编译检查，不构建或启动，不运行其组合桌面探针。未复验系统高对比度、系统动画开关、其他 DPI、中文长标签、窄窗口、macOS、Ctrl 加方向键的原生按键路径。渐变描边近似和多行网格限制见 [RadioButton](controls/radio-button.md#已知偏差)。

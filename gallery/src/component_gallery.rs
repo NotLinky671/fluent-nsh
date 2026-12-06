@@ -1,10 +1,7 @@
 //! Gallery routes and component samples.
 
 use fluent_nsh::{
-    controls::{
-        ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox, fluent_radio,
-        fluent_radio_group, fluent_switch,
-    },
+    controls::{ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox, fluent_switch},
     theme::{Appearance, Palette},
     window::{
         FluentWindowOptions, TITLE_BAR_HEIGHT, WindowBackdrop, WindowBackdropController,
@@ -19,6 +16,9 @@ use crate::{
     gallery_samples::{carousel_demo, text_input_demo, with_dialog_demo},
     gallery_theme,
 };
+
+#[path = "../../examples/shared/radio_button.rs"]
+mod radio_examples;
 
 #[component]
 pub fn ComponentGallery() -> impl IntoElement {
@@ -289,26 +289,11 @@ fn checks(p: Palette) -> impl IntoElement {
 }
 
 fn radios(p: Palette) -> impl IntoElement {
-    let selected = signal("Standard");
-    let option = |label, disabled| {
-        fluent_radio(
-            label,
-            computed(move || selected.get() == label),
-            disabled,
-            move || selected.set(label),
-        )
-    };
     view()
-        .gap_2()
-        .child(fluent_radio_group(
-            "Delivery method",
-            view()
-                .items_start()
-                .child(option("Standard", false))
-                .child(option("Same day (unavailable)", true))
-                .child(option("Express", false)),
-        ))
-        .child(status(move || format!("Delivery: {}", selected.get()), p))
+        .w_full()
+        .gap_4()
+        .child(radio_examples::options(p))
+        .child(radio_examples::colours())
 }
 
 fn switches(p: Palette) -> impl IntoElement {

@@ -14,6 +14,8 @@ use nsh_core::{
 
 mod checkbox;
 mod drop_down_chevron;
+mod radio;
+mod radio_group_layout;
 mod repeat_button;
 mod split_button;
 
@@ -947,59 +949,124 @@ pub fn fluent_radio_group(label: &'static str, children: impl IntoElement) -> im
         .child(children)
 }
 
-/// A default-size radio option. Use it inside a Fluent radio group for arrow-key navigation.
+/// WinUI's `RadioButtons` container: a header over one column of options,
+/// `RadioButtonsRowSpacing` apart. The header names the group too, as WinUI's
+/// `HeaderContentPresenter` does, so assistive technology reads both.
+pub fn fluent_radio_buttons(
+    header: &'static str,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    radio_buttons(header, false, options)
+}
+
+/// The `MaxColumns="3"` arrangement WinUI Gallery uses for its colour options:
+/// options in a row, `RadioButtonsColumnSpacing` apart, under the same header.
+pub fn fluent_radio_buttons_row(
+    header: &'static str,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    radio_buttons(header, true, options)
+}
+
+fn radio_buttons(
+    header: &'static str,
+    row: bool,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    let palette = FluentTheme::current().palette;
+    let list = radio_group_layout::options(header, row, options);
+    let mut group = view().flex_col().items_start();
+    if !header.is_empty() {
+        group = group.child(
+            view()
+                .mb(px(radio::HEADER_GAP))
+                .child(text(header).text_size(px(14.0)).text_color(palette.ink)),
+        );
+    }
+    group.child(list)
+}
+
+/// A native radio and its controlled state, used by the Fluent group layouts.
+/// It can also be used directly as a child element.
+pub struct RadioOption {
+    label: &'static str,
+    theme: FluentTheme,
+    checked: Prop<bool>,
+    disabled: Prop<bool>,
+    select: Rc<dyn Fn()>,
+}
+
+impl IntoElement for RadioOption {
+    fn into_element(self) -> nsh_core::element::AnyElement {
+        let Self {
+            label,
+            theme,
+            checked,
+            disabled,
+            select,
+        } = self;
+        radio_style(nsh_base::radio(), theme)
+            .focus_visible(move |s| focus(s, theme.palette))
+            .accessibility_label(label)
+            .checked(checked)
+            .disabled(disabled)
+            .on_change(move |checked: &bool| {
+                if *checked {
+                    select();
+                }
+            })
+            .child(radio::indicator(theme.palette, theme, checked, disabled))
+            .child(radio_label(label, theme.palette, disabled))
+            .into_element()
+    }
+}
+
+/// A default-size radio option. Use it inside a Fluent radio group for arrow-key
+/// navigation. The callback proposes the selection; the caller owns it.
 pub fn fluent_radio(
     label: &'static str,
     checked: impl Into<Prop<bool>>,
     disabled: impl Into<Prop<bool>>,
     select: impl Fn() + 'static,
-) -> impl IntoElement {
-    let palette = FluentTheme::current().palette;
-    let checked = checked.into();
-    let disabled = disabled.into();
-    let ring = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else if checked.get() {
-            palette.action
-        } else {
-            palette.muted
-        }
-    };
-    nsh_base::radio()
-        .accessibility_label(label)
-        .checked(checked)
-        .disabled(disabled)
-        .on_change(move |checked: &bool| {
-            if *checked {
-                select();
-            }
-        })
-        .min_h(px(32.0))
+) -> RadioOption {
+    RadioOption {
+        label,
+        theme: FluentTheme::current(),
+        checked: checked.into(),
+        disabled: disabled.into(),
+        select: Rc::new(select),
+    }
+}
+
+fn radio_style<T: Styled>(element: T, theme: FluentTheme) -> T {
+    let palette = theme.palette;
+    // The mark and label start 6 DIP down; the label is 8 DIP past the mark.
+    element
+        .min_h(px(radio::MIN_HEIGHT))
+        .min_w(px(radio::MIN_WIDTH))
+        .max_w(relative(1.0))
+        .self_start()
         .flex_row()
-        .items_center()
-        .gap_2()
-        .px_1()
+        .items_start()
+        .gap(px(radio::LABEL_GAP))
+        .pt(px(radio::MARK_OFFSET_Y))
+        .px(px(0.0))
+        .bg(if palette.high_contrast {
+            palette.surface
+        } else {
+            AdaptiveColor::TRANSPARENT
+        })
         .rounded(px(4.0))
-        .focus_visible(move |s| focus(s, palette))
-        .child(
-            view()
-                .size(px(16.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_1()
-                .border_color(ring)
-                .items_center()
-                .justify_center()
-                .child(
-                    view()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .bg(ring)
-                        .opacity(move || f32::from(checked.get())),
-                ),
-        )
-        .child(control_label(label, palette, disabled))
+        .group_named(radio::GROUP)
+}
+
+fn radio_label(label: &'static str, palette: Palette, disabled: Prop<bool>) -> View {
+    view().min_w(px(0.0)).flex_shrink(1.0).child(
+        text(label)
+            .text_size(px(14.0))
+            .text_color(move || radio::label_ink(palette, disabled.get()))
+            .accessibility_elements_hidden(true),
+    )
 }
 
 /// A default-size switch. The callback requests the opposite of the supplied value.
