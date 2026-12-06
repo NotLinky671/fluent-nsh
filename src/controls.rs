@@ -14,6 +14,7 @@ use nsh_core::{
 
 mod checkbox;
 mod drop_down_chevron;
+mod radio;
 mod repeat_button;
 mod split_button;
 
@@ -945,25 +946,74 @@ pub fn fluent_radio_group(label: &'static str, children: impl IntoElement) -> im
         .child(children)
 }
 
-/// A default-size radio option. Use it inside a Fluent radio group for arrow-key navigation.
+/// WinUI's `RadioButtons` container: a header over one column of options,
+/// `RadioButtonsRowSpacing` apart. The header names the group too, as WinUI's
+/// `HeaderContentPresenter` does, so assistive technology reads both.
+pub fn fluent_radio_buttons(
+    header: &'static str,
+    options: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    radio_buttons(header, false, options)
+}
+
+/// The `MaxColumns="3"` arrangement WinUI Gallery uses for its colour options:
+/// options in a row, `RadioButtonsColumnSpacing` apart, under the same header.
+pub fn fluent_radio_buttons_row(
+    header: &'static str,
+    options: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    radio_buttons(header, true, options)
+}
+
+fn radio_buttons(
+    header: &'static str,
+    row: bool,
+    options: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    let palette = FluentTheme::current().palette;
+    let list = if row {
+        view()
+            .flex_row()
+            .items_start()
+            .gap(px(radio::COLUMN_GAP))
+            .children(options)
+    } else {
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(radio::ROW_GAP))
+            .children(options)
+    };
+    let mut group = view().flex_col().items_start();
+    if !header.is_empty() {
+        group = group.child(
+            view()
+                .mb(px(radio::HEADER_GAP))
+                .child(text(header).text_size(px(14.0)).text_color(palette.ink)),
+        );
+    }
+    group.child(
+        nsh_base::radio_group()
+            .accessibility_label(header)
+            .child(list),
+    )
+}
+
+/// A default-size radio option. Use it inside a Fluent radio group for arrow-key
+/// navigation. The callback proposes the selection; the caller owns it.
 pub fn fluent_radio(
     label: &'static str,
     checked: impl Into<Prop<bool>>,
     disabled: impl Into<Prop<bool>>,
     select: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let palette = FluentTheme::current().palette;
+    let theme = FluentTheme::current();
+    let palette = theme.palette;
     let checked = checked.into();
     let disabled = disabled.into();
-    let ring = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else if checked.get() {
-            palette.action
-        } else {
-            palette.muted
-        }
-    };
+    // Boxing the callback keeps every `fluent_radio` call the same element type,
+    // so a group's options can be written as one array.
+    let select: Rc<dyn Fn()> = Rc::new(select);
     nsh_base::radio()
         .accessibility_label(label)
         .checked(checked)
@@ -973,31 +1023,35 @@ pub fn fluent_radio(
                 select();
             }
         })
-        .min_h(px(32.0))
+        // `RadioButtonMinHeight`, `RadioButtonMinWidth` and `RadioButtonPadding`:
+        // the 20 DIP mark and the label both start 6 DIP below the row's top, and
+        // the label starts 8 DIP right of the mark.
+        .min_h(px(radio::MIN_HEIGHT))
+        .min_w(px(radio::MIN_WIDTH))
+        .max_w(relative(1.0))
+        .self_start()
         .flex_row()
-        .items_center()
-        .gap_2()
-        .px_1()
+        .items_start()
+        .gap(px(radio::LABEL_GAP))
+        .pt(px(radio::MARK_OFFSET_Y))
+        .px(px(0.0))
+        .bg(if palette.high_contrast {
+            palette.surface
+        } else {
+            AdaptiveColor::TRANSPARENT
+        })
         .rounded(px(4.0))
+        .group_named(radio::GROUP)
         .focus_visible(move |s| focus(s, palette))
+        .child(radio::indicator(palette, theme, checked, disabled))
         .child(
-            view()
-                .size(px(16.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_1()
-                .border_color(ring)
-                .items_center()
-                .justify_center()
-                .child(
-                    view()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .bg(ring)
-                        .opacity(move || f32::from(checked.get())),
-                ),
+            view().min_w(px(0.0)).flex_shrink(1.0).child(
+                text(label)
+                    .text_size(px(14.0))
+                    .text_color(move || radio::label_ink(palette, disabled.get()))
+                    .accessibility_elements_hidden(true),
+            ),
         )
-        .child(control_label(label, palette, disabled))
 }
 
 /// A default-size switch. The callback requests the opposite of the supplied value.
