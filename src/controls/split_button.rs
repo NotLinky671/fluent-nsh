@@ -1,45 +1,139 @@
-//! WinUI's `SplitButton`: two independently invokable halves in one control.
+//! WinUI's `SplitButton` and `ToggleSplitButton`: two independently invokable
+//! halves that stay one tab stop, one control and one accessible name.
 //!
-//! The primary half carries the content and its activation; the secondary half
-//! opens the flyout. Both halves are plain pressable views inside one focusable
-//! wrapper: the wrapper owns the tab stop, the keyboard contract and the
-//! accessible name, and the halves stay out of the tab order and the UIA tree —
-//! WinUI's `SplitButtonAutomationPeer` likewise exposes no children.
+//! The wrapper owns the keyboard, focus ring and accessibility node; the halves
+//! are hidden from assistive technology. The secondary half opens the menu and
+//! the primary half activates. A toggle split button also carries a checked
+//! state, drawn as the accent button and announced as a pressed toggle button.
 
 use std::rc::Rc;
 
 use nsh_core::{
-    AccessibilityActionDef, KeyCapture, KeyEvent, TouchEvent, TouchPhase,
+    AccessibilityActionDef, Checked, KeyCapture, KeyEvent, TouchEvent, TouchPhase,
     element::{ImageSrc, View},
     keymap::Key,
     prelude::*,
 };
 
 use super::{
-    BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, activation_key, anchored_menu,
-    button_activation_keys, focus,
+    BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGLE_EDGE_TOP,
+    activation_key, anchored_menu, button_activation_keys, focus,
 };
-use crate::theme::{FluentTheme, Palette};
+use crate::theme::{FluentTheme, Palette, shade};
 
-/// WinUI's `SplitButtonPrimaryButtonSize`.
 const PRIMARY_MIN_WIDTH: f32 = 35.0;
-/// WinUI's fixed secondary column (`SplitButtonSecondaryButtonSize`).
 const SECONDARY_WIDTH: f32 = 35.0;
-/// The chevron's 12 DIP box and WinUI's 12 DIP trailing inset.
 const CHEVRON_SIZE: f32 = 12.0;
 const CHEVRON_TRAILING: f32 = 12.0;
-
 const PRIMARY_FILL_GROUP: &str = "fluent-split-primary-fill";
 const SECONDARY_FILL_GROUP: &str = "fluent-split-secondary-fill";
 
-/// A button split in two: the content half runs `press`, the chevron half
-/// opens `items` as a menu flyout.
-///
-/// `label` is the visible text and the accessible name. `open` is the
-/// controlled value, `None` letting the control keep its own state. Keyboard
-/// activation uses a single tab stop: Enter/Space activate the primary half on
-/// release, and F4 or Alt+Down opens the flyout. Assistive technology can invoke
-/// the primary action or request menu expansion and collapse independently.
+/// `ControlStrokeColorOnAccentTertiary`: the checked divider is black at 21.6%
+/// in both themes.
+const ON_ACCENT_DIVIDER: AdaptiveColor = AdaptiveColor {
+    light: shade(55.0 / 255.0),
+    dark: shade(55.0 / 255.0),
+};
+
+#[derive(Clone, Copy)]
+struct HalfStyle {
+    fill: AdaptiveColor,
+    hover: AdaptiveColor,
+    pressed: AdaptiveColor,
+    edge: AdaptiveColor,
+    top: AdaptiveColor,
+    bottom: AdaptiveColor,
+    /// Checked halves keep the accent gradient while a half is pressed;
+    /// unchecked halves collapse to the flat stroke.
+    keep_edge_on_press: bool,
+    /// Checked halves drop their stroke while the flyout is open.
+    clear_edge_when_open: bool,
+}
+
+/// The neutral `ControlElevationBorderBrush` band: the strong end is the top
+/// edge in light and the bottom edge in dark. High contrast uses one flat edge.
+fn neutral_edges(palette: Palette) -> (AdaptiveColor, AdaptiveColor, AdaptiveColor) {
+    if palette.high_contrast {
+        (palette.border, palette.border, palette.border)
+    } else {
+        (Palette::CONTROL_EDGE, TOGGLE_EDGE_TOP, TOGGLE_EDGE_BOTTOM)
+    }
+}
+
+/// The standard button while off, the accent button while checked. Disabled is
+/// shared: WinUI's disabled state wins over the checked state and keeps the
+/// neutral stroke and disabled fill.
+fn half_style(palette: Palette, checked: bool) -> HalfStyle {
+    if checked {
+        HalfStyle {
+            fill: palette.accent_fill,
+            hover: palette.accent_fill_hover,
+            pressed: if palette.high_contrast {
+                palette.action_text
+            } else {
+                palette.accent_fill_pressed
+            },
+            // `AccentControlElevationBorderBrush` is strong at the bottom in
+            // both themes, unlike the neutral band.
+            edge: if palette.high_contrast {
+                palette.border
+            } else {
+                Palette::ACCENT_EDGE
+            },
+            top: if palette.high_contrast {
+                palette.border
+            } else {
+                Palette::ACCENT_EDGE
+            },
+            bottom: if palette.high_contrast {
+                palette.border
+            } else {
+                Palette::ACCENT_EDGE_STRONG
+            },
+            keep_edge_on_press: true,
+            clear_edge_when_open: true,
+        }
+    } else {
+        let (edge, top, bottom) = neutral_edges(palette);
+        HalfStyle {
+            fill: palette.control_fill,
+            hover: palette.control_fill_hover,
+            pressed: palette.control_fill_pressed,
+            edge,
+            top,
+            bottom,
+            keep_edge_on_press: false,
+            clear_edge_when_open: false,
+        }
+    }
+}
+
+fn forced_bg(color: AdaptiveColor) -> String {
+    format!(
+        "bg-[{}]! dark:bg-[{}]!",
+        color.light.to_hex(),
+        color.dark.to_hex()
+    )
+}
+
+fn forced_text(color: AdaptiveColor) -> String {
+    format!(
+        "text-[{}]! dark:text-[{}]!",
+        color.light.to_hex(),
+        color.dark.to_hex()
+    )
+}
+
+fn text_content(label: Prop<SharedString>) -> impl IntoElement {
+    text(label)
+        .text_size(px(14.0))
+        .font_weight(FontWeight::NORMAL)
+        .accessibility_elements_hidden(true)
+}
+
+/// A WinUI `SplitButton`: a primary half that activates and a secondary half
+/// that opens a menu. See [`fluent_toggle_split_button`] for the variant with
+/// a checked state.
 pub fn fluent_split_button(
     label: impl Into<Prop<SharedString>>,
     disabled: impl Into<Prop<bool>>,
@@ -49,54 +143,115 @@ pub fn fluent_split_button(
     press: impl Fn() + 'static,
     items: impl IntoElement,
 ) -> impl IntoElement {
+    let label = label.into();
+    split_button(
+        Prop::bind(move || Some(label.get())),
+        false.into(),
+        false,
+        disabled.into(),
+        open.into(),
+        default_open,
+        Rc::new(on_open_change),
+        Rc::new(|_: bool| {}),
+        Rc::new(press),
+        text_content(label),
+        items,
+    )
+}
+
+/// A WinUI `ToggleSplitButton`: the primary half toggles the caller-owned
+/// `checked` value and also reports its click, while the secondary half opens
+/// the menu. The callback proposes the next value; the caller owns `checked`,
+/// so the state can live in a signal and drive other content.
+///
+/// Checked draws the accent button, keeps the accent border while a half is
+/// pressed, drops the stroke while the flyout is open, and exposes a pressed
+/// toggle-button state to assistive technology.
+#[allow(clippy::too_many_arguments)]
+pub fn fluent_toggle_split_button(
+    label: impl Into<Prop<SharedString>>,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    open: impl Into<Prop<Option<bool>>>,
+    default_open: bool,
+    on_open_change: impl Fn(bool) + 'static,
+    on_checked_change: impl Fn(bool) + 'static,
+    press: impl Fn() + 'static,
+    items: impl IntoElement,
+) -> impl IntoElement {
+    let label = label.into();
+    split_button(
+        Prop::bind(move || Some(label.get())),
+        checked.into(),
+        true,
+        disabled.into(),
+        open.into(),
+        default_open,
+        Rc::new(on_open_change),
+        Rc::new(on_checked_change),
+        Rc::new(press),
+        text_content(label),
+        items,
+    )
+}
+
+/// A toggle split button with custom content, such as an icon, and an optional
+/// accessible name override. Supply a name when the content does not provide
+/// one. The caller sizes and pads the content.
+#[allow(clippy::too_many_arguments)]
+pub fn fluent_toggle_split_button_with(
+    accessibility_label: Prop<Option<SharedString>>,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    open: impl Into<Prop<Option<bool>>>,
+    default_open: bool,
+    on_open_change: impl Fn(bool) + 'static,
+    on_checked_change: impl Fn(bool) + 'static,
+    press: impl Fn() + 'static,
+    content: impl IntoElement,
+    items: impl IntoElement,
+) -> impl IntoElement {
+    split_button(
+        accessibility_label,
+        checked.into(),
+        true,
+        disabled.into(),
+        open.into(),
+        default_open,
+        Rc::new(on_open_change),
+        Rc::new(on_checked_change),
+        Rc::new(press),
+        content,
+        items,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn split_button(
+    name: Prop<Option<SharedString>>,
+    checked: Prop<bool>,
+    toggles: bool,
+    disabled: Prop<bool>,
+    open: Prop<Option<bool>>,
+    default_open: bool,
+    on_open_change: Rc<dyn Fn(bool)>,
+    on_checked_change: Rc<dyn Fn(bool)>,
+    press: Rc<dyn Fn()>,
+    content: impl IntoElement,
+    items: impl IntoElement,
+) -> impl IntoElement {
     let theme = FluentTheme::current();
     let palette = theme.palette;
-    let label = label.into();
-    let disabled = disabled.into();
-    let open = open.into();
-    let name = Prop::bind(move || Some(label.get()));
     let local_open = signal(default_open);
     let is_open = computed(move || open.get().unwrap_or_else(|| local_open.get()));
-    let request = stored(Rc::new(on_open_change));
+    let request_open = stored(Rc::clone(&on_open_change));
     let change = move |next: bool| {
         if next == is_open.get_untracked() || (next && disabled.get_untracked()) {
             return;
         }
-        request.get()(next);
+        request_open.get()(next);
         if open.get_untracked().is_none() {
             local_open.set(next);
-        }
-    };
-
-    // WinUI paints the border as a vertical gradient: the strong end sits at
-    // the bottom in the light theme and climbs to the top in dark, and a press
-    // collapses both ends to the soft stroke.
-    let (soft, top_edge, bottom_edge) = if palette.high_contrast {
-        let edge = palette.border;
-        (edge, edge, edge)
-    } else {
-        (
-            Palette::CONTROL_EDGE,
-            AdaptiveColor {
-                light: Palette::CONTROL_EDGE.light,
-                dark: Palette::CONTROL_EDGE_STRONG.dark,
-            },
-            AdaptiveColor {
-                light: Palette::CONTROL_EDGE_STRONG.light,
-                dark: Palette::CONTROL_EDGE.dark,
-            },
-        )
-    };
-    let (chevron_ink, chevron_hot) = if palette.high_contrast {
-        (palette.accent_fill_hover, palette.action)
-    } else {
-        (palette.muted, palette.ink_tertiary)
-    };
-    let ink = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else {
-            palette.ink
         }
     };
 
@@ -110,12 +265,62 @@ pub fn fluent_split_button(
             pending_key.set(None);
         }
     });
+
     let both_pressed = move || is_open.get() || pending_key.get().is_some();
-    let press = Rc::new(move || {
-        if !disabled.get_untracked() {
+    let is_checked = move || toggles && checked.get();
+
+    let activate = {
+        let press = Rc::clone(&press);
+        let change_checked = Rc::clone(&on_checked_change);
+        Rc::new(move || {
+            // A pointer release can arrive after the control became disabled.
+            if disabled.get_untracked() {
+                return;
+            }
+            if toggles {
+                change_checked(!is_checked());
+            }
             press();
+        })
+    };
+
+    let primary_ink = move || {
+        if disabled.get() {
+            palette.disabled_text
+        } else if is_checked() {
+            if primary_down.get() || both_pressed() {
+                palette.on_accent_pressed
+            } else {
+                palette.on_accent
+            }
+        } else {
+            palette.ink
         }
-    });
+    };
+
+    let chevron_ink = move || {
+        if disabled.get() {
+            palette.disabled_text
+        } else if is_checked() {
+            palette.on_accent
+        } else {
+            palette.muted
+        }
+    };
+    let chevron_hot = move || {
+        if is_checked() {
+            palette.on_accent
+        } else {
+            palette.ink_tertiary
+        }
+    };
+    let chevron_pressed = move || {
+        if is_checked() {
+            palette.on_accent_pressed
+        } else {
+            palette.ink_tertiary
+        }
+    };
 
     let primary = split_half(
         theme,
@@ -123,85 +328,64 @@ pub fn fluent_split_button(
         disabled,
         primary_down,
         both_pressed,
-        (soft, top_edge, bottom_edge),
+        is_checked,
+        move || is_open.get(),
     )
+    .text_color(primary_ink)
     .on_press_down(move || primary_down.set(true))
     .on_press_up(move || primary_down.set(false))
     .on_press({
-        let press = Rc::clone(&press);
-        move || press()
+        let activate = Rc::clone(&activate);
+        move || activate()
     })
     .child(
-        text(label)
-            .text_size(px(14.0))
-            .font_weight(FontWeight::NORMAL)
-            .text_color(ink)
-            .accessibility_elements_hidden(true),
-    );
-
-    let chevron = {
-        let forced = format!(
-            "text-[{}]! dark:text-[{}]!",
-            chevron_hot.light.to_hex(),
-            chevron_hot.dark.to_hex(),
-        );
-        let forced_disabled = format!(
-            "text-[{}]! dark:text-[{}]!",
-            palette.disabled_text.light.to_hex(),
-            palette.disabled_text.dark.to_hex(),
-        );
         view()
-            .size(px(CHEVRON_SIZE))
             .pointer_events(PointerEvents::None)
             .accessibility_elements_hidden(true)
-            .text_color(chevron_ink)
-            .group_hover_named(SECONDARY_FILL_GROUP, move |style| {
-                style.text_color(chevron_hot)
-            })
-            .group_active_named(SECONDARY_FILL_GROUP, move |style| {
-                style.text_color(chevron_hot)
-            })
-            .app_class(move || {
-                if disabled.get() {
-                    Some(forced_disabled.clone().into())
-                } else if is_open.get() {
-                    Some(forced.clone().into())
-                } else {
-                    None
-                }
-            })
-            .child(svg(ImageSrc::svg_markup(super::CHEVRON_DOWN_ICON)).size_full())
-    };
-    let motion = ChevronMotion::new(theme, disabled, secondary_down);
+            .child(content),
+    );
 
+    let chevron = view()
+        .size(px(CHEVRON_SIZE))
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .text_color(chevron_ink)
+        .group_hover_named(SECONDARY_FILL_GROUP, move |style| {
+            style.text_color(chevron_hot)
+        })
+        .group_active_named(SECONDARY_FILL_GROUP, move |style| {
+            style.text_color(chevron_pressed)
+        })
+        .app_class(move || {
+            if disabled.get() {
+                Some(forced_text(palette.disabled_text).into())
+            } else if is_open.get() {
+                Some(forced_text(chevron_pressed()).into())
+            } else {
+                None
+            }
+        })
+        .child(svg(ImageSrc::svg_markup(super::CHEVRON_DOWN_ICON)).size_full());
+
+    let motion = ChevronMotion::new(theme, disabled, secondary_down);
     let secondary = split_half(
         theme,
         SECONDARY_FILL_GROUP,
         disabled,
         secondary_down,
         both_pressed,
-        (soft, top_edge, bottom_edge),
+        is_checked,
+        move || is_open.get(),
     )
-    // The half is a column, so the chevron is right-aligned on the cross axis.
     .items_end()
     .pr(px(CHEVRON_TRAILING))
     .on_press_down(move || secondary_down.set(true))
     .on_press_up(move || secondary_down.set(false))
-    .on_press({
-        move || {
-            change(true);
-            motion.tap();
-        }
+    .on_press(move || {
+        change(true);
+        motion.tap();
     })
     .child(view().bind_translate_y(&motion.offset).child(chevron));
-
-    let divider = view()
-        .flex_none()
-        .w(px(1.5))
-        .h_full()
-        .bg(soft)
-        .pointer_events(PointerEvents::None)
-        .accessibility_elements_hidden(true);
 
     let control_ref = element_ref();
     let wrapper = view()
@@ -215,36 +399,46 @@ pub fn fluent_split_button(
         .accessibility_state(move || AccessibilityState {
             expanded: Some(is_open.get()),
             has_popup: true,
-            ..AccessibilityState::default()
+            pressed: if toggles {
+                Some(if is_checked() {
+                    Checked::True
+                } else {
+                    Checked::False
+                })
+            } else {
+                None
+            },
+            ..Default::default()
         })
         .disabled(disabled)
         .focusable(move || !disabled.get())
         .focus_visible(move |style| focus(style, palette))
-        // Keep accessibility activation distinct from pointer presses: an
-        // Invoke belongs to the primary half, never to the divider or menu.
         .accessibility_actions(move || {
             if disabled.get() {
                 return Vec::new();
             }
-            ["activate", "expand", "collapse"]
-                .into_iter()
-                .map(|name| AccessibilityActionDef {
-                    name: name.into(),
+            vec![
+                AccessibilityActionDef {
+                    name: "activate".into(),
                     label: None,
-                })
-                .collect()
+                },
+                AccessibilityActionDef {
+                    name: "expand".into(),
+                    label: None,
+                },
+                AccessibilityActionDef {
+                    name: "collapse".into(),
+                    label: None,
+                },
+            ]
         })
         .on_accessibility_action({
-            let press = Rc::clone(&press);
-            move |action: &str| {
-                if !disabled.get_untracked() {
-                    match action {
-                        "activate" => press(),
-                        "expand" => change(true),
-                        "collapse" => change(false),
-                        _ => {}
-                    }
-                }
+            let activate = Rc::clone(&activate);
+            move |action: &str| match action {
+                "activate" => activate(),
+                "expand" => change(true),
+                "collapse" => change(false),
+                _ => {}
             }
         })
         .capture_keys(KeyCapture::keys(button_activation_keys()))
@@ -252,30 +446,29 @@ pub fn fluent_split_button(
             if event.repeat || disabled.get_untracked() {
                 return;
             }
-            if event.default_prevented {
-                if pending_key.get_untracked().is_none()
-                    && let Some(key) = activation_key(event)
-                {
-                    pending_key.set(Some(key));
-                }
+            if event.default_prevented
+                && pending_key.get_untracked().is_none()
+                && let Some(key) = activation_key(event)
+            {
+                pending_key.set(Some(key));
                 return;
             }
-            let modifiers = event.modifiers;
-            if modifiers.ctrl || modifiers.cmd || modifiers.alt_graph || modifiers.shift {
-                return;
-            }
+            let alt = event.modifiers.alt;
             match event.key.as_str() {
-                "F4" if !modifiers.alt => change(true),
-                "ArrowDown" if modifiers.alt => change(true),
+                "F4" if !alt => change(true),
+                "ArrowDown" if alt => change(true),
                 _ => {}
             }
         })
-        .on_key_up(move |event: &KeyEvent| {
-            if let Some(key) = activation_key(event)
-                && pending_key.get_untracked() == Some(key)
-            {
-                pending_key.set(None);
-                press();
+        .on_key_up({
+            let activate = Rc::clone(&activate);
+            move |event: &KeyEvent| {
+                if let Some(key) = activation_key(event)
+                    && pending_key.get_untracked() == Some(key)
+                {
+                    pending_key.set(None);
+                    activate();
+                }
             }
         })
         .on_blur(move || pending_key.set(None))
@@ -286,7 +479,6 @@ pub fn fluent_split_button(
             }
         })
         .child(primary)
-        .child(divider)
         .child(secondary)
         .element_ref(&control_ref);
 
@@ -300,62 +492,112 @@ pub fn fluent_split_button(
     )
 }
 
-/// One half of the control: a pointer-only press target, its fill layer and the
-/// border sides facing out. The halves butt against a 1 DIP divider, so the left
-/// half owns the left stroke and the right half the right one. Neither half is a
-/// focus stop: the wrapper owns the single tab stop and the keyboard contract.
 fn split_half(
     theme: FluentTheme,
     group: &'static str,
     disabled: Prop<bool>,
     down: Signal<bool>,
     both_pressed: impl Fn() -> bool + Copy + 'static,
-    (soft, top_edge, bottom_edge): (AdaptiveColor, AdaptiveColor, AdaptiveColor),
+    checked: impl Fn() -> bool + Copy + 'static,
+    is_open: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let palette = theme.palette;
     let left = group == PRIMARY_FILL_GROUP;
+    let rest_style = half_style(palette, false);
+    let checked_style = half_style(palette, true);
+    // WinUI's disabled state wins over checked: a disabled toggle split
+    // button keeps the neutral disabled fill, stroke and foreground.
+    let look = move || {
+        if checked() && !disabled.get() {
+            checked_style
+        } else {
+            rest_style
+        }
+    };
+    let flat_edge = move || -> Option<AdaptiveColor> {
+        let style = look();
+        if disabled.get() {
+            return Some(style.edge);
+        }
+        if style.clear_edge_when_open && is_open() {
+            return Some(AdaptiveColor::TRANSPARENT);
+        }
+        if !style.keep_edge_on_press && (down.get() || both_pressed()) {
+            return Some(style.edge);
+        }
+        None
+    };
+
     let fill = view()
         .absolute()
-        .inset_0()
+        .inset(px(0.0))
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
-        .bg(palette.control_fill)
-        .group_hover_named(group, move |style| style.bg(palette.control_fill_hover))
-        .group_active_named(group, move |style| style.bg(palette.control_fill_pressed))
+        .bg(move || look().fill)
+        // Keep both fills dynamic: a style value captured here would freeze
+        // the checked look at build time and keep the accent hover after the
+        // button is toggled back off.
+        .group_hover_named(group, move |style| style.bg(move || look().hover))
+        .group_active_named(group, move |style| style.bg(move || look().pressed))
         .app_class(move || {
+            let style = look();
             if disabled.get() {
-                Some(
-                    format!(
-                        "group-disabled/{group}:bg-[{}]! dark:group-disabled/{group}:bg-[{}]!",
-                        palette.control_fill_disabled.light.to_hex(),
-                        palette.control_fill_disabled.dark.to_hex(),
-                    )
-                    .into(),
-                )
+                // WinUI's disabled state wins over checked and uses the
+                // neutral disabled fill, not the checked accent.
+                Some(forced_bg(palette.control_fill_disabled).into())
             } else if down.get() || both_pressed() {
-                Some(
-                    format!(
-                        "bg-[{}]! dark:bg-[{}]!",
-                        palette.control_fill_pressed.light.to_hex(),
-                        palette.control_fill_pressed.dark.to_hex(),
-                    )
-                    .into(),
-                )
+                Some(forced_bg(style.pressed).into())
             } else {
                 None
             }
         })
         .transition_colors()
-        .duration(move || {
-            if theme.reduced_motion() {
+        .duration(if theme.reduced_motion() {
+            0.0
+        } else {
+            FILL_TRANSITION_MS
+        })
+        .ease_linear();
+    let fill = if left {
+        // WinUI paints `PrimaryBackgroundGrid` across the primary and the
+        // separator, so the `ControlStrokeColorOnAccentTertiary` divider
+        // composites over the accent fill. Keeping the divider inside the
+        // fill also keeps it inside the 1 DIP top and bottom stroke, so it
+        // can never poke above the button edge.
+        let divider = view()
+            .absolute()
+            .top(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .w(px(1.5))
+            .bg(move || {
+                if palette.high_contrast {
+                    palette.border
+                } else if checked() && !disabled.get() {
+                    ON_ACCENT_DIVIDER
+                } else {
+                    Palette::CONTROL_EDGE
+                }
+            })
+            // Fade with the fill: switching the token instantly while the
+            // accent fill is still fading out flashes a near-white line.
+            .transition_colors()
+            .duration(if theme.reduced_motion() {
                 0.0
             } else {
                 FILL_TRANSITION_MS
-            }
-        })
-        .ease_linear();
+            })
+            .ease_linear()
+            .pointer_events(PointerEvents::None)
+            .accessibility_elements_hidden(true);
+        fill.rounded_tl(px(BUTTON_RADIUS))
+            .rounded_bl(px(BUTTON_RADIUS))
+            .child(divider)
+    } else {
+        fill.rounded_tr(px(BUTTON_RADIUS))
+            .rounded_br(px(BUTTON_RADIUS))
+    };
 
-    let collapsed = move || disabled.get() || down.get() || both_pressed();
     let mut half = view()
         .disabled(disabled)
         .focusable(false)
@@ -368,23 +610,80 @@ fn split_half(
         .min_w(px(PRIMARY_MIN_WIDTH))
         .border_t(px(1.0))
         .border_b(px(1.0))
-        .border_t_color(move || if collapsed() { soft } else { top_edge })
-        .border_b_color(move || if collapsed() { soft } else { bottom_edge })
+        .border_t_color(move || flat_edge().unwrap_or_else(|| look().top))
+        .border_b_color(move || flat_edge().unwrap_or_else(|| look().bottom))
         .child(fill);
     if left {
         half = half
+            .px(px(11.0))
+            // The divider is painted inside the primary fill, so its 1.5 DIP
+            // replaces the layout width of the old sibling divider.
+            .pr(px(12.5))
             .border_l(px(1.0))
-            .border_l_color(soft)
+            .border_l_color(move || flat_edge().unwrap_or_else(|| look().edge))
             .rounded_tl(px(BUTTON_RADIUS))
-            .rounded_bl(px(BUTTON_RADIUS))
-            .px(px(11.0));
+            .rounded_bl(px(BUTTON_RADIUS));
     } else {
         half = half
+            .min_w(px(SECONDARY_WIDTH))
             .border_r(px(1.0))
-            .border_r_color(soft)
+            .border_r_color(move || flat_edge().unwrap_or_else(|| look().edge))
             .rounded_tr(px(BUTTON_RADIUS))
-            .rounded_br(px(BUTTON_RADIUS))
-            .min_w(px(SECONDARY_WIDTH));
+            .rounded_br(px(BUTTON_RADIUS));
     }
     half
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unchecked_half_is_the_standard_split_button() {
+        let palette = Palette::STANDARD;
+        let half = half_style(palette, false);
+        assert_eq!(half.fill, palette.control_fill);
+        assert_eq!(half.hover, palette.control_fill_hover);
+        assert_eq!(half.pressed, palette.control_fill_pressed);
+        assert_eq!(half.edge, Palette::CONTROL_EDGE);
+        assert_eq!(half.top, TOGGLE_EDGE_TOP);
+        assert_eq!(half.bottom, TOGGLE_EDGE_BOTTOM);
+        assert!(!half.keep_edge_on_press);
+        assert!(!half.clear_edge_when_open);
+    }
+
+    #[test]
+    fn the_checked_half_is_the_accent_split_button() {
+        let palette = Palette::STANDARD;
+        let half = half_style(palette, true);
+        assert_eq!(half.fill, palette.accent_fill);
+        assert_eq!(half.hover, palette.accent_fill_hover);
+        assert_eq!(half.pressed, palette.accent_fill_pressed);
+        assert_eq!(half.edge, Palette::ACCENT_EDGE);
+        assert_eq!(half.top, Palette::ACCENT_EDGE);
+        // `AccentControlElevationBorderBrush` is strong at the bottom in both
+        // themes, unlike the neutral band.
+        assert_eq!(half.bottom, Palette::ACCENT_EDGE_STRONG);
+        // Checked halves keep the accent stroke while pressed but drop it
+        // while the flyout is open.
+        assert!(half.keep_edge_on_press);
+        assert!(half.clear_edge_when_open);
+    }
+
+    #[test]
+    fn high_contrast_checked_halves_use_the_system_border() {
+        let mut palette = FluentTheme::system().with_high_contrast_preview().palette();
+        palette.high_contrast = true;
+        let half = half_style(palette, true);
+        assert_eq!(half.fill, palette.accent_fill);
+        assert_eq!(half.edge, palette.border);
+        assert_eq!(half.top, palette.border);
+        assert_eq!(half.bottom, palette.border);
+    }
+
+    #[test]
+    fn the_checked_divider_is_black_at_21_6_percent_in_both_themes() {
+        assert_eq!(ON_ACCENT_DIVIDER.light, shade(55.0 / 255.0));
+        assert_eq!(ON_ACCENT_DIVIDER.dark, shade(55.0 / 255.0));
+    }
 }

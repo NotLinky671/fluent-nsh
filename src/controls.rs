@@ -20,7 +20,9 @@ mod split_button;
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
 use self::drop_down_chevron::ChevronMotion;
-pub use self::split_button::fluent_split_button;
+pub use self::split_button::{
+    fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
+};
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
     theme::{FluentTheme, Palette},
