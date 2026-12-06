@@ -39,7 +39,7 @@ def window_backdrop(hwnd):
     return value.value
 
 
-NAV_PAGES = ('Overview', 'Button', 'Checkbox', 'RadioGroup', 'Switch', 'TextInput',
+NAV_PAGES = ('Overview', 'Button', 'Checkbox', 'RadioButton', 'Switch', 'TextInput',
              'Feedback form', 'Dialog', 'Carousel', 'Icons')
 
 
@@ -501,7 +501,7 @@ def exercise(probe, contrast_preview):
     pane_width(PANE_WIDTH)
     footer_position()
     hidden(THEME_LIGHT)
-    shown('Primary')
+    shown('Accent')
     hidden(BACK)
     home_toggle = client_point(probe, TOGGLE, 'Button')
     home_toggle_x = home_toggle[0]
@@ -564,7 +564,7 @@ def exercise(probe, contrast_preview):
 
     click(probe.hwnd, *sidebar_icon_point(probe, 'Button', nodes))
     check_button_header(PANE_WIDTH, 24)
-    hidden('Primary')
+    hidden('Accent')
     hidden('Actions and visual emphasis')
     shown(BACK, 'Button')
     back_point = client_point(probe, BACK, 'Button')
@@ -581,10 +581,10 @@ def exercise(probe, contrast_preview):
     hidden(BACK)
     assert client_point(probe, TOGGLE, 'Button')[0] == home_toggle_x, 'Empty Back slot still occupies space'
 
-    click_node(probe, 'Primary', 'Button')
-    shown('Activations: 1 · Primary')
+    click_node(probe, 'Accent', 'Button')
+    shown('Activations: 1 · Accent')
     select('Button')
-    hidden('Activations: 1 · Primary')
+    hidden('Activations: 1 · Accent')
     hidden('Select all channels')
     search('text input')
     shown('Show TextInput samples')
@@ -592,13 +592,13 @@ def exercise(probe, contrast_preview):
     save(probe, 'search-filtered')
     probe.key(0x0d)  # Enter activates the first match.
     focused('TextInput')
-    hidden('Primary')
+    hidden('Accent')
     click_node(probe, EDITOR, 'Edit')
     focused(EDITOR)
     probe.type_text('Fluent 文字')
     shown('Selection 9–9')
     select('Button')
-    hidden('Activations: 1 · Primary')
+    hidden('Activations: 1 · Accent')
     click_node(probe, BACK, 'Button')
     focused('TextInput')
     assert shown(EDITOR, 'Edit')[0]['value'] == 'Fluent 文字'
@@ -648,7 +648,7 @@ def exercise(probe, contrast_preview):
     probe.key(0x09)
     focused(BUTTON_ENTRY)
     probe.key(0x0d)
-    hidden('Primary')
+    hidden('Accent')
     rail()
     check_button_header(RAIL_WIDTH, 24)
     save(probe, 'button-compact')
@@ -664,7 +664,7 @@ def exercise(probe, contrast_preview):
     focused('TextInput')
     assert shown(EDITOR, 'Edit')[0]['value'] == 'Fluent 文字'
     select('Overview')
-    shown('Activations: 1 · Primary')
+    shown('Activations: 1 · Accent')
     click_node(probe, BACK, 'Button')
     focused('TextInput')
 

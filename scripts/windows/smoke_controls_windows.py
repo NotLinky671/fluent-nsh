@@ -36,16 +36,29 @@ def main():
             hwnd = eventually(lambda: find_window(app.pid), 'Gallery did not open', 15)
             automation = Automation(hwnd, log)
 
-            def node(name):
-                matches = named(automation.request('tree'), name)
+            def node(name, role=None):
+                matches = named(automation.request('tree'), name, role)
                 assert len(matches) <= 1, f'Duplicate accessible name: {name}'
                 return matches[0] if matches else {}
 
-            def expect(name, **fields):
+            def expect(name, *, role=None, group=None, **fields):
                 def present():
-                    value = node(name)
-                    return value and all(value[k] == expected for k, expected in fields.items())
-                eventually(present, f'{name!r} did not report {fields}')
+                    if group is None:
+                        matches = [node(name, role)]
+                    else:
+                        tree = automation.request('tree')
+                        groups = named(tree, group, 'Group')
+                        if len(groups) != 1:
+                            return False
+                        left, top, width, height = groups[0]['bounds']
+                        matches = []
+                        for item in named(tree, name, role):
+                            x, y, w, h = item['bounds']
+                            if left <= x + w / 2 < left + width and top <= y + h / 2 < top + height:
+                                matches.append(item)
+                    return (len(matches) == 1 and matches[0]
+                            and all(matches[0][k] == expected for k, expected in fields.items()))
+                eventually(present, f'{group or ""} {name!r} did not report {fields}')
 
             def origin_point(name, dx=0, dy=0):
                 left, top, width, height = node(name)['bounds']
@@ -61,40 +74,43 @@ def main():
                 frame.save(args.out / (name + '.png'))
                 return frame
 
-            expect('Primary', role='ControlType.Button', enabled=True)
-            expect('Disabled button', role='ControlType.Button', enabled=False)
+            expect('Accent', role='Button', enabled=True)
+            expect('Disabled button', role='Button', enabled=False)
             expect('Activations: 0 · None yet')
-            expect('Select all channels', role='ControlType.CheckBox', toggle='Indeterminate')
+            expect('Select all channels', role='CheckBox', toggle='Indeterminate')
             expect('SMS updates (unavailable)', enabled=False, toggle='Off')
-            expect('Delivery method', role='ControlType.Group')
-            expect('Standard', role='ControlType.RadioButton', selected=True)
-            expect('Express', role='ControlType.RadioButton', selected=False)
-            expect('Same day (unavailable)', enabled=False, selected=False)
+            expect('Options:', role='Group')
+            expect('Green', role='RadioButton', group='Background', selected=True)
+            expect('Yellow', role='RadioButton', group='Border', selected=True)
+            for label in ('Option 1', 'Option 2', 'Option 3'):
+                expect(label, role='RadioButton', selected=False)
+            expect('Select an option.')
+            expect('Color preview', role='Group')
             expect('Automatic updates', toggle='Off')
             expect('Reminders', toggle='On')
             expect('Managed setting', enabled=False, toggle='On')
             automation.snapshot(args.out, 'initial')
             shot('initial')
 
-            mouse('Primary')
-            expect('Activations: 1 · Primary')
-            expect('Primary', focused=True)
+            mouse('Accent')
+            expect('Activations: 1 · Accent')
+            expect('Accent', focused=True)
             key(hwnd, 0x20)
-            expect('Activations: 2 · Primary')
+            expect('Activations: 2 · Accent')
             key(hwnd, 0x0D)
-            expect('Activations: 3 · Primary')
+            expect('Activations: 3 · Accent')
             mouse('Disabled button')
-            expect('Activations: 3 · Primary')
+            expect('Activations: 3 · Accent')
             # Start a press inside the button, then leave before releasing it.
-            x, y = origin_point('Primary')
+            x, y = origin_point('Accent')
             moved = x | ((y - 44) << 16)
             post(hwnd, 0x0200, 0, x | (y << 16))
             post(hwnd, 0x0201, 1, x | (y << 16))
             post(hwnd, 0x0200, 1, moved)
             post(hwnd, 0x0202, 0, moved)
-            expect('Activations: 3 · Primary')
-            mouse('Primary')
-            expect('Activations: 4 · Primary')
+            expect('Activations: 3 · Accent')
+            mouse('Accent')
+            expect('Activations: 4 · Accent')
 
             mouse('Select all channels')
             expect('Select all channels', toggle='On')
@@ -114,15 +130,20 @@ def main():
 
             expect('Desktop updates', focused=True)
             key(hwnd, 0x09)
-            expect('Standard', focused=True, selected=True)
-            key(hwnd, 0x28)  # Down: skip the disabled middle choice.
-            expect('Express', focused=True, selected=True)
-            expect('Standard', selected=False)
-            expect('Delivery: Express')
-            key(hwnd, 0x28)  # Down: wrap back to the first radio.
-            expect('Standard', focused=True, selected=True)
-            expect('Express', selected=False)
-            key(hwnd, 0x09)  # The group is one Tab stop.
+            expect('Option 1', role='RadioButton', focused=True, selected=False)
+            key(hwnd, 0x28)
+            expect('Option 2', role='RadioButton', focused=True, selected=True)
+            key(hwnd, 0x28)
+            expect('Option 3', role='RadioButton', focused=True, selected=True)
+            expect('Option 2', role='RadioButton', selected=False)
+            expect('You selected Option 3')
+            key(hwnd, 0x28)  # At the last option, Down must not wrap.
+            key(hwnd, 0x09)  # Each group is one Tab stop.
+            expect('Green', role='RadioButton', group='Background', focused=True, selected=True)
+            expect('Option 3', role='RadioButton', selected=True)
+            key(hwnd, 0x09)
+            expect('Yellow', role='RadioButton', group='Border', focused=True, selected=True)
+            key(hwnd, 0x09)
             expect('Automatic updates', focused=True, toggle='Off')
             key(hwnd, 0x20)
             expect('Automatic updates', toggle='On')

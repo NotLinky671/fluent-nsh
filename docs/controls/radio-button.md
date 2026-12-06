@@ -12,7 +12,7 @@ fluent_radio(
     checked: impl Into<Prop<bool>>,
     disabled: impl Into<Prop<bool>>,
     select: impl Fn() + 'static,
-) -> impl IntoElement
+) -> RadioOption
 ```
 
 | 参数 | 类型 | 说明 |
@@ -22,20 +22,20 @@ fluent_radio(
 | `disabled` | `impl Into<Prop<bool>>` | 可传 `bool` 或响应式值。禁用时使用独立配色，不响应悬停、按压、键盘或辅助技术激活。 |
 | `select` | `impl Fn() + 'static` | 未选中项被激活时回调一次；已选中项再次激活不回调（与 NSH 的 `RadioEvent::Change(true)` 一致）。 |
 
-回调被装箱成 `Rc<dyn Fn()>`，因此同一组里的多个 `fluent_radio` 返回值类型相同，可以直接写成数组交给组容器。
+`RadioOption` 实现 `IntoElement`，可直接作为子元素使用。构造函数返回同一个具体类型，因此不同的响应式参数或闭包也能写在同一数组里，交给组容器。
 
 ### `fluent_radio_buttons` / `fluent_radio_buttons_row`
 
 ```rust
-fluent_radio_buttons(header: &'static str, options: impl IntoIterator<Item = impl IntoElement>) -> impl IntoElement
-fluent_radio_buttons_row(header: &'static str, options: impl IntoIterator<Item = impl IntoElement>) -> impl IntoElement
+fluent_radio_buttons(header: &'static str, options: impl IntoIterator<Item = RadioOption>) -> impl IntoElement
+fluent_radio_buttons_row(header: &'static str, options: impl IntoIterator<Item = RadioOption>) -> impl IntoElement
 ```
 
-WinUI `RadioButtons` 容器的单列与 `MaxColumns` 横排两种排布：`header` 渲染成 14 DIP 的组标题（空串省略），下边距 8 DIP；单列行距 8 DIP，横排列距 7 DIP。两者内部都是 NSH 的 `radio_group`，所以同组内 Tab 只停靠一次、方向键漫游并选中。
+WinUI `RadioButtons` 容器的单列与单行排布：`header` 渲染成 14 DIP 的组标题（空串省略），下边距 8 DIP；单列行距 8 DIP，横排列距 7 DIP。两种布局都使用 NSH 原生按压和无障碍节点。每组一次 Tab，进入已选项或首个可用项，不因此选中。纵列只处理上／下，横行也接受左／右；方向键跳过禁用项，不首尾循环。Ctrl 加方向键只移动焦点，Space 激活焦点项。
 
 ### `fluent_radio_group`
 
-`fluent_radio_group(label, children)` 保留给自定义排版：只提供 `Radiogroup` 角色、可访问名称与方向键漫游，由调用方自行包一层布局。常规用法优先选上面两个容器。
+`fluent_radio_group(label, children)` 保留给自定义排版。它仍接收任意子元素，并使用 NSH 原有的方向键漫游（四个方向、首尾循环）；不改变既有调用方的行为。常规用法优先选上面的 WinUI 布局。
 
 ## 样式默认值
 
@@ -44,7 +44,7 @@ WinUI `RadioButtons` 容器的单列与 `MaxColumns` 横排两种排布：`heade
 | 圆环 | 20 × 20 DIP，圆角全圆 | 模板 `RadioButtonSize` 与 `OuterEllipse`。 |
 | 描边 | 1 DIP | 模板 `RadioButtonBorderThemeThickness`。 |
 | 行最小高度 | 32 DIP | 模板标记格的 `Height="32"`。 |
-| 行最小宽度 | 120 DIP | 模板 `RadioButtonMinWidth`。 |
+| 行最小宽度 | 默认 120 DIP；横排组可收窄 | 模板 `RadioButtonMinWidth`；单行组优先保留标记和间距。 |
 | 最大宽度 | 容器宽度（`max-width: 100%`） | 模板列宽为 `Auto`，行随内容并在容器内换行。 |
 | 内边距 | 标记与文字都下移 6 DIP，文字左间距 8 DIP | 模板 `RadioButtonPadding="8,6,0,0"` 落在内容呈现器上。 |
 | 标记格 | 20 × 32 DIP，圆环顶对齐 | 模板 `Grid Height="32" VerticalAlignment="Top"`，圆环在格内居中，因此圆心距行顶 16 DIP。 |
@@ -94,35 +94,32 @@ WinUI `RadioButtons` 容器的单列与 `MaxColumns` 横排两种排布：`heade
 
 ## 动画
 
-动效分两处。内点的尺寸：`ControlNormalAnimationDuration`（250 ms）配 `ControlFastOutSlowInKeySpline`（`cubic-bezier(0, 0, 0, 1)`），静止 12 → 悬停 14 → 按下 10 DIP；实现上是 12 DIP 的元素（1 DIP 同色描边让可见白点收到 10 DIP）做 `scale(1.0)`、`scale(14/12)`、`scale(10/12)` 的 `transform` 过渡，悬停与按压分别来自组状态 `group_hover_named` / `group_active_named`；同一时刻只会应用一个 scale 值，按下自然覆盖悬停。按住时浮现的白点（`PressedCheckGlyph`）用 `ControlFastAnimationDuration`（167 ms）同一组缓动，从 `scale(4/10)` 与 `opacity(0)` 一起过渡到 `scale(1.0)`、`opacity(1.0)`；它只给未选项，已选项按下时不出现（模板 `CheckStates.Checked` 把它的 `Opacity` 置 0，否则第二枚圆片会盖在常驻点上、1 DIP 描边还会在白色中心切出一圈浅色环）。模板里它的 `Opacity` 是 `KeyTime="0"` 瞬时切换，本实现把不透明度并进同一条 167 ms 过渡，视觉上更快、更连贯。禁用项不进入组状态，直接静止在 14。选中与取消选中用不透明度即时切换，不做颜色过渡。减少动效时过渡时长取 0。
+内点在 `ControlNormalAnimationDuration`（250 ms）内从静止 12 DIP 缩放到悬停 14 DIP 或按下 10 DIP，缓动为 `ControlFastOutSlowInKeySpline`（`cubic-bezier(0, 0, 0, 1)`）。本实现只过渡 `transform`，按下覆盖悬停。`PressedCheckGlyph` 仅在按住未选项时显示：不透明度即时切换，尺寸用同一缓动在 `ControlFastAnimationDuration`（167 ms）内由 4 增至 10 DIP。已选项只缩放原有的内点，不叠加第二枚圆片。禁用选中项的内点固定为 14 DIP。选中状态和颜色即时切换，减少动效时缩放也即时落位。
 
 ## 已知偏差
 
-- 圆点的描边没有复制 `CircleElevationBorderBrush` / `AccentControlElevationBorderBrush` 的渐变；这两个资源在 WinUI 里是 `LinearGradientBrush`，本实现用 1 DIP 内缩边框代替（颜色取圆环按下时的填充），所以点的可见直径比元素小 2 DIP。
-- `PressedCheckGlyph` 的边框同样用圆环按下填充近似 `CircleElevationBorderBrush`；模板里它从 4 DIP 开始、`Opacity` 瞬时出现，本实现从 4 DIP 起步同时淡入，167 ms 长到 10 DIP。
-- 模板的 `Disabled` 状态只把点缩到 14、不改点的颜色；本实现把禁用选中项的点改用 `TextOnAccentFillColorDisabled`（浅白、深 `#87FFFFFF`），避免深色主题里黑点压在淡描边上几乎看不见。
-- 鼠标点击能选中，但不会把键盘焦点移到该选项上（NSH 的 `radio` 元素在按压时不请求焦点）；Tab 仍按组停靠一次，方向键漫游与选中正常。点击改变选中后，组的 Tab 停靠项不会跟到新选项。
-- 禁用项在 UIA 里仍报 `IsKeyboardFocusable = true`，只有 `IsEnabled = false` 生效。
-- 组容器只提供单列与横排两种排布，没有复制 `ColumnMajorUniformToLargestGridLayout` 的等宽列与 `MaxColumns` 自动换列。
+- 内点与按压点没有复制 `CircleElevationBorderBrush` / `AccentControlElevationBorderBrush` 的渐变。普通主题用与外圈填充同色的 1 DIP 描边做近似；常驻内点缩放时描边会跟着缩放，因此 10／12／8 DIP 是近似可见直径，不是各 DPI 下的精确像素值。
+- 模板的 `Disabled` 状态把内点设为 14 DIP，不改点的颜色；本实现把禁用选中项的点改用 `TextOnAccentFillColorDisabled`（浅白、深 `#87FFFFFF`），避免深色主题里黑点压在淡描边上几乎看不见。
+- 组容器只提供单列与单行。横排以等宽列起步、随可用空间收窄，不实现 `ColumnMajorUniformToLargestGridLayout` 的多行网格和 `MaxColumns` 自动换列。
 - 标签是 `&'static str`，不支持运行时生成的字符串；也没有 `ItemsSource` / `SelectedIndex` 绑定，选中值由调用方持有。
 - 焦点使用 Fluent NSH 共用焦点环，不逐像素复制 WinUI 系统焦点的横纵边距。
 - 系统强调色的动态读取待实现，沿用 `#0067C0` 与 `#4CC2FF`。
 
 ## 验证
 
-[独立 RadioButton 探针](../../scripts/windows/smoke_radio_button_specimen.py)按 WinUI Gallery 的 RadioButton 页复现两个示例：`Options:` 组加一行选中结果文字，以及 Background / Border 两个横排组驱动同一块颜色预览；另加禁用、禁用选中与 260 DIP 换行三组用例。断言覆盖圆环与点的几何、选中三态的强调色深浅与可见点直径 10/12/8、按住时的 8 DIP 白点、未选三态的填充与描边、点击按下与松开选中、Tab 进入组后方向键的漫游与选中、禁用项不被激活、颜色预览的像素与状态文字，以及深色、高对比度（HighlightText 填充 / Highlight 描边与点）、减少动效三种渲染。四张截图（浅色、深色、高对比度、减少动效）落在 `target/windows-radio-button-specimen/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
+[Gallery 与样张共用的示例](../../examples/shared/radio_button.rs)按[官方 RadioButton 页](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml#L21-L74)排列：`Options:` 初始不选中，选中后显示结果；Background / Border 两个横排组驱动同一块 50 DIP 高、10 DIP 边框的预览。样张另有禁用和 260 DIP 长标签用例。[Windows 探针](../../scripts/windows/smoke_radio_button_specimen.py)覆盖 Tab 与方向键、禁用和 UIA 激活、预览的像素与选中状态、悬停到按下的收缩过程，以及浅色、深色、高对比度预览和减少动效。环境、截图及未验证项见[Windows 验证记录](../validation-windows.md#2026-12-06-radiobutton)。
 
 ## 用法
 
 ```rust
 // 组容器：标题 + 单列选项，选中值由调用方持有
-let delivery = signal("Standard");
+let selected = signal(None);
 let option = move |label: &'static str, disabled: bool| {
     fluent_radio(
         label,
-        computed(move || delivery.get() == label),
+        computed(move || selected.get() == Some(label)),
         disabled,
-        move || delivery.set(label),
+        move || selected.set(Some(label)),
     )
 };
 fluent_radio_buttons(
@@ -130,7 +127,8 @@ fluent_radio_buttons(
     [option("Option 1", false), option("Option 2", false), option("Option 3", false)],
 );
 
-// WinUI Gallery 的颜色示例：横排三列，两个组共享一块预览
+// 横排三列；完整的共享颜色预览见上方示例源码
+let background = signal("Green");
 fluent_radio_buttons_row("Background", [
     fluent_radio("Green", computed(move || background.get() == "Green"), false, move || background.set("Green")),
     fluent_radio("Yellow", computed(move || background.get() == "Yellow"), false, move || background.set("Yellow")),

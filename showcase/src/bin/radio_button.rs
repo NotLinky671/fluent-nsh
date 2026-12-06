@@ -1,139 +1,53 @@
-//! The RadioButton specimen.
-//!
-//! WinUI Gallery's RadioButton page: an `Options:` group whose selection is
-//! reported as text, and the Background and Border colour groups whose
-//! `MaxColumns="3"` layouts preview the choice. The last two cases are the ones
-//! the page leaves to the style guide: the disabled ring and a label long
-//! enough to wrap under the 20 DIP mark.
+//! The two WinUI Gallery RadioButton examples, plus disabled and wrapping cases
+//! for native regression coverage.
 
 use fluent_nsh::{
-    controls::{fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row},
+    controls::{fluent_radio, fluent_radio_buttons},
     theme::{FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
 use fluent_nsh_showcase::{specimen, specimen_theme};
 use nsh_core::prelude::*;
 
-/// Gallery's first example: the group reports the selected option as text.
-fn options(palette: Palette) -> impl IntoElement {
-    let selected = signal("Option 1");
-    let option = |label: &'static str| {
-        fluent_radio(
-            label,
-            computed(move || selected.get() == label),
-            false,
-            move || selected.set(label),
-        )
-    };
+#[path = "../../../examples/shared/radio_button.rs"]
+mod gallery_examples;
+
+fn disabled(palette: Palette) -> impl IntoElement {
+    let last_enabled = signal(false);
+    let disabled_activations = signal(0_u32);
+    let disabled_select = move || disabled_activations.update(|count| *count += 1);
     view()
         .items_start()
         .gap_2()
         .child(fluent_radio_buttons(
-            "Options:",
-            [option("Option 1"), option("Option 2"), option("Option 3")],
-        ))
-        .child(
-            text(move || format!("You selected {}", selected.get()))
-                .text_size(px(14.0))
-                .text_color(palette.ink),
-        )
-}
-
-/// Gallery's second example: two `MaxColumns="3"` groups, each repainting a
-/// 50 DIP preview. The colours are the page's: Green, Yellow and White for the
-/// background; Yellow, Green and White for the border under a gold default.
-fn colours(palette: Palette) -> impl IntoElement {
-    let background = signal("Green");
-    let border = signal("Yellow");
-    let green = AdaptiveColor::rgb(0x0000_8000, 0x0000_8000);
-    let yellow = AdaptiveColor::rgb(0x00ff_ff00, 0x00ff_ff00);
-    let white = AdaptiveColor::rgb(0x00ff_ffff, 0x00ff_ffff);
-    let gold = AdaptiveColor::rgb(0x00ff_d700, 0x00ff_d700);
-    let background_option = |label: &'static str| {
-        fluent_radio(
-            label,
-            computed(move || background.get() == label),
-            false,
-            move || background.set(label),
-        )
-    };
-    let border_option = |label: &'static str| {
-        fluent_radio(
-            label,
-            computed(move || border.get() == label),
-            false,
-            move || border.set(label),
-        )
-    };
-    let swatch = move |selection: &'static str| match selection {
-        "Green" => green,
-        "Yellow" => yellow,
-        _ => white,
-    };
-    view()
-        .items_start()
-        .gap_3()
-        .child(fluent_radio_buttons_row(
-            "Background",
+            "Disabled options",
             [
-                background_option("Green"),
-                background_option("Yellow"),
-                background_option("White"),
+                fluent_radio(
+                    "Enabled option",
+                    computed(move || !last_enabled.get()),
+                    false,
+                    move || last_enabled.set(false),
+                ),
+                fluent_radio("Disabled option", false, true, disabled_select),
+                fluent_radio("Another enabled option", last_enabled, false, move || {
+                    last_enabled.set(true)
+                }),
             ],
         ))
-        .child(
-            view()
-                .h(px(50.0))
-                .my(px(10.0))
-                .flex_1()
-                .min_w(px(120.0))
-                .border(px(10.0))
-                .border_color(gold)
-                .bg(move || swatch(background.get())),
-        )
-        .child(fluent_radio_buttons_row(
-            "Border",
-            [
-                border_option("Yellow"),
-                border_option("Green"),
-                border_option("White"),
-            ],
+        .child(fluent_radio(
+            "Disabled selected option",
+            true,
+            true,
+            disabled_select,
         ))
         .child(
-            view()
-                .h(px(50.0))
-                .my(px(10.0))
-                .flex_1()
-                .min_w(px(120.0))
-                .border(px(10.0))
-                .border_color(move || swatch(border.get()))
-                .bg(white),
-        )
-        .child(
-            text(move || format!("Background: {}, Border: {}", background.get(), border.get()))
+            text(move || format!("Disabled activations: {}", disabled_activations.get()))
                 .text_size(px(14.0))
                 .text_color(palette.muted),
         )
 }
 
-/// The disabled ring for both values. A disabled option keeps
-/// `ControlStrongStrokeColorDisabled` and drops the fill; a disabled selected
-/// option uses `AccentFillColorDisabled`.
-fn disabled(palette: Palette) -> impl IntoElement {
-    view()
-        .items_start()
-        .gap_2()
-        .child(fluent_radio("Disabled option", false, true, || {}))
-        .child(fluent_radio("Disabled selected option", true, true, || {}))
-        .child(
-            text("The disabled ring holds the strong stroke; the disabled glyph rests at the pointer-over size.")
-                .text_size(px(14.0))
-                .text_color(palette.muted),
-        )
-}
-
-/// A label that wraps: the mark cell is 20 wide and top-aligned, so the second
-/// line starts under the label rather than under the mark.
+/// The mark is top-aligned; wrapped text lines start under the label.
 fn wrapping(palette: Palette) -> impl IntoElement {
     view()
         .items_start()
@@ -166,8 +80,8 @@ fn RadioButtonSpecimen() -> impl IntoElement {
             specimen(
                 view()
                     .gap(px(24.0))
-                    .child(options(palette))
-                    .child(colours(palette))
+                    .child(gallery_examples::options(palette))
+                    .child(gallery_examples::colours())
                     .child(disabled(palette))
                     .child(wrapping(palette)),
             )
