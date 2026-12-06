@@ -443,7 +443,10 @@ impl FluentTheme {
         self.force_reduce_motion
     }
 
-    pub(crate) fn reduced_motion(self) -> bool {
+    /// Whether motion should be reduced: the `with_reduced_motion` override or
+    /// the system preference. Controls skip their animations when it is set,
+    /// and application content can do the same.
+    pub fn reduced_motion(self) -> bool {
         self.app_reduced_motion() || reduce_motion()
     }
 }

@@ -16,11 +16,13 @@ mod checkbox;
 mod drop_down_chevron;
 mod repeat_button;
 mod split_button;
+mod toggle_switch;
 
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
 use self::drop_down_chevron::ChevronMotion;
 pub use self::split_button::fluent_split_button;
+pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
     theme::{FluentTheme, Palette},

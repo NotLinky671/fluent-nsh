@@ -7,6 +7,7 @@ mod gallery_icons;
 mod gallery_navigation;
 mod gallery_samples;
 mod gallery_settings;
+mod gallery_switch;
 
 use fluent_nsh::{
     theme::{Appearance, FluentTheme},

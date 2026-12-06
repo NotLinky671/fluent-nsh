@@ -3,7 +3,7 @@
 use fluent_nsh::{
     controls::{
         ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox, fluent_radio,
-        fluent_radio_group, fluent_switch,
+        fluent_radio_group,
     },
     theme::{Appearance, Palette},
     window::{
@@ -82,17 +82,13 @@ fn sample_cards(page: Signal<Page>, p: Palette, dialog_trigger: View) -> View {
                     checks(p),
                 )),
         )
-        .child(
-            row(&[RadioGroup, Switch])
-                .child(demo(page, RadioGroup, "One choice in a set", p, radios(p)))
-                .child(demo(
-                    page,
-                    Switch,
-                    "Settings that take effect immediately",
-                    p,
-                    switches(p),
-                )),
-        )
+        .child(row(&[RadioGroup]).child(demo(
+            page,
+            RadioGroup,
+            "One choice in a set",
+            p,
+            radios(p),
+        )))
         .child(
             row(&[Dialog, TextInput])
                 .child(demo(
@@ -124,6 +120,10 @@ fn sample_cards(page: Signal<Page>, p: Palette, dialog_trigger: View) -> View {
             p,
             feedback_form(p),
         )))
+        .child(crate::gallery_switch::switch_page(
+            move || page.get() == Switch,
+            p,
+        ))
         .child(crate::gallery_button::button_page(
             move || page.get() == Button,
             p,
@@ -309,34 +309,6 @@ fn radios(p: Palette) -> impl IntoElement {
                 .child(option("Express", false)),
         ))
         .child(status(move || format!("Delivery: {}", selected.get()), p))
-}
-
-fn switches(p: Palette) -> impl IntoElement {
-    let automatic = signal(false);
-    let reminders = signal(true);
-    view()
-        .gap_2()
-        .items_start()
-        .child(fluent_switch(
-            "Automatic updates",
-            automatic,
-            false,
-            move |on| automatic.set(on),
-        ))
-        .child(fluent_switch("Reminders", reminders, false, move |on| {
-            reminders.set(on)
-        }))
-        .child(fluent_switch("Managed setting", true, true, |_| {}))
-        .child(status(
-            move || {
-                format!(
-                    "Updates: {} · Reminders: {}",
-                    if automatic.get() { "On" } else { "Off" },
-                    if reminders.get() { "On" } else { "Off" }
-                )
-            },
-            p,
-        ))
 }
 
 #[cfg(test)]
