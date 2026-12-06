@@ -109,6 +109,14 @@ def caption(probe):
     return labels[0]
 
 
+def click_count(probe):
+    prefix = 'Primary clicks: '
+    counts = [int(node['name'][len(prefix):-1]) for node in tree(probe)
+              if role(node) == 'Text' and node['name'].startswith(prefix)]
+    assert len(counts) == 1, f'expected one primary click counter, got {counts}'
+    return counts[0]
+
+
 def box(probe, name, role=None):
     left, top, width, height = one(probe, name, role)['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
@@ -204,6 +212,11 @@ def press(probe, x, y, hold=None):
     try:
         if hold:
             eventually(hold, 'the control did not reach its pressed look')
+    except AssertionError:
+        probe.capture('press-failure')
+        print(f'  pressed-look failure: foreground={u.GetForegroundWindow()} '
+              f'expected window={probe.hwnd}')
+        raise
     finally:
         u.mouse_event(0x0004, 0, 0, 0, None)
     time.sleep(0.2)
@@ -365,6 +378,8 @@ def check_hover_and_press(probe):
 
 def check_uia(probe):
     name = CONTROL
+    before = click_count(probe)
+    assert before > 0, 'pointer activation did not report primary clicks'
     # WinUI's ToggleSplitButtonAutomationPeer offers ExpandCollapse + Toggle;
     # the TogglePattern replaces InvokePattern, exactly as WinUI does.
     try:
@@ -377,6 +392,7 @@ def check_uia(probe):
     wait_state(probe, 'Off', f'{CAPTION}unchecked, no list.')
     assert probe.automation.request(f'toggle {name}') is True
     wait_state(probe, 'On', f'{CAPTION}checked, bulleted list.')
+    assert click_count(probe) == before, 'UIA Toggle called the primary click callback'
     assert probe.automation.request(f'expand {name}') is True
     wait_menu(probe)
     assert probe.automation.request(f'collapse {name}') is True
@@ -427,14 +443,18 @@ def check_keyboard(probe):
     eventually(lambda: control(probe)['focused'], 'UI Automation could not focus the button')
     # A held Space must not toggle until release, and auto-repeat must not
     # toggle at all.
+    before = click_count(probe)
     key_down(probe, 0x20)
-    time.sleep(0.15)
-    for _ in range(3):
-        key_down(probe, 0x20, repeat=True)
-        time.sleep(0.035)
-    assert control(probe)['toggle'] == 'On', 'a held Space toggled before release'
-    key_up(probe, 0x20)
+    try:
+        for _ in range(3):
+            key_down(probe, 0x20, repeat=True)
+            time.sleep(0.035)
+        assert control(probe)['toggle'] == 'On', 'a held Space toggled before release'
+        assert click_count(probe) == before, 'a held Space reported a primary click'
+    finally:
+        key_up(probe, 0x20)
     wait_state(probe, 'Off', f'{CAPTION}unchecked, no list.')
+    assert click_count(probe) == before + 1, 'Space release must report exactly one click'
     press_key(probe, 0x20)
     wait_state(probe, 'On', f'{CAPTION}checked, Roman-numeral list.')
     press_key(probe, 0x0D)
@@ -449,6 +469,100 @@ def check_keyboard(probe):
         u.PostMessageW(probe.hwnd, 0x0101, 0x73, 0xC0000001)
     assert control(probe)['toggle'] == 'On', 'F4 toggled the checked state'
     close_menu(probe)
+
+
+def check_divider_transition(probe):
+    """Sample paired pixels during the uncheck animation, not just its endpoints."""
+    assert probe.automation.request(f'focus {CONTROL}') is True
+    clear_hover(probe.hwnd)
+    checked_caption = caption(probe)
+    left, top, width, height = box(probe, CONTROL, 'Button')
+    middle = top + height // 2
+    primary = (left + px(probe, 5.0), middle)
+    seam = left + width - px(probe, SECONDARY)
+    candidates = [(x, middle) for x in range(seam - px(probe, 3), seam + px(probe, 2))]
+    pressed_divider = tuple(round(channel * (1 - 55 / 255)) for channel in ACCENT_PRESSED)
+
+    for _ in range(3):
+        key_down(probe, 0x20)
+        try:
+            eventually(lambda: near(fill(probe, *primary), ACCENT_PRESSED, tolerance=4),
+                       'Space did not press the checked fill before sampling')
+            # Find the actual separator pixel, not a neighbouring fill pixel;
+            # the seam can round in either direction at fractional scale.
+            shot = frame(probe)
+            divider = next((point for point in candidates
+                            if near(shot.getpixel(point)[:3], pressed_divider, tolerance=6)), None)
+            assert divider is not None, 'could not locate the pressed on-accent divider'
+        finally:
+            key_up(probe, 0x20)
+
+        samples = []
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            background, stroke = fills(probe, (primary, divider))
+            # Only count frames early enough that an instant jump to the
+            # neutral separator (green=222) would trip this assertion.
+            if background[2] - background[0] >= 35 and background[1] <= 200:
+                assert stroke[1] <= background[1] + 12, (
+                    f'near-white divider flashed over blue: {stroke=}, {background=}')
+                if not near(background, ACCENT_PRESSED, tolerance=5):
+                    samples.append((background, stroke))
+            if near(background, (REST,) * 3, tolerance=4):
+                break
+        else:
+            raise AssertionError('the unchecked fill did not settle')
+
+        wait_state(probe, 'Off', f'{CAPTION}unchecked, no list.')
+        press_key(probe, 0x20)
+        wait_state(probe, 'On', checked_caption)
+        if samples:
+            print(f'  divider during uncheck (fill, stroke): {samples}')
+            return
+    raise AssertionError('no intermediate blue fill frame observed; cannot verify the divider transition')
+
+
+def check_editor_source(probe):
+    editor = 'Text entry'
+    assert probe.automation.request(f'focus {editor}') is True
+    eventually(lambda: one(probe, editor, 'Edit')['focused'], 'could not focus the list editor')
+    u.keybd_event(0x11, 0, 0, 0)
+    try:
+        u.keybd_event(0x41, 0, 0, 0)
+        u.keybd_event(0x41, 0, 0x0002, 0)
+    finally:
+        u.keybd_event(0x11, 0, 0x0002, 0)
+    probe.type_text('mix. notes')
+    press_key(probe, 0x0D)
+    probe.type_text('• literal')
+    press_key(probe, 0x0D)
+
+    def source():
+        return one(probe, editor, 'Edit')['value']
+
+    expected = 'mix. notes\n• literal\n'
+    eventually(lambda: source().replace('\r\n', '\n') == expected,
+               'the test editor did not accept the literal markers and trailing newline')
+    original = source()
+    assert probe.automation.request(f'toggle {CONTROL}') is True
+    wait_state(probe, 'Off', f'{CAPTION}unchecked, no list.')
+    assert source() == original, 'turning formatting off rewrote the editor'
+    assert probe.automation.request(f'toggle {CONTROL}') is True
+    wait_state(probe, 'On', f'{CAPTION}checked, Roman-numeral list.')
+    assert source() == original, 'turning formatting on rewrote the editor'
+    eventually(lambda: any(role(node) == 'Text' and node['name'].startswith('i. mix. notes')
+                           for node in tree(probe)),
+               'the Roman preview did not preserve the user-typed marker')
+
+    assert probe.automation.request(f'expand {CONTROL}') is True
+    wait_menu(probe)
+    left, top, width, height = box(probe, 'Bulleted list', 'MenuItem')
+    click_once(probe, left + width // 2, top + height // 2)
+    wait_state(probe, 'On', f'{CAPTION}checked, bulleted list.')
+    assert source() == original, 'choosing a list style rewrote the editor'
+    eventually(lambda: any(role(node) == 'Text' and node['name'].startswith('• mix. notes')
+                           for node in tree(probe)),
+               'the bullet preview did not preserve the user-typed marker')
 
 
 def check_dark(probe):
@@ -467,6 +581,34 @@ def check_contrast(probe):
     assert max(border) <= 160 or min(border) >= 240, f'the high-contrast stroke is {border}'
     checked_divider(probe, (255, 255, 255))
     probe.capture('contrast')
+    activate(probe)
+    points = half_points(probe)
+    icons = (centre(probe, CONTROL), centre(probe, CONTROL, secondary=True))
+    black, white = (0, 0, 0), (255, 255, 255)
+
+    def visible(index, background, foreground):
+        shot = frame(probe)
+        if not near(shot.getpixel(points[index])[:3], background, tolerance=4):
+            return False
+        x, y = icons[index]
+        radius = px(probe, 7)
+        return sum(near(shot.getpixel((sx, sy))[:3], foreground, tolerance=40)
+                   for sy in range(y - radius, y + radius)
+                   for sx in range(x - radius, x + radius)) >= 4
+
+    for index, icon in enumerate(icons):
+        hover_until(probe, icon, lambda: visible(index, white, black),
+                    f'high-contrast hover lost the glyph in half {index}')
+    clear_hover(probe.hwnd)
+    assert probe.automation.request(f'focus {CONTROL}') is True
+    key_down(probe, 0x20)
+    try:
+        for index in range(2):
+            eventually(lambda: visible(index, black, white),
+                       f'high-contrast Space hold lost the glyph in half {index}')
+        probe.capture('contrast-space-held')
+    finally:
+        key_up(probe, 0x20)
 
 
 def exercise(probe):
@@ -475,7 +617,9 @@ def exercise(probe):
     check_uia(probe)
     check_menu(probe)
     check_keyboard(probe)
+    check_divider_transition(probe)
     probe.capture('applied')
+    check_editor_source(probe)
 
 
 def render(flags, out, name, exercise):

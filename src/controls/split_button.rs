@@ -68,11 +68,7 @@ fn half_style(palette: Palette, checked: bool) -> HalfStyle {
         HalfStyle {
             fill: palette.accent_fill,
             hover: palette.accent_fill_hover,
-            pressed: if palette.high_contrast {
-                palette.action_text
-            } else {
-                palette.accent_fill_pressed
-            },
+            pressed: palette.accent_fill_pressed,
             // `AccentControlElevationBorderBrush` is strong at the bottom in
             // both themes, unlike the neutral band.
             edge: if palette.high_contrast {
@@ -166,7 +162,8 @@ pub fn fluent_split_button(
 ///
 /// Checked draws the accent button, keeps the accent border while a half is
 /// pressed, drops the stroke while the flyout is open, and exposes a pressed
-/// toggle-button state to assistive technology.
+/// toggle-button state to assistive technology. The accessibility Toggle
+/// action proposes a checked value without calling `press`.
 #[allow(clippy::too_many_arguments)]
 pub fn fluent_toggle_split_button(
     label: impl Into<Prop<SharedString>>,
@@ -269,56 +266,82 @@ fn split_button(
     let both_pressed = move || is_open.get() || pending_key.get().is_some();
     let is_checked = move || toggles && checked.get();
 
+    let toggle = move || {
+        if !disabled.get_untracked() {
+            on_checked_change(!checked.get_untracked());
+        }
+    };
     let activate = {
         let press = Rc::clone(&press);
-        let change_checked = Rc::clone(&on_checked_change);
-        Rc::new(move || {
+        let toggle = toggle.clone();
+        move || {
             // A pointer release can arrive after the control became disabled.
             if disabled.get_untracked() {
                 return;
             }
             if toggles {
-                change_checked(!is_checked());
+                toggle();
             }
             press();
-        })
+        }
     };
 
+    let (checked_hover_ink, checked_pressed_ink, chevron_rest_ink, chevron_hot_ink) =
+        if palette.high_contrast {
+            (
+                palette.control_fill,      // ButtonFace on ButtonText when hovered
+                palette.accent_fill_hover, // ButtonText on ButtonFace when pressed
+                palette.accent_fill_hover,
+                palette.action,
+            )
+        } else {
+            (
+                palette.on_accent,
+                palette.on_accent_pressed,
+                palette.muted,
+                palette.ink_tertiary,
+            )
+        };
     let primary_ink = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else if is_checked() {
-            if primary_down.get() || both_pressed() {
-                palette.on_accent_pressed
-            } else {
-                palette.on_accent
-            }
+        if is_checked() {
+            palette.on_accent
         } else {
             palette.ink
         }
     };
-
+    let primary_hot = move || {
+        if is_checked() {
+            checked_hover_ink
+        } else {
+            palette.ink
+        }
+    };
+    let primary_pressed = move || {
+        if is_checked() {
+            checked_pressed_ink
+        } else {
+            palette.ink
+        }
+    };
     let chevron_ink = move || {
-        if disabled.get() {
-            palette.disabled_text
-        } else if is_checked() {
+        if is_checked() {
             palette.on_accent
         } else {
-            palette.muted
+            chevron_rest_ink
         }
     };
     let chevron_hot = move || {
         if is_checked() {
-            palette.on_accent
+            checked_hover_ink
         } else {
-            palette.ink_tertiary
+            chevron_hot_ink
         }
     };
     let chevron_pressed = move || {
         if is_checked() {
-            palette.on_accent_pressed
+            checked_pressed_ink
         } else {
-            palette.ink_tertiary
+            chevron_hot_ink
         }
     };
 
@@ -331,17 +354,29 @@ fn split_button(
         is_checked,
         move || is_open.get(),
     )
-    .text_color(primary_ink)
     .on_press_down(move || primary_down.set(true))
     .on_press_up(move || primary_down.set(false))
-    .on_press({
-        let activate = Rc::clone(&activate);
-        move || activate()
-    })
+    .on_press(activate.clone())
     .child(
         view()
             .pointer_events(PointerEvents::None)
             .accessibility_elements_hidden(true)
+            .text_color(primary_ink)
+            .group_hover_named(PRIMARY_FILL_GROUP, move |style| {
+                style.text_color(primary_hot)
+            })
+            .group_active_named(PRIMARY_FILL_GROUP, move |style| {
+                style.text_color(primary_pressed)
+            })
+            .app_class(move || {
+                if disabled.get() {
+                    Some(forced_text(palette.disabled_text).into())
+                } else if primary_down.get() || both_pressed() {
+                    Some(forced_text(primary_pressed()).into())
+                } else {
+                    None
+                }
+            })
             .child(content),
     );
 
@@ -359,7 +394,7 @@ fn split_button(
         .app_class(move || {
             if disabled.get() {
                 Some(forced_text(palette.disabled_text).into())
-            } else if is_open.get() {
+            } else if secondary_down.get() || both_pressed() {
                 Some(forced_text(chevron_pressed()).into())
             } else {
                 None
@@ -432,43 +467,44 @@ fn split_button(
                 },
             ]
         })
-        .on_accessibility_action({
-            let activate = Rc::clone(&activate);
-            move |action: &str| match action {
-                "activate" => activate(),
-                "expand" => change(true),
-                "collapse" => change(false),
-                _ => {}
-            }
+        .on_accessibility_action(move |action: &str| match action {
+            // NSH sends TogglePattern through "activate" for a pressed button.
+            // WinUI's peer toggles without invoking the primary click callback.
+            "activate" if toggles => toggle(),
+            "activate" if !disabled.get_untracked() => press(),
+            "expand" => change(true),
+            "collapse" => change(false),
+            _ => {}
         })
         .capture_keys(KeyCapture::keys(button_activation_keys()))
         .on_key_down(move |event: &KeyEvent| {
             if event.repeat || disabled.get_untracked() {
                 return;
             }
-            if event.default_prevented
-                && pending_key.get_untracked().is_none()
-                && let Some(key) = activation_key(event)
-            {
-                pending_key.set(Some(key));
+            if event.default_prevented {
+                if pending_key.get_untracked().is_none()
+                    && let Some(key) = activation_key(event)
+                {
+                    pending_key.set(Some(key));
+                }
                 return;
             }
-            let alt = event.modifiers.alt;
+            let modifiers = event.modifiers;
+            if modifiers.ctrl || modifiers.cmd || modifiers.alt_graph || modifiers.shift {
+                return;
+            }
             match event.key.as_str() {
-                "F4" if !alt => change(true),
-                "ArrowDown" if alt => change(true),
+                "F4" if !modifiers.alt => change(true),
+                "ArrowDown" if modifiers.alt => change(true),
                 _ => {}
             }
         })
-        .on_key_up({
-            let activate = Rc::clone(&activate);
-            move |event: &KeyEvent| {
-                if let Some(key) = activation_key(event)
-                    && pending_key.get_untracked() == Some(key)
-                {
-                    pending_key.set(None);
-                    activate();
-                }
+        .on_key_up(move |event: &KeyEvent| {
+            if let Some(key) = activation_key(event)
+                && pending_key.get_untracked() == Some(key)
+            {
+                pending_key.set(None);
+                activate();
             }
         })
         .on_blur(move || pending_key.set(None))

@@ -516,6 +516,19 @@ def check_keyboard(probe):
     check_key_hold(probe, 0x20, 'Space')
     check_blur_cancellation(probe)
 
+    # F4 is reserved only without Ctrl (the real chord carries modifiers).
+    before = press_count(probe)
+    for modifier in (0x11, 0x10):  # Ctrl, Shift
+        u.keybd_event(modifier, 0, 0, 0)
+        try:
+            u.keybd_event(0x73, 0, 0, 0)
+            try:
+                expect_idle(probe, before, f'modified F4 ({modifier:#x})')
+            finally:
+                u.keybd_event(0x73, 0, 0x0002, 0)
+        finally:
+            u.keybd_event(modifier, 0, 0x0002, 0)
+
     # F4 is WinUI's open shortcut for a split button.
     open_with_key(probe, 0x73, 'F4 did not open the menu')
     assert control(probe)['expanded'] == 'Expanded', 'F4 did not report expanded'

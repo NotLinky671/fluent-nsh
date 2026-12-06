@@ -55,7 +55,7 @@ WinUI 的 SplitButton 把一次操作和一个菜单拆成左右两半：左半�
 
 本库把上表收敛为：填充 `control_fill`／`control_fill_hover`／`control_fill_pressed`／`control_fill_disabled`，描边 `CONTROL_EDGE` 顶边加 `CONTROL_EDGE_STRONG` 底边（深色翻转，按下与禁用时压平为柔色），分隔线与外框同色。主题里没有为分隔线单独建令牌：WinUI 的 `ControlStrokeColorDefault` 比 `CONTROL_EDGE` 更浅，但本库的按钮外框本来就用 `CONTROL_EDGE`，同色拼接比分两套更接近实机观感。Chevron 悬停时从 `muted` 提到 `ink_tertiary`，与 DropDownButton 的处理一致；WinUI 的次半前景在悬停时不变，这是本库的可见差异。
 
-勾选时两半改用 `accent_fill`／`accent_fill_hover`／`accent_fill_pressed`，描边取 `ACCENT_EDGE`（上、外侧）与 `ACCENT_EDGE_STRONG`（底边），前景取 `on_accent`／`on_accent_pressed`，分隔线把 `#37000000`（`ON_ACCENT_DIVIDER`，两端一致）叠在当前的强调填充上：官方模板里 `PrimaryBackgroundGrid` 横跨主半与分隔线列，半透明令牌必须压在强调色上才是深蓝而不是页面灰；主半悬停／按下与菜单展开时底色随之换成对应强调色，次半悬停不改变分隔线。高对比度下描边与分隔线改用 `palette.border`，填充与前景仍取强调色对。勾选态的描边在按下时保留，Flyout 展开时变透明；禁用态优先于勾选态，回到中性禁用外观。勾选与未勾选共用同一套 `split_half` 几何，勾选切换只改变填充、描边与前景的令牌，不重排。悬停与按下的填充按当前勾选态动态解析，取消勾选后不会残留强调色。分隔线是主半填充的子视图，起止与填充一致，不会越过上下 1 DIP 描边而在按钮外露出一截；因此它的底色也自动跟随主半的悬停与按下状态。分隔线的颜色与填充共用同一条 83 ms 线性过渡：取消勾选时浅色令牌不会在强调色尚未退去前抢先落下，避免闪出一道浅色线；减少动效下直接切换。
+勾选时两半改用 `accent_fill`／`accent_fill_hover`／`accent_fill_pressed`，描边取 `ACCENT_EDGE`（上、外侧）与 `ACCENT_EDGE_STRONG`（底边），前景取 `on_accent`／`on_accent_pressed`，分隔线把 `#37000000`（`ON_ACCENT_DIVIDER`，两端一致）叠在当前的强调填充上：官方模板里 `PrimaryBackgroundGrid` 横跨主半与分隔线列，半透明令牌必须压在强调色上才是深蓝而不是页面灰；主半悬停／按下与菜单展开时底色随之换成对应强调色，次半悬停不改变分隔线。高对比度下分隔线和可见描边用 `palette.border`；静止用 `Highlight`／`HighlightText`，悬停用 `ButtonText`／`ButtonFace`，按下用 `ButtonFace`／`ButtonText`（先填充后前景）。键盘按住和菜单展开时，两半同时换填充与前景。勾选态的描边在按下时保留，Flyout 展开时变透明；禁用态优先于勾选态，回到中性禁用外观。勾选与未勾选共用同一套 `split_half` 几何，勾选切换只改变填充、描边与前景的令牌，不重排。悬停与按下的填充按当前勾选态动态解析，取消勾选后不会残留强调色。分隔线是主半填充的子视图，起止与填充一致，不会越过上下 1 DIP 描边而在按钮外露出一截；因此它的底色也自动跟随主半的悬停与按下状态。分隔线的颜色与填充共用同一条 83 ms 线性过渡：取消勾选时浅色令牌不会在强调色尚未退去前抢先落下，避免闪出一道浅色线；减少动效下直接切换。
 
 ## 菜单
 
@@ -65,8 +65,8 @@ WinUI 的 SplitButton 把一次操作和一个菜单拆成左右两半：左半�
 
 - 整个控件是一个 Tab 停靠点。两半不进入 Tab 顺序，也不出现在 UI Automation 树里；`SplitButtonAutomationPeer` 同样报告零个子节点，次半的按钮只由控件内部的自动化名称「More Options」标记。
 - 指针：按主半执行动作，按次半展开菜单。触屏长按不触发独立的上下文菜单，松手仍按所在半边执行；系统取消手势时清除按下样式。菜单展开时点外部只收起菜单，不会穿透到下面的控件。
-- 键盘：Enter 和 Space 按住时两半都显示按下样式，匹配的松键只执行一次主操作；重复按键不执行，失焦或中途禁用会取消。F4 与 Alt+Down 展开菜单，Escape 收起并把焦点送回控件。
-- 无障碍：NSH 以 `Button` 角色暴露一个节点，名称为可见文字。UIA Invoke 执行主操作，Expand／Collapse 只改变菜单开合（受控时由调用方确认）。ToggleSplitButton 额外暴露 `pressed`，Windows 上映射为 TogglePattern；勾选按钮不再提供 InvokePattern，`TogglePattern.Toggle` 执行「切换 + 点击」，与 WinUI 的 `ToggleSplitButtonAutomationPeer` 一致。禁用时 `IsEnabled` 为 false，Tab 跳过，指针和 UIA 不触发动作；`IsKeyboardFocusable` 仍可能为 true，这是 NSH 对此角色的报告方式。
+- 键盘：Enter 和 Space 按住时两半都显示按下样式，匹配的松键只执行一次主操作；重复按键不执行，失焦或中途禁用会取消。F4 与 Alt+Down 展开菜单，附带 Ctrl、Shift、Cmd 或 AltGr 时不触发展开；Escape 收起并把焦点送回控件。
+- 无障碍：NSH 以 `Button` 角色暴露一个节点，名称为可见文字。UIA Invoke 执行主操作，Expand／Collapse 只改变菜单开合（受控时由调用方确认）。ToggleSplitButton 额外暴露 `pressed`，Windows 上映射为 TogglePattern；勾选按钮不再提供 InvokePattern，`TogglePattern.Toggle` 只提出新的勾选值、不调用 `press`，与 WinUI 的 `ToggleSplitButtonAutomationPeer` 一致；主半指针与键盘激活仍先切换、再报告点击。禁用时 `IsEnabled` 为 false，Tab 跳过，指针和 UIA 不触发动作；`IsKeyboardFocusable` 仍可能为 true，这是 NSH 对此角色的报告方式。
 - 没有 `Command` 抽象：主半接收 `press` 回调，是否禁用由调用方通过 `disabled` 表达。WinUI 的 `CanExecute=false` 只禁用主半、控件仍可获得焦点并响应键盘，本库不复制这种半禁用状态。
 
 ## 上游行为核对
@@ -144,17 +144,18 @@ Chevron 由 `ChevronMotion` 驱动：次半按下时下移，松开时回弹；�
 
 ### ToggleSplitButton 案例
 
-独立案例：`cargo run -p fluent-nsh-showcase --bin toggle_split_button -- --light`（追加 `--dark` 或 `--high-contrast-preview`）。它按 WinUI Gallery 的 ToggleSplitButton 页组织内容：32 DIP 的图标按钮，主半是列表图标，Flyout 里「Bulleted list」与「Roman numerals list」两行；下方是文本编辑框，显示「Using ToggleSplitButton to control bulleted list functionality in RichEditBox.」，主半开关列表格式，菜单换项目符号或罗马数字；再下一行是状态说明，末尾是 `Dark theme` 开关。
+独立案例：`cargo run -p fluent-nsh-showcase --bin toggle_split_button -- --light`（追加 `--dark` 或 `--high-contrast-preview`）。它按 WinUI Gallery 的 ToggleSplitButton 页演示列表操作：32 DIP 的图标按钮，主半是列表图标，Flyout 里有「Bulleted list」与「Roman numerals list」。NSH 的编辑框是纯文本，因此示例用独立的预览呈现列表格式，不向原文写入或移除前缀；主半开关预览，菜单切换项目符号或罗马数字，状态行显示勾选与主半点击次数，末尾是 `Dark theme` 开关。
 
 [Windows 探针](../../scripts/windows/smoke_toggle_split_button.py)覆盖浅色、深色与高对比度预览，断言：
 
 1. 布局：整体 32 DIP 高、主半按内容宽、次半 35 DIP；勾选后主半填充为强调色，次半同为强调色，分隔线为强调色上的 21.6% 黑（浅色约 `(0, 81, 151)`、深色约 `(60, 152, 200)`），不是页面灰。
 2. 勾选外观：未勾选静止 251、强调色静止 `(0, 103, 192)`、悬停 `(24, 117, 197)`、按下 `(49, 131, 202)`；勾选按下保留强调描边，菜单展开时描边透明。
 3. 指针：点主半一次切到 Off 且说明文字变为「unchecked, no list.」，再点一次回到 On；点次半只展开菜单，不改变勾选。
-4. 菜单：两行；选「Roman numerals list」后文本改为 `i.`／`ii.` 前缀、说明文字变为「checked, Roman-numeral list.」、焦点回到按钮。
-5. 键盘：Space／Enter 按住不切换、松键切换一次，重复键不切换；F4 打开菜单且不切换勾选；Escape 关闭并回焦。
-6. 无障碍：UIA 节点为 Button，`ToggleState` 跟随勾选，提供 ExpandCollapse 与 Toggle；Toggle 执行切换加点击；`InvokePattern` 不可用，与 WinUI 的 ToggleSplitButton peer 一致。
-7. 深色与高对比度预览：深色强调色为 `(76, 194, 255)`；高对比度用系统高亮填充、系统前景与系统描边。
+4. 菜单：两行；选「Roman numerals list」后切换预览格式与状态说明，焦点回到按钮；关闭／开启格式与更换列表样式均保留原文（含 `mix. `、`• ` 和末尾换行）。
+5. 键盘：Space／Enter 按住不切换、松键切换一次，重复键不切换；F4 打开菜单且不切换勾选；Escape 关闭并回焦。共享键盘路径也由普通 SplitButton 探针验证 Ctrl+F4／Shift+F4 不展开。
+6. 无障碍：UIA 节点为 Button，`ToggleState` 跟随勾选，提供 ExpandCollapse 与 Toggle；Toggle 不调用 `press`，`InvokePattern` 不可用，与 WinUI 的 ToggleSplitButton peer 一致。
+7. 深色与高对比度预览：深色强调色为 `(76, 194, 255)`；高对比度下，悬停任一半、或按住 Space 时图标仍清晰可见。
+8. 动画：取消勾选时采样同一帧的主填充与分隔线；主填充仍偏蓝时，分隔线不得提前变浅。
 
 环境同上。证据在 `target/windows-toggle-split-button/`：[浅色已应用罗马数字](../../target/windows-toggle-split-button/applied.png)、[菜单展开](../../target/windows-toggle-split-button/open.png)、[深色](../../target/windows-toggle-split-button/dark.png)、[高对比度预览](../../target/windows-toggle-split-button/contrast.png)。未复验真实系统高对比度主题、减少动效、触摸长按与其它 DPI；Gallery 的 Flyout 是两个并排按钮，本库复用共享锚定菜单，因此菜单内容呈现为两行菜单项。
 

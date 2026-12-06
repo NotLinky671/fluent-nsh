@@ -1,8 +1,9 @@
 //! The ToggleSplitButton specimen.
 //!
 //! WinUI Gallery's toggle-split-button page: a list icon button whose primary
-//! half turns list formatting on and off in the editor, and whose chevron half
-//! chooses between a bulleted list and a Roman-numeral list.
+//! half turns list formatting on and off, and whose chevron half chooses
+//! between a bulleted list and a Roman-numeral list. The editable source stays
+//! plain text; a separate preview shows the formatting without modifying it.
 
 use fluent_nsh::{
     controls::{fluent_menu_item_with_icon, fluent_switch, fluent_toggle_split_button_with},
@@ -59,42 +60,22 @@ fn roman(mut value: usize) -> String {
     out
 }
 
-/// Strip a leading bullet or Roman-numeral marker, leaving user text alone.
-fn strip_line(line: &str) -> &str {
-    if let Some(rest) = line.strip_prefix("• ") {
-        return rest;
-    }
-    if let Some(dot) = line.find(". ") {
-        let head = &line[..dot];
-        if !head.is_empty() && head.chars().all(|character| "ivxlcdm".contains(character)) {
-            return &line[dot + 2..];
-        }
-    }
-    line
-}
-
-/// Reapply the marker for the chosen list style. The editor is plain text, so
-/// the sample mirrors the rich editor's list formatting with prefixes.
+/// Format a preview from the original text; never parse or rewrite the editor.
 fn format_list(text: &str, marker: Marker) -> String {
-    text.lines()
-        .enumerate()
-        .map(|(index, line)| format!("{}{}", marker.prefix(index), strip_line(line)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn unformat_list(text: &str) -> String {
-    text.lines().map(strip_line).collect::<Vec<_>>().join("\n")
+    let mut preview = String::with_capacity(text.len());
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        preview.push_str(&marker.prefix(index));
+        preview.push_str(line);
+    }
+    preview
 }
 
 fn marker_item(
     label: &'static str,
     marker: Marker,
     icon: &str,
-    notes: Signal<String>,
     selected: Signal<Marker>,
     checked: Signal<bool>,
-    applied: Signal<Option<Marker>>,
 ) -> impl IntoElement {
     let markup = icon_variant(icon, 16, IconStyle::Regular, None)
         .expect("pinned 16 DIP list icon")
@@ -106,8 +87,6 @@ fn marker_item(
         move || {
             selected.set(marker);
             checked.set(true);
-            applied.set(Some(marker));
-            notes.update(|text| *text = format_list(text, marker));
         },
         svg(ImageSrc::svg_markup(&markup)).size(px(16.0)),
     )
@@ -158,31 +137,24 @@ fn ToggleSplitButtonSpecimen() -> impl IntoElement {
             let palette = FluentTheme::current().palette();
             let notes = signal(SAMPLE.to_owned());
             let marker = signal(Marker::Bullet);
-            let applied = signal(Some(Marker::Bullet));
             let checked = signal(true);
-            let menu = {
-                let mut menu = view().flex_col();
-                menu = menu
-                    .child(marker_item(
-                        "Bulleted list",
-                        Marker::Bullet,
-                        "text_bullet_list",
-                        notes,
-                        marker,
-                        checked,
-                        applied,
-                    ))
-                    .child(marker_item(
-                        "Roman numerals list",
-                        Marker::Roman,
-                        "number_symbol",
-                        notes,
-                        marker,
-                        checked,
-                        applied,
-                    ));
-                menu
-            };
+            let clicks = signal(0_u32);
+            let menu = view()
+                .flex_col()
+                .child(marker_item(
+                    "Bulleted list",
+                    Marker::Bullet,
+                    "text_bullet_list",
+                    marker,
+                    checked,
+                ))
+                .child(marker_item(
+                    "Roman numerals list",
+                    Marker::Roman,
+                    "number_symbol",
+                    marker,
+                    checked,
+                ));
             specimen(
                 view()
                     .items_start()
@@ -194,18 +166,8 @@ fn ToggleSplitButtonSpecimen() -> impl IntoElement {
                         None,
                         false,
                         |_| {},
-                        move |next| {
-                            checked.set(next);
-                            if next {
-                                let style = marker.get_untracked();
-                                applied.set(Some(style));
-                                notes.update(|text| *text = format_list(text, style));
-                            } else {
-                                applied.set(None);
-                                notes.update(|text| *text = unformat_list(text));
-                            }
-                        },
-                        || {},
+                        move |next| checked.set(next),
+                        move || clicks.update(|count| *count += 1),
                         content_icon(marker),
                         menu,
                     ))
@@ -229,17 +191,40 @@ fn ToggleSplitButtonSpecimen() -> impl IntoElement {
                         },
                     ))
                     .child(
+                        view()
+                            .style_when(move || !checked.get(), |style| style.hidden().invisible())
+                            .child(text("List preview").text_color(palette.muted))
+                            .child(
+                                text(move || {
+                                    if checked.get() {
+                                        notes.with(|source| format_list(source, marker.get()))
+                                    } else {
+                                        String::new()
+                                    }
+                                })
+                                .text_color(palette.ink),
+                            ),
+                    )
+                    .child(
                         text(move || {
-                            let state = if checked.get() { "checked" } else { "unchecked" };
-                            let style = match applied.get() {
-                                Some(Marker::Bullet) => "bulleted list",
-                                Some(Marker::Roman) => "Roman-numeral list",
-                                None => "no list",
+                            let (state, style) = if checked.get() {
+                                let style = match marker.get() {
+                                    Marker::Bullet => "bulleted list",
+                                    Marker::Roman => "Roman-numeral list",
+                                };
+                                ("checked", style)
+                            } else {
+                                ("unchecked", "no list")
                             };
                             format!("ToggleSplitButton: {state}, {style}.")
                         })
                         .text_size(px(14.0))
                         .text_color(palette.muted),
+                    )
+                    .child(
+                        text(move || format!("Primary clicks: {}.", clicks.get()))
+                            .text_size(px(14.0))
+                            .text_color(palette.muted),
                     )
                     .child(theme_switch(appearance, theme)),
             )
@@ -264,4 +249,23 @@ fn main() -> impl std::process::Termination {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
     eprintln!("This specimen runs on the Native Shell Windows and macOS backends.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_preview_preserves_literal_markers_and_line_endings() {
+        let source = "mix. notes\r\n• literal\r\n\r\n\t中文\n";
+        assert_eq!(
+            format_list(source, Marker::Bullet),
+            "• mix. notes\r\n• • literal\r\n• \r\n• \t中文\n"
+        );
+        assert_eq!(
+            format_list(source, Marker::Roman),
+            "i. mix. notes\r\nii. • literal\r\niii. \r\niv. \t中文\n"
+        );
+        assert_eq!(format_list("", Marker::Roman), "");
+    }
 }
