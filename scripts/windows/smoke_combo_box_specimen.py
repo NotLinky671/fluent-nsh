@@ -7,6 +7,7 @@ Escape, dark, high contrast and reduced motion.
 """
 
 import argparse
+import ctypes as c
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ from smoke_windows import (
     key,
     named,
     post,
+    u,
 )
 
 COLORS = 'Colors'
@@ -159,20 +161,58 @@ def chosen_row_overlaps(probe, field, row):
     raise AssertionError(f'{field}: {row} row is not centred on its field: {last}')
 
 
+def wheel_down(probe, x, y):
+    ox, oy = helpers.client_origin(probe.hwnd)
+    post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
+    where = ((x + ox) & 0xffff) | (((y + oy) & 0xffff) << 16)
+    post(probe.hwnd, 0x020a, (-120 & 0xffff) << 16, where)
+
+
 def size_list_fits(probe):
     """Fourteen 36-DIP rows fit: decorative padding must not scroll."""
     chosen_row_overlaps(probe, SIZE, '11')
     top = exactly(probe, '8', 'ListItem')['bounds'][1]
     bottom = exactly(probe, '72', 'ListItem')['bounds'][1]
-    x, y = client_point(probe, combo(probe, SIZE)['bounds'])
-    ox, oy = helpers.client_origin(probe.hwnd)
-    post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
-    where = ((x + ox) & 0xffff) | (((y + oy) & 0xffff) << 16)
-    post(probe.hwnd, 0x020a, (-120 & 0xffff) << 16, where)
+    wheel_down(probe, *client_point(probe, combo(probe, SIZE)['bounds']))
     time.sleep(0.14)
     capture(probe.hwnd, output_size=None).save(probe.out / 'size-after-wheel.png')
     assert exactly(probe, '8', 'ListItem')['bounds'][1] == top, 'font sizes scrolled'
     assert exactly(probe, '72', 'ListItem')['bounds'][1] == bottom, 'font sizes scrolled'
+
+
+def compact_sizes(probe):
+    """Short windows scroll the rows inside the popup frame."""
+    width, _ = helpers.client_size(probe.hwnd)
+    assert u.SetWindowPos(probe.hwnd, None, 0, 0, width, round(455 * probe.scale),
+                          0x0002 | 0x0004 | 0x0010), c.WinError()
+    press(probe, SIZE)
+    shows(probe, '72')
+    time.sleep(0.45)
+    before = exactly(probe, '72', 'ListItem')['bounds'][1]
+    x, y = client_point(probe, combo(probe, SIZE)['bounds'])
+    for _ in range(10):
+        wheel_down(probe, x, y)
+        time.sleep(0.06)
+    last = exactly(probe, '72', 'ListItem')['bounds']
+    _, oy = helpers.client_origin(probe.hwnd)
+    _, height = helpers.client_size(probe.hwnd)
+    assert last[1] < before and 0 <= last[1] - oy <= height - last[3], (before, last, height)
+    capture(probe.hwnd, output_size=None).save(probe.out / 'size-short-window.png')
+    picks(probe, '72')
+    wait_value(probe, SIZE, '72')
+    press(probe, SIZE)
+    shows(probe, '72')
+    last = exactly(probe, '72', 'ListItem')['bounds']
+    assert 0 <= last[1] - oy <= height - last[3], (last, height)
+
+
+def alt_down():
+    # Posted keys do not set the modifier state for WM_SYSKEYDOWN.
+    u.keybd_event(0x12, 0, 0, 0)
+    u.keybd_event(0x28, 0, 0, 0)
+    time.sleep(0.1)
+    u.keybd_event(0x28, 0, 0x0002, 0)
+    u.keybd_event(0x12, 0, 0x0002, 0)
 
 
 def swatch(probe):
@@ -234,6 +274,34 @@ def light(probe):
     capture(probe.hwnd, output_size=None).save(probe.out / 'light.png')
 
 
+def high_contrast(probe):
+    # Take the sample well inside the row, clear of text and the selection pill.
+    press(probe, COLORS)
+    shows(probe, 'Green')
+    time.sleep(0.35)
+    ox, oy = helpers.client_origin(probe.hwnd)
+    x, y, width, height = exactly(probe, 'Green', 'ListItem')['bounds']
+    point = (round(x + 0.8 * width - ox), round(y + height / 2 - oy))
+    before = capture(probe.hwnd, output_size=None).getpixel(point)
+    key(probe.hwnd, 0x28)
+
+    def highlighted_frame():
+        image = capture(probe.hwnd, output_size=None)
+        return image if distance(image.getpixel(point), before) > 64 else None
+
+    after = eventually(highlighted_frame, 'High contrast did not visibly highlight Green after Down')
+    after.save(probe.out / 'high-contrast.png')
+    key(probe.hwnd, 0x0D)
+    wait_value(probe, COLORS, 'Green')
+
+    alt_down()
+    shows(probe, 'Yellow')
+    alt_down()
+    eventually(lambda: not named(tree(probe), 'Yellow', 'ListItem'),
+               'Alt+Down did not close the popup')
+    wait_value(probe, COLORS, 'Green')
+
+
 def appearance(name):
     def check(probe):
         wait_value(probe, COLORS, 'Blue')
@@ -251,7 +319,8 @@ def main():
 
     render(['--light'], arguments.out, 'light', light)
     render(['--dark'], arguments.out, 'dark', appearance('dark'))
-    render(['--high-contrast-preview'], arguments.out, 'high-contrast', appearance('high-contrast'))
+    render(['--high-contrast-preview'], arguments.out, 'high-contrast', high_contrast)
+    render(['--light'], arguments.out, 'short-window', compact_sizes)
     render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion', appearance('reduced-motion'))
     print('ComboBox specimen: values, centred rows, pointer, keyboard, Escape and four appearances passed')
 

@@ -7,9 +7,10 @@
 //! flyout of rows with the accent pill on the chosen one.
 
 use nsh_base::{SelectEntry, SelectEvent, SelectItem, SelectValue};
-use nsh_core::ClipInset;
 use nsh_core::element::ImageSrc;
+use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::*;
+use nsh_core::{ClipInset, KeyCapture, KeyEvent};
 
 use crate::theme::{FluentTheme, Palette};
 
@@ -39,6 +40,17 @@ const DROPDOWN_PAD_Y: f32 = 4.0;
 const ROW_CENTRE: f32 = DROPDOWN_PAD_Y + ROW_MARGIN_Y + TRIGGER_HEIGHT / 2.0;
 /// The popup border between the list's frame and its content.
 const DROPDOWN_BORDER: f32 = 1.0;
+const DROPDOWN_FRAME_HEIGHT: f32 = 2.0 * (DROPDOWN_BORDER + DROPDOWN_PAD_Y);
+const DROPDOWN_MARGIN: f32 = 8.0;
+
+fn rows_height() -> f32 {
+    if !is_desktop() {
+        return MAX_ROWS_HEIGHT;
+    }
+    let safe = safe_area();
+    (window().height.0 - safe.top.0 - safe.bottom.0 - 2.0 * DROPDOWN_MARGIN - DROPDOWN_FRAME_HEIGHT)
+        .clamp(0.0, MAX_ROWS_HEIGHT)
+}
 /// WinUI `SplitOpenThemeAnimation::s_OpenDuration`.
 const SPLIT_OPEN_MS: f32 = 250.0;
 /// Fade in only the elevation shadow after the list has fully opened.
@@ -56,9 +68,8 @@ struct SplitOpen {
 }
 
 impl SplitOpen {
-    fn for_rows(rows: usize, chosen_index: usize) -> Self {
-        let height = 2.0 * (DROPDOWN_BORDER + DROPDOWN_PAD_Y)
-            + (ROW_PITCH * rows as f32).min(MAX_ROWS_HEIGHT);
+    fn for_rows(rows: usize, chosen_index: usize, viewport: f32) -> Self {
+        let height = DROPDOWN_FRAME_HEIGHT + (ROW_PITCH * rows as f32).min(viewport);
         let first_centre = DROPDOWN_BORDER + ROW_CENTRE;
         // Select scrolls an initially offscreen choice to the viewport's
         // bottom edge. Use that edge rather than a centre in hidden content.
@@ -153,6 +164,11 @@ impl SplitMotion {
         self.task.replace(Some(task));
     }
 
+    fn finish(self) {
+        self.cancel();
+        self.frame.set(OpenFrame::Shadow(1.0));
+    }
+
     fn cancel(self) {
         if let Some(task) = self.task.replace(None) {
             task.cancel();
@@ -162,43 +178,53 @@ impl SplitMotion {
 
 /// How a ComboBox looks: the field's states, the list's rows.
 struct Look {
-    palette: Palette,
     item_class: String,
-    pill_class: String,
+    pill_class: SharedString,
 }
 
 impl Look {
     fn new(palette: Palette) -> Self {
-        // The rows and the pill: the item's own states are the row's
-        // accessibility state (`selected:`, `focus:` while highlighted, the
-        // press in progress), which its content follows because the row is a
-        // `group` (`group-selected:`, `group-active:`).
+        // The native list projects its highlighted row into `focus:`.
+        let highlight = if palette.high_contrast {
+            palette.action
+        } else {
+            palette.subtle_fill_hover
+        };
+        let highlight_text = if palette.high_contrast {
+            palette.action_text
+        } else {
+            palette.ink
+        };
         let item_class = format!(
             "group relative mx-[5px] my-[2px] min-h-[32px] rounded-[3px] text-[14px] \
-             text-[{}] hover:bg-[{}] selected:bg-[{}] focus:bg-[{}] active:bg-[{}] \
-             dark:text-[{}] dark:hover:bg-[{}] dark:selected:bg-[{}] dark:focus:bg-[{}] \
-             dark:active:bg-[{}] disabled:text-[{}] dark:disabled:text-[{}]",
+             text-[{}] hover:bg-[{}] selected:bg-[{}] focus:bg-[{}]! focus:text-[{}]! active:bg-[{}] \
+             dark:text-[{}] dark:hover:bg-[{}] dark:selected:bg-[{}] dark:focus:bg-[{}]! \
+             dark:focus:text-[{}]! dark:active:bg-[{}] disabled:text-[{}] dark:disabled:text-[{}]",
             palette.ink.light.to_hex(),
             palette.subtle_fill_hover.light.to_hex(),
             palette.subtle_fill_hover.light.to_hex(),
-            palette.subtle_fill_hover.light.to_hex(),
+            highlight.light.to_hex(),
+            highlight_text.light.to_hex(),
             palette.subtle_fill_pressed.light.to_hex(),
             palette.ink.dark.to_hex(),
             palette.subtle_fill_hover.dark.to_hex(),
             palette.subtle_fill_hover.dark.to_hex(),
-            palette.subtle_fill_hover.dark.to_hex(),
+            highlight.dark.to_hex(),
+            highlight_text.dark.to_hex(),
             palette.subtle_fill_pressed.dark.to_hex(),
             palette.disabled_text.light.to_hex(),
             palette.disabled_text.dark.to_hex(),
         );
-        // The accent pill comes in on the chosen row only; pressing the row
-        // squashes it as WinUI's `ComboBoxItemScaleAnimationDuration` does.
-        let pill_class = "opacity-0 group-selected:opacity-100 \
-             transition-transform duration-[167ms] ease-[cubic-bezier(0,0,0,1)] \
-             group-active:scale-y-[0.625]"
-            .to_string();
+        let pill_class = if palette.high_contrast {
+            format!(
+               "opacity-0 group-selected:opacity-100 group-focus:bg-[{}]! dark:group-focus:bg-[{}]!",
+               palette.action_text.light.to_hex(),
+               palette.action_text.dark.to_hex(),
+            ).into()
+        } else {
+            "opacity-0 group-selected:opacity-100".into()
+        };
         Self {
-            palette,
             item_class,
             pill_class,
         }
@@ -233,51 +259,63 @@ pub fn fluent_combo_box(
     });
     let has_value = computed(move || chosen_title.get().is_some());
 
-    // WinUI's `GetNonPannablePopupLayout` centres the chosen row on the
-    // field — `popupY = cbY + cbHeight/2 - rowHeight/2` — and grows the list
-    // up and down from there, rather than hanging it below the field. A
-    // negative gap does the same through NSH's overlay: `place` reads the
-    // gap as `bottom + gap`, keeps the result inside the window, and a
-    // bottom placement whose room a negative gap only increases never flips.
-    // Solving `frameTop + border + ROW_CENTRE + ROW_PITCH * i = cbTop +
-    // cbHeight/2` for the gap gives the expression below.
-    let chosen_index = computed(move || {
-        let Some(chosen) = value.get() else {
-            return 0;
-        };
-        items
-            .get()
-            .iter()
-            .position(|item| item.value == chosen)
-            .unwrap_or(0)
-    });
-
+    let open = signal(false);
     let motion = SplitMotion::new();
-    let animate = is_desktop() && !theme.reduced_motion();
-    let split = move || {
-        // This geometry assumes a flat, fixed-height list. NSH can also add
-        // section headers or empty content, which need no estimated clip.
-        if !animate {
-            return None;
+    let change_open = move |next| {
+        let next = next && !disabled.get_untracked();
+        if next == open.get_untracked() {
+            return;
         }
-        let rows = items.with(|items| {
-            (!items.is_empty() && items.iter().all(|item| item.group.is_none()))
-                .then_some(items.len())
-        })?;
-        Some(SplitOpen::for_rows(rows, chosen_index.get()))
+        if next {
+            // Group headers have their own heights. NSH can place those rows
+            // using actual layout; only estimate the reveal for flat lists.
+            let split = (is_desktop() && !theme.reduced_motion())
+                .then(|| {
+                    items.with_untracked(|items| {
+                        if items.is_empty() || items.iter().any(|item| item.group.is_some()) {
+                            return None;
+                        }
+                        let chosen = value
+                            .get_untracked()
+                            .and_then(|value| items.iter().position(|item| item.value == value));
+                        Some(SplitOpen::for_rows(
+                            items.len(),
+                            chosen.unwrap_or(0),
+                            rows_height(),
+                        ))
+                    })
+                })
+                .flatten();
+            motion.play(split, !p.high_contrast);
+        } else {
+            motion.cancel();
+        }
+        open.set(next);
     };
+    effect(move || {
+        if disabled.get() {
+            change_open(false);
+        }
+    });
+    effect(move || {
+        if theme.reduced_motion() {
+            motion.finish();
+        }
+    });
+    let pill_class = look.pill_class;
 
     let field = nsh_base::select()
         .items(items)
         .value(move || SelectValue::from(value.get()))
         .disabled(disabled)
+        .open(move || Some(open.get() && !disabled.get()))
         .accessibility_label(header)
         .placeholder(placeholder)
-        .offset(Prop::bind(move || {
-            px(-(TRIGGER_HEIGHT / 2.0 + ROW_CENTRE + DROPDOWN_BORDER)
-                - ROW_PITCH * chosen_index.get() as f32)
-        }))
-        .margin(px(8.0))
+        // Align the actual selected row, including group headers and any
+        // initial list scroll. Without a selection, open beside the field.
+        .cover(Some(true))
+        .offset(px(4.0))
+        .margin(px(DROPDOWN_MARGIN))
         .popup_style(move |s| {
             s.bg(p.surface)
                 .border(px(DROPDOWN_BORDER))
@@ -291,22 +329,17 @@ pub fn fluent_combo_box(
                 })
         })
         .on_open_change(move |event: &SelectEvent| {
-            if let SelectEvent::OpenChange(open, _) = event {
-                if *open {
-                    motion.play(split(), !p.high_contrast);
-                } else {
-                    motion.cancel();
-                }
+            if let SelectEvent::OpenChange(next, _) = event {
+                change_open(*next);
             }
         })
         // No ending style: closing unmounts the Select popup immediately,
         // including if dismissed during its opening animation.
         // Keep full rows within the viewport; the decorative inset above
         // must not become scroll overflow when the rows themselves fit.
-        .list_style(|s| s.max_h(px(MAX_ROWS_HEIGHT)))
+        .list_style(|s| s.style_with(|s| s.max_h(px(rows_height()))))
         .item_class(look.item_class)
         .render_item(move |entry: &SelectEntry| {
-            let look = Look::new(p);
             view()
                 .relative()
                 .flex()
@@ -324,20 +357,38 @@ pub fn fluent_combo_box(
                         .w(px(PILL_WIDTH))
                         .h(px(PILL_HEIGHT))
                         .rounded(px(1.5))
-                        .bg(look.palette.action)
-                        .app_class(look.pill_class.clone())
+                        .bg(p.action)
+                        .app_class(pill_class.clone())
                         .accessibility_elements_hidden(true),
                 )
                 .child(text(entry.title.clone()).truncate())
         })
         .on_change(move |choice: &Option<SharedString>| {
-            if let Some(choice) = choice.clone() {
+            if !disabled.get_untracked()
+                && let Some(choice) = choice.clone()
+            {
                 on_change(choice);
             }
         })
         .trigger(
             view()
                 .group()
+                .capture_keys(KeyCapture::keys([Keystroke {
+                    key: Key::Down,
+                    modifiers: Modifiers {
+                        alt: true,
+                        ..Modifiers::default()
+                    },
+                }]))
+                .on_key_down(move |event: &KeyEvent| {
+                    if event.default_prevented
+                        && !event.repeat
+                        && event.key.as_str() == "ArrowDown"
+                        && event.modifiers.alt
+                    {
+                        change_open(!open.get_untracked());
+                    }
+                })
                 .relative()
                 .flex()
                 .flex_row()
@@ -480,7 +531,7 @@ mod tests {
 
     #[test]
     fn split_opens_at_winui_band_and_expands_equally_on_both_sides() {
-        let split = SplitOpen::for_rows(4, 0);
+        let split = SplitOpen::for_rows(4, 0, MAX_ROWS_HEIGHT);
         assert_eq!(split.height, 154.0);
         assert_eq!(split.centre, 23.0);
         let start = split.initial_radius();
@@ -501,7 +552,7 @@ mod tests {
     #[test]
     fn split_reaches_the_far_edge_at_the_250_ms_shadow_handoff() {
         for chosen_index in [0, 2, 4] {
-            let split = SplitOpen::for_rows(5, chosen_index);
+            let split = SplitOpen::for_rows(5, chosen_index, MAX_ROWS_HEIGHT);
             let remaining = |ms| {
                 let (clip, _) = split
                     .clip_at(ms)
@@ -520,7 +571,7 @@ mod tests {
 
     #[test]
     fn shadow_fades_only_after_the_split_reveal() {
-        let split = SplitOpen::for_rows(6, 2);
+        let split = SplitOpen::for_rows(6, 2, MAX_ROWS_HEIGHT);
         let fade = |ms| match split.frame_at(ms, true) {
             OpenFrame::Shadow(opacity) => opacity,
             OpenFrame::Clipped(_) => panic!("the fully open list should not be clipped"),
@@ -540,24 +591,24 @@ mod tests {
 
     #[test]
     fn split_uses_half_height_for_a_central_choice_and_bounds_scrolled_choices() {
-        let central = SplitOpen::for_rows(5, 2);
+        let central = SplitOpen::for_rows(5, 2, MAX_ROWS_HEIGHT);
         assert_eq!(central.centre, central.height / 2.0);
         assert_eq!(central.initial_radius(), central.height / 4.0);
 
-        let last = SplitOpen::for_rows(4, 3);
+        let last = SplitOpen::for_rows(4, 3, MAX_ROWS_HEIGHT);
         assert_eq!(
             clip_edges(&last, last.initial_radius(), last.height),
             (77.0, 185.0)
         );
 
-        let full = SplitOpen::for_rows(14, 13);
+        let full = SplitOpen::for_rows(14, 13, MAX_ROWS_HEIGHT);
         assert_eq!(
             full.height,
             14.0 * ROW_PITCH + 2.0 * (DROPDOWN_BORDER + DROPDOWN_PAD_Y)
         );
         assert_eq!(full.centre, DROPDOWN_BORDER + ROW_CENTRE + 13.0 * ROW_PITCH);
 
-        let scrolled = SplitOpen::for_rows(30, 29);
+        let scrolled = SplitOpen::for_rows(30, 29, MAX_ROWS_HEIGHT);
         assert_eq!(scrolled.height, full.height);
         assert_eq!(scrolled.centre, full.centre);
     }

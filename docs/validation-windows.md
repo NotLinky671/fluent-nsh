@@ -716,3 +716,13 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 #### Font Size 多余滚动条复验
 
 Windows 150% DPI，720 × 900 DIP 独立样张。原先十四行已经占满 504 DIP 行视口，上下留白仍被计为可滚动内容；滚轮让首行移位并显示滚动条，[修复前截图](../target/windows-combo-box-specimen/size-scrollbar-wheel-baseline.png)。将留白移到弹层外框上之后，字号列表的首尾行位置不因滚轮移动，选中行仍与字段对齐，[修复后截图](../target/windows-combo-box-specimen/size-after-wheel.png)。新增原生回归断言在旧二进制上失败、在新二进制上通过。长列表仍受相同行视口高度限制，保留 NSH 滚动。[阴影淡入复验](../target/windows-combo-box-specimen/animation-shadow-fade-after-scroll-fix.png)仍能采到展开无阴影、渐入与完整阴影。格式、工作区 Clippy、工作区测试、库 Rustdoc、独立样张构建和探针通过；依赖审核使用同一离线 RustSec 快照。未构建或启动 Gallery 二进制。
+
+#### 2026-12-07 审核问题复验
+
+基于 `81c3bd2`，Windows 150% DPI。[独立样张探针](../scripts/windows/smoke_combo_box_specimen.py)通过浅色、深色、高对比度预览和减少动效四轮。正常高度的字号列表可完整显示十四项，缩短窗口后可滚到 `72`、选中并重开，选中行仍在客户区内。[短窗口截图](../target/windows-combo-box-specimen/size-short-window.png)
+
+真实 `Alt+Down` 可开合列表。高对比度预览中，方向键将高亮移到目标项，像素变化与 Enter 提交结果一致。临时原生样张复验了展开中禁用后立即收起、零次选值回调及原值保留，也核对了分组标题后的选中行对齐、四十项列表的 `Home` / `End` 导航，以及未设初始值时先高亮再确认的行为。选中行滚出虚拟渲染范围后，NSH 会暂时把弹层放回字段一侧。
+
+按生产时长取帧，展开裁剪期间未采到阴影，完全展开后采到由弱到强的阴影；淡入中按 Esc 立即关闭，重开从起始状态播放，启动时启用减少动效则直接落位。另在 NSH Core 向已挂载组件注入减少动效环境变化，确认入场中停止请求动画帧，随后重开也跳过动画，恢复偏好后再次打开会播放入场。桌面选项在指针按下时提交并关闭，组件规范据此修正了旧记录中的选中标记缩放说明。
+
+格式、Git 差异检查、工作区 Clippy、32 项库测试、库 Rustdoc、独立样张构建与 Windows 探针均通过。依赖审核沿用离线 RustSec 快照 `7720381`（2026-12-05）。Gallery 仅做编译检查。
