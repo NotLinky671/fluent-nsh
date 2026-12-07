@@ -36,7 +36,7 @@ impl Page {
             Self::Button => "Button",
             Self::Checkbox => "Checkbox",
             Self::RadioGroup => "RadioButton",
-            Self::Switch => "Switch",
+            Self::Switch => "ToggleSwitch",
             Self::TextInput => "TextInput",
             Self::Feedback => "Feedback form",
             Self::Dialog => "Dialog",
