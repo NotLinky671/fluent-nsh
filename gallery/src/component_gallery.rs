@@ -1,10 +1,7 @@
 //! Gallery routes and component samples.
 
 use fluent_nsh::{
-    controls::{
-        ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox, fluent_radio,
-        fluent_radio_group,
-    },
+    controls::{ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox},
     theme::{Appearance, Palette},
     window::{
         FluentWindowOptions, TITLE_BAR_HEIGHT, WindowBackdrop, WindowBackdropController,
