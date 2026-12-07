@@ -380,52 +380,117 @@ def check_pointer(probe: Probe, palette: dict):
         topmost(probe.hwnd, False)
 
 
+def motion_dot_extent(row: bytes, scale: float, color: tuple[int, int, int]) -> tuple[int, int] | None:
+    """Find one 12 DIP dot-colored run on the BGRX centre row, excluding the stroke."""
+    inset = round(2 * scale)
+    hits = [x for x in range(inset, len(row) // 4 - inset)
+            if near(row[4 * x:4 * x + 3][::-1], color, TOLERANCE)]
+    if hits and len(hits) == hits[-1] - hits[0] + 1 and abs(len(hits) - round(12 * scale)) <= 2:
+        return hits[0], hits[-1] + 1
+    return None
+
+
 def check_motion(probe: Probe, palette: dict):
-    activate(probe.hwnd)
-    """The 83 ms fill cross-fade above the dot, and the knob slide through x=20."""
+    """Observe the 83 ms track cross-fade separately from the 167 ms dot slide."""
     name = 'simple ToggleSwitch'
+    activate(probe.hwnd)
     clear_hover(probe.hwnd)
     topmost(probe.hwnd, True)
     try:
-        fade = point(probe, name, 20, 28.5)
-        slide = point(probe, name, 22, 20)
-        start_fade = pixel(probe, *fade)
-        start_slide = pixel(probe, *slide)
-        assert near(start_fade, palette['off'], TOLERANCE), start_fade
-        click_node(probe, name, 20, 20)
-        fade_samples = []
-        slide_samples = []
-        for _ in range(16):
-            image = capture(probe.hwnd, output_size=None)
-            fade_samples.append(image.getpixel(fade))
-            slide_samples.append(image.getpixel(slide))
+        # Space does not mix hover/press geometry into the checked transition.
+        probe.automation.request(f'focus {name}')
+        eventually(lambda: switch_node(probe, name)['focused'], 'focusing the switch for motion')
+        left, top, _, height = switch_node(probe, name)['bounds']
+        scale = probe.scale
+        fade_y = round(top + height - 28.5 * scale)
+        dot_y = round(top + height - 20 * scale)
+        width, rows = round(40 * scale), dot_y - fade_y + 1
+        fade_x = round(20 * scale)
         end_fade = palette['accent']
-        # Frame sampling is capture-latency bound; high contrast can settle
-        # before the first frame arrives, so only the normal themes prove the
-        # intermediate frames. Every theme still proves the settled pixels.
+
+        def at_endpoint(dot, origin):
+            return dot is not None and all(
+                abs(edge - (origin + offset) * scale) <= 2
+                for edge, offset in zip(dot, (4, 16))
+            )
+
+        # Like held_press_frames, read the compositor via a reusable DIB.
+        # Capture the fade point and centre row in a single small blit.
+        dc = u.GetDC(None)
+        assert dc, 'GetDC failed'
+        memory = dib = previous = None
+        try:
+            memory = g.CreateCompatibleDC(dc)
+            assert memory, 'CreateCompatibleDC failed'
+            bits = c.c_void_p()
+            info = BitmapInfo(c.sizeof(BitmapInfo), width, -rows, 1, 32)
+            dib = g.CreateDIBSection(dc, c.byref(info), 0, c.byref(bits), None, 0)
+            assert dib and bits, 'CreateDIBSection failed'
+            previous = g.SelectObject(memory, dib)
+            assert previous, 'SelectObject failed'
+
+            def frame():
+                assert g.BitBlt(memory, 0, 0, width, rows, dc, left, fade_y, 0x00CC0020), 'BitBlt failed'
+                pixels = c.string_at(bits, 4 * width * rows)
+                rgb = tuple(pixels[4 * fade_x:4 * fade_x + 3][::-1])
+                return rgb, pixels[-4 * width:]
+
+            start_fade, row = frame()
+            start_dot = motion_dot_extent(row, scale, palette['dot_off'])
+            assert near(start_fade, palette['off'], TOLERANCE), start_fade
+            assert at_endpoint(start_dot, 0), f'expected a resting Off dot, got {start_dot}'
+            assert u.PostMessageW(probe.hwnd, 0x0100, 0x20, 0x00000001)  # Space down
+            start = time.perf_counter()
+            assert u.PostMessageW(probe.hwnd, 0x0101, 0x20, 0xC0000001)  # Space up
+            samples = []
+            # Start sampling immediately; no UIA round-trip or full-window
+            # PrintWindow before the 83/167 ms transition has finished.
+            while (elapsed := time.perf_counter() - start) < 0.25:
+                fade, row = frame()
+                dot = motion_dot_extent(row, scale, palette['dot_on'])
+                if not samples or (fade, dot) != samples[-1][1:]:
+                    samples.append((round(elapsed * 1000), fade, dot))
+                time.sleep(0.002)
+
+            def settled_dot():
+                fade, row = frame()
+                dot = motion_dot_extent(row, scale, palette['dot_on'])
+                return dot if near(fade, end_fade, TOLERANCE) and at_endpoint(dot, 20) else None
+
+            end_dot = eventually(settled_dot, f'expected a resting On track and dot: {samples}')
+        finally:
+            if previous:
+                g.SelectObject(memory, previous)
+            if dib:
+                g.DeleteObject(dib)
+            if memory:
+                g.DeleteDC(memory)
+            u.ReleaseDC(None, dc)
+
+        # High contrast's On dot is the same black as the Off track until the
+        # new fill appears. Keep the settled check, not a transient color claim.
         if palette is not CASES['contrast']:
-            fading = [
-                value
-                for value in fade_samples
-                if not near(value, start_fade, 4) and not near(value, end_fade, 4)
-            ]
-            assert fading, f'the track must cross-fade, samples: {fade_samples}'
-            crossing = [
-                value
-                for value in slide_samples
-                if not near(value, start_slide, 6) and not near(value, palette['accent'], 6)
-            ]
-            assert crossing, f'the knob must slide, samples: {slide_samples}'
-        wait_pixel(probe, *fade, palette['accent'])
-        wait_pixel(probe, *point(probe, name, 30, 20), palette['dot_on'])
+            assert any(
+                all(min(a, b) - 4 <= seen <= max(a, b) + 4 for a, b, seen in zip(start_fade, end_fade, fade))
+                and not near(fade, start_fade, 4) and not near(fade, end_fade, 4)
+                for _, fade, _ in samples
+            ), f'the track must cross-fade, samples (ms, RGB, dot): {samples}'
+            # Require both edges to translate, not just one pixel changing or
+            # an antialiased edge at either endpoint moving by a pixel.
+            margin = max(2, round(2 * scale))
+            assert any(
+                dot is not None and all(a + margin < x < b - margin for a, x, b in zip(start_dot, dot, end_dot))
+                for _, _, dot in samples
+            ), f'the knob must slide, endpoints {start_dot} -> {end_dot}, samples (ms, RGB, dot): {samples}'
+        print(f'motion (ms, track RGB, dot bounds in pixels): {start_dot} -> {samples} -> {end_dot}', flush=True)
     finally:
-        click_node(probe, name, 20, 20)
-        eventually(
-            lambda: toggle_state(probe, name) == 'Off' or None,
-            'restoring the switch',
-        )
-        clear_hover(probe.hwnd)
-        topmost(probe.hwnd, False)
+        try:
+            if toggle_state(probe, name) == 'On':
+                probe.automation.request(f'toggle {name}')
+                eventually(lambda: toggle_state(probe, name) == 'Off', 'restoring the switch')
+        finally:
+            clear_hover(probe.hwnd)
+            topmost(probe.hwnd, False)
 
 
 def check_keyboard(probe: Probe):
@@ -555,6 +620,28 @@ def check_drag(probe: Probe, palette: dict):
         topmost(probe.hwnd, False)
 
 
+def check_disabled_checked(probe: Probe, palette: dict):
+    name = 'simple ToggleSwitch'
+    probe.automation.request(f'toggle {name}')
+    eventually(lambda: toggle_state(probe, name) == 'On', 'turn on before disabling')
+    probe.automation.request('toggle Disable')
+    try:
+        eventually(lambda: not switch_node(probe, name)['enabled'], 'disable the On switch')
+        assert toggle_state(probe, name) == 'On', 'disabling must preserve the checked state'
+        if palette is CASES['contrast']:
+            stroke = point(probe, name, 0, 20)
+            wait_pixel(probe, *stroke, (192, 192, 192), tolerance=25)
+            wait_pixel(probe, *point(probe, name, 12, 20), palette['canvas'])
+        else:
+            gray = 191 if palette is CASES['light'] else 67
+            wait_pixel(probe, *point(probe, name, 12, 20), (gray, gray, gray))
+    finally:
+        probe.automation.request('toggle Disable')
+        eventually(lambda: switch_node(probe, name)['enabled'], 'restore the switch')
+        probe.automation.request(f'toggle {name}')
+        eventually(lambda: toggle_state(probe, name) == 'Off', 'restore the Off state')
+
+
 def exercise(probe: Probe, palette: dict):
     check_tree(probe)
     check_rest(probe, palette)
@@ -562,6 +649,7 @@ def exercise(probe: Probe, palette: dict):
     if palette is CASES['light']:
         check_drag(probe, palette)
     check_motion(probe, palette)
+    check_disabled_checked(probe, palette)
     check_keyboard(probe)
     if toggle_state(probe, 'simple ToggleSwitch') == 'On':
         probe.automation.request('toggle simple ToggleSwitch')
@@ -629,14 +717,71 @@ def run(name: str, out: Path, reduce_motion: bool):
             close_app(app, hwnd)
 
 
+def run_touch(out: Path):
+    from smoke_split_button import TouchInjector
+
+    with (out / 'touch-stderr.txt').open('w', encoding='utf-8') as errors:
+        app, hwnd = launch(['--light', '--touch-scroll-fixture'], errors)
+        automation = None
+        try:
+            automation = Automation(hwnd, errors)
+            probe = Probe(hwnd, out, automation)
+            touch = TouchInjector()
+            topmost(hwnd, True)
+
+            def swipe(name, changes, check_held):
+                origin = screen_point(probe, name, 14, 20)
+                end = origin
+                touch.send(origin, touch.DOWN)
+                try:
+                    for dx, dy in changes:
+                        time.sleep(0.025)
+                        end = (origin[0] + round(dx * probe.scale), origin[1] + round(dy * probe.scale))
+                        touch.send(end, touch.UPDATE)
+                    check_held()
+                finally:
+                    time.sleep(0.025)
+                    touch.send(end, touch.UP)
+
+            simple = 'simple ToggleSwitch'
+
+            def horizontal_held():
+                assert toggle_state(probe, simple) == 'Off', 'horizontal touch must not commit while held'
+
+            swipe(simple, [(4, 0), (9, 0), (15, 0)], horizontal_held)
+            eventually(lambda: toggle_state(probe, simple) == 'On', 'horizontal touch must toggle')
+
+            custom = 'Toggle work'
+            before = bounds(probe, custom)[1]
+
+            def vertical_held():
+                eventually(
+                    lambda: bounds(probe, custom)[1] <= before - round(8 * probe.scale),
+                    'vertical touch from the ToggleSwitch must scroll its parent',
+                )
+                assert toggle_state(probe, custom) == 'On', 'scroll must not toggle while held'
+
+            swipe(custom, [(0, -4), (0, -12), (0, -24), (0, -36)], vertical_held)
+            assert toggle_state(probe, custom) == 'On', 'scroll release must not toggle'
+            probe.capture('touch-scrolled')
+            print('touch: horizontal toggles, vertical scrolls', flush=True)
+        finally:
+            if automation is not None:
+                automation.close()
+            close_app(app, hwnd)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--touch', action='store_true', help='also inject touch on the interactive desktop')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     for name in CASES:
         run(name, args.out, False)
     run('light', args.out, True)
+    if args.touch:
+        run_touch(args.out)
 
 
 if __name__ == '__main__':

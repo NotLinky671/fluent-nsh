@@ -5,10 +5,10 @@
 
 use std::rc::Rc;
 
-use nsh_core::ClipInset;
 use nsh_core::element::{ClaimRequest, ResponderEvent, StyleRefinement, TouchClaim};
 use nsh_core::keymap::Key;
 use nsh_core::prelude::*;
+use nsh_core::{ClipInset, PanActivation};
 
 use super::{focus, toggle_keyboard};
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
@@ -25,6 +25,9 @@ const KNOB_SIZE: f32 = 20.0;
 /// `RepositionThemeAnimation`'s FromHorizontalOffset: the knob's travel, which
 /// puts a checked knob flush with the track's right edge.
 const KNOB_TRAVEL: f32 = TRACK_WIDTH - KNOB_SIZE;
+/// Favor the short horizontal drag without blocking a vertical scroll at
+/// pointer-down. The native gesture gate picks the first axis to cross.
+const DRAG_GESTURE: PanActivation = PanActivation::horizontal(px(1.0), px(2.0));
 /// `SwitchKnobOff`/`SwitchKnobOn`: the resting dot's diameter.
 const DOT_SIZE: f32 = 12.0;
 const DOT_INSET: f32 = (KNOB_SIZE - DOT_SIZE) / 2.0;
@@ -134,14 +137,15 @@ struct TrackSkin {
 
 /// The track's fill and stroke for one checked value and pointer state, as
 /// `ToggleSwitch_themeresources.xaml` composes its brushes. The checked track
-/// has no stroke: `ToggleSwitchOnStrokeThickness` is 0.
+/// only has a stroke in high contrast.
 fn track_skin(palette: Palette, checked: bool, pointer: Pointer, disabled: bool) -> TrackSkin {
     use Pointer::{Hover, Pressed, Rest};
 
     if palette.high_contrast {
         // These shared contrast tokens resolve to the system brushes.
         let (fill, stroke) = match (checked, disabled) {
-            (_, true) => (AdaptiveColor::TRANSPARENT, palette.disabled_text),
+            (true, true) => (palette.surface, palette.disabled_text),
+            (false, true) => (AdaptiveColor::TRANSPARENT, palette.disabled_text),
             (true, false) => (palette.action, palette.action),
             (false, false) => (AdaptiveColor::TRANSPARENT, palette.ink),
         };
@@ -152,9 +156,16 @@ fn track_skin(palette: Palette, checked: bool, pointer: Pointer, disabled: bool)
     let strong = edge(shade(114.0 / 255.0), veil(139.0 / 255.0));
     let strong_disabled = edge(shade(55.0 / 255.0), veil(40.0 / 255.0));
     if disabled {
-        return TrackSkin {
-            fill: AdaptiveColor::TRANSPARENT,
-            stroke: strong_disabled,
+        return if checked {
+            TrackSkin {
+                fill: palette.accent_fill_disabled,
+                stroke: palette.accent_fill_disabled,
+            }
+        } else {
+            TrackSkin {
+                fill: AdaptiveColor::TRANSPARENT,
+                stroke: strong_disabled,
+            }
         };
     }
     let (fill, stroke) = match (checked, pointer) {
@@ -325,6 +336,7 @@ fn shell(
 ) -> nsh_base::ToggleElement {
     let palette = theme.palette;
     let drag = stored(None::<KnobDrag>);
+    let activation_delta = stored(0.0_f32);
     let held = signal(false);
     let preview = signal(None::<f32>);
     let hit_target = element_ref();
@@ -358,7 +370,8 @@ fn shell(
         .transition_opacity()
         .duration(fade_ms)
         .ease_linear();
-    // `SwitchKnobBounds`: the checked fill, painted over the off stroke.
+    // `SwitchKnobBounds`: the checked fill. High contrast uses a 1 DIP
+    // outline, including GrayText around a Window-colored disabled track.
     let on = view()
         .absolute()
         .inset(px(0.0))
@@ -368,7 +381,13 @@ fn shell(
         .style_with(move |style| {
             let disabled_now = disabled.get();
             pointer_styles(style, disabled_now, held.get(), move |style, pointer| {
-                style.bg(track_skin(palette, true, pointer, disabled_now).fill)
+                let skin = track_skin(palette, true, pointer, disabled_now);
+                let style = style.bg(skin.fill);
+                if palette.high_contrast {
+                    style.border_1().border_color(skin.stroke)
+                } else {
+                    style
+                }
             })
         })
         .opacity(move || if checked.get() { 1.0_f32 } else { 0.0 })
@@ -451,29 +470,31 @@ fn shell(
         .items_center()
         .gap(px(COLUMN_GAP))
         .h(px(ROW_HEIGHT))
-        .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
-            if !disabled.get_untracked() {
-                request.claim();
-            }
-        }))
+        .pan_enabled(move || !disabled.get())
+        .claim_touches(
+            TouchClaim::on_pan(DRAG_GESTURE).ask(move |request: &ClaimRequest| {
+                if !disabled.get_untracked() {
+                    // The responder resets its gesture origin on grant. Keep the
+                    // travel already measured by the native gesture gate.
+                    activation_delta.replace(request.event.gesture.delta.x.0);
+                    request.claim();
+                }
+            }),
+        )
         .keep_touches(true)
         .on_responder_grant(move |_: &ResponderEvent| {
-            drag.replace(Some(KnobDrag::new(checked.get_untracked())));
+            let mut state = KnobDrag::new(checked.get_untracked());
+            state.update(activation_delta.get());
+            hit_target.cancel_press();
+            drag.replace(Some(state));
+            preview.set(Some(state.painted_translation()));
             held.set(true);
         })
         .on_responder_move(move |event: &ResponderEvent| {
             let Some(mut state) = drag.get() else { return };
-            let was_moving = state.moved;
-            state.update(event.gesture.delta.x.0);
-            if state.moved {
-                if !was_moving {
-                    // A horizontal drag replaces the native tap, even when
-                    // it is smaller than the platform's click slop.
-                    hit_target.cancel_press();
-                }
-                drag.replace(Some(state));
-                preview.set(Some(state.painted_translation()));
-            }
+            state.update(activation_delta.get() + event.gesture.delta.x.0);
+            drag.replace(Some(state));
+            preview.set(Some(state.painted_translation()));
         })
         .on_responder_release(move |_: &ResponderEvent| {
             let state = drag.replace(None);
@@ -604,13 +625,30 @@ mod tests {
     }
 
     #[test]
-    fn the_disabled_track_keeps_only_the_disabled_stroke() {
+    fn disabled_keeps_the_checked_fill_or_the_unchecked_stroke() {
         let palette = Palette::STANDARD;
-        for checked in [false, true] {
-            let skin = track_skin(palette, checked, Pointer::Hover, true);
-            assert_eq!(skin.fill, AdaptiveColor::TRANSPARENT);
-            assert_eq!(skin.stroke, edge(shade(55.0 / 255.0), veil(40.0 / 255.0)));
+        let off = track_skin(palette, false, Pointer::Hover, true);
+        assert_eq!(off.fill, AdaptiveColor::TRANSPARENT);
+        assert_eq!(off.stroke, edge(shade(55.0 / 255.0), veil(40.0 / 255.0)));
+        let on = track_skin(palette, true, Pointer::Hover, true);
+        assert_eq!(on.fill, palette.accent_fill_disabled);
+    }
+
+    #[test]
+    fn drag_gesture_yields_to_vertical_scrolling() {
+        let point = |x, y| Point { x: px(x), y: px(y) };
+        let origin = point(0.0, 0.0);
+        for direction in [1.0, -1.0] {
+            assert_eq!(
+                DRAG_GESTURE.decide_move(origin, point(direction * 2.0, 0.0)),
+                Some(true),
+            );
+            assert_eq!(
+                DRAG_GESTURE.decide_move(origin, point(direction * 2.0, 14.0)),
+                Some(false),
+            );
         }
+        assert_eq!(DRAG_GESTURE.decide(px(0.0), px(0.0)), None);
     }
 
     #[test]
@@ -747,6 +785,9 @@ mod tests {
             track_skin(palette, true, Pointer::Rest, false).fill,
             palette.action
         );
+        let disabled_on = track_skin(palette, true, Pointer::Pressed, true);
+        assert_eq!(disabled_on.fill, palette.surface);
+        assert_eq!(disabled_on.stroke, palette.disabled_text);
         assert_eq!(dot_color(palette, true, false), palette.on_accent);
     }
 }

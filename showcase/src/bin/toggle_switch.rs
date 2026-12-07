@@ -6,7 +6,9 @@
 //! probe can verify activation, not just pixels.
 
 use fluent_nsh::{
-    controls::{fluent_toggle_switch, fluent_toggle_switch_with_content},
+    controls::{
+        CheckboxState, fluent_checkbox, fluent_toggle_switch, fluent_toggle_switch_with_content,
+    },
     theme::{FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
@@ -75,7 +77,11 @@ fn ToggleSwitchSpecimen() -> impl IntoElement {
             let palette = FluentTheme::current().palette();
             let reduced_motion = FluentTheme::current().reduced_motion();
             let simple = signal(false);
+            let disabled = signal(false);
             let work = signal(true);
+            // Provide scrollable space for the platform touch arbitration
+            // probe without adding a third example to the specimen.
+            let touch_scroll = std::env::args_os().any(|arg| arg == "--touch-scroll-fixture");
             specimen(
                 view()
                     .items_start()
@@ -89,7 +95,7 @@ fn ToggleSwitchSpecimen() -> impl IntoElement {
                                 fluent_toggle_switch(
                                     Prop::bind(|| None::<SharedString>),
                                     simple,
-                                    false,
+                                    disabled,
                                     move |on| simple.set(on),
                                 )
                                 // The Gallery's `AutomationProperties.Name`: a
@@ -98,7 +104,19 @@ fn ToggleSwitchSpecimen() -> impl IntoElement {
                                     Some(SharedString::from("simple ToggleSwitch"))
                                 })),
                             )
-                            .child(readout(palette, "IsOn", simple)),
+                            .child(readout(palette, "IsOn", simple))
+                            .child(fluent_checkbox(
+                                "Disable",
+                                computed(move || {
+                                    if disabled.get() {
+                                        CheckboxState::Checked
+                                    } else {
+                                        CheckboxState::Unchecked
+                                    }
+                                }),
+                                false,
+                                move |state| disabled.set(state == CheckboxState::Checked),
+                            )),
                     )
                     .child(
                         view()
@@ -115,7 +133,10 @@ fn ToggleSwitchSpecimen() -> impl IntoElement {
                             ))
                             .child(progress_ring(work, palette, reduced_motion))
                             .child(readout(palette, "Toggle work", work)),
-                    ),
+                    )
+                    .when(touch_scroll, |specimen| {
+                        specimen.child(view().h(px(850.0)).flex_shrink_0())
+                    }),
             )
             .into_element()
         },

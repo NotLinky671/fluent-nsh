@@ -48,7 +48,7 @@ fluent_toggle_switch_with_content(
 | --- | --- | --- |
 | 轨道 | 40 × 20 DIP，圆角 10（胶囊） | 模板 `OuterBorder` / `SwitchKnobBounds`。 |
 | 轨道最小宽度 | 154 DIP | 模板 `ToggleSwitchThemeMinWidth`。 |
-| 外边框 | 1 DIP，仅关态绘制 | 模板 `ToggleSwitchOuterBorderStrokeThickness="1"`；开态 `ToggleSwitchOnStrokeThickness="0"`，填充与描边同色，看不出边框。 |
+| 外边框 | 1 DIP；普通主题仅关态，高对比度两态均绘制 | 模板 `ToggleSwitchOuterBorderStrokeThickness="1"`；`ToggleSwitchOnStrokeThickness` 在普通主题为 0、高对比度为 1。 |
 | 滑块容器 | 20 × 20 DIP | 模板 `SwitchKnob`。 |
 | 圆点 | 12 × 12 DIP，圆角 7 | 模板 `SwitchKnobOn` / `SwitchKnobOff`。 |
 | 圆点内缩 | 4 DIP | 20 DIP 滑块容器内居中 12 DIP 圆点。 |
@@ -76,7 +76,7 @@ fluent_toggle_switch_with_content(
 | 关 | `ControlAltFillColorSecondary`<br>浅 `#06000000` → 237<br>深 `#19000000` → 29 | `ControlAltFillColorTertiary`<br>浅 `#0F000000` → 229<br>深 `#0BFFFFFF` → 42 | `ControlAltFillColorQuarternary`<br>浅 `#18000000` → 220<br>深 `#12FFFFFF` → 48 | `ControlAltFillColorDisabled`<br>透明（只留描边） |
 | 开 | `AccentFillColorDefault`<br>浅 `#0067C0` → (0, 103, 192)<br>深 `#4CC2FF` → (76, 194, 255) | `AccentFillColorSecondary`<br>90% 不透明度 → (24, 117, 197)<br>深 → (72, 178, 233) | `AccentFillColorTertiary`<br>80% 不透明度 → (49, 131, 202)<br>深 → (67, 162, 210) | `AccentFillColorDisabled`<br>浅 `#37000000` → 191<br>深 `#28FFFFFF` → 67 |
 
-关态描边用 `ControlStrongStrokeColorDefault`（浅 `#72000000` → 134，深 `#8BFFFFFF` → 154），悬停、按下同值；禁用切到 `ControlStrongStrokeColorDisabled`（浅 `#37000000` → 191，深 `#28FFFFFF` → 67）。开态的描边与填充同色，不绘制。
+关态描边用 `ControlStrongStrokeColorDefault`（浅 `#72000000` → 134，深 `#8BFFFFFF` → 154），悬停、按下同值；禁用切到 `ControlStrongStrokeColorDisabled`（浅 `#37000000` → 191，深 `#28FFFFFF` → 67）。普通主题下，开态不绘制描边。
 
 圆点的颜色：
 
@@ -87,7 +87,7 @@ fluent_toggle_switch_with_content(
 
 标题与内容在普通主题下用 `TextFillColorPrimary`，禁用切到 `TextFillColorDisabled`。悬停与按压只改轨道与圆点，文字不变。
 
-高对比度下，关态填充为窗口底色、描边用 `ButtonText`，开态填充 `Highlight`、圆点 `HighlightText`，禁用描边与文字用 `GrayText`；开态禁用填充为 `GrayText`、圆点为窗口底色。
+高对比度下，关态填充为窗口底色、描边用 `ButtonText`，开态填充 `Highlight`、圆点 `HighlightText`。两态禁用时，轨道是窗口底色，描边、圆点与文字用 `GrayText`；开态此时仍有 1 DIP 描边。
 
 ## 动画
 
@@ -102,9 +102,9 @@ fluent_toggle_switch_with_content(
 
 ## 拖动
 
-按住轨道或右侧状态文字后，可以向左右拖动胶囊。20 DIP 的指针行程映射到胶囊的 17 DIP 绘制行程，使胶囊抵达任一端时仍距轨道外缘 3 DIP，与起始开关状态无关。拖动期间颜色、On/Off 内容和无障碍状态保留原值；越过端点再折返时，须先走回超出的距离，滑块才会离开端点。
+在轨道或右侧状态文字按下并横向移动可拖动胶囊。触摸先识别手势方向：横向由开关接管，纵向仍可滚动父级内容。20 DIP 的指针行程映射到胶囊的 17 DIP 绘制行程，使胶囊抵达任一端时仍距轨道外缘 3 DIP，与起始开关状态无关。拖动期间颜色、On/Off 内容和无障碍状态保留原值；越过端点再折返时，须先走回超出的距离，滑块才会离开端点。
 
-松手时，以 [WinUI `MoveCompleted` 的中点规则](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/dxaml/lib/ToggleSwitch_Partial.cpp#L442-L475)判定：朝另一端移动至少 10 DIP（含正好中点）才请求切换，否则回到原位，不触发回调。没发生横向拖动的点击仍按原规则切换。拖动预览不做补间；松手后以实际受控值为准回位，启用减少动效时直接落位。
+松手时，以 [WinUI `MoveCompleted` 的中点规则](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/dxaml/lib/ToggleSwitch_Partial.cpp#L442-L475)判定：朝另一端移动至少 10 DIP（含正好中点）才请求切换，否则回到原位，不触发回调。未触发拖动的点击仍按原规则切换。拖动预览不做补间；松手后以实际受控值为准回位，启用减少动效时直接落位。
 
 ## 已知偏差
 
@@ -119,7 +119,7 @@ fluent_toggle_switch_with_content(
 
 ## 验证
 
-[独立 ToggleSwitch 探针](../../scripts/windows/smoke_toggle_switch_specimen.py)覆盖：两态开关的 UI Automation 树（Button 角色、Toggle 状态、隐藏的 On/Off 内容）、关态填充与圆点颜色、真实指针下的悬停与按压、圆点内移后展开的分帧证据、拖动实时跟随、中点提交、不足回弹、两端限位与越界折返、失去捕获后取消、拖动后的 UI Automation Toggle、83 ms 轨道淡入与 167 ms 滑块滑动的分帧证据、Space 松开时提交、开启时右侧 32 DIP 指示环出现并持续旋转、关闭时消失、减少动效时直接落位，以及深色与高对比度的配色。四张截图（浅色、深色、高对比度、减少动效）落在 `target/probe/toggle-switch/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
+[独立 ToggleSwitch 探针](../../scripts/windows/smoke_toggle_switch_specimen.py)覆盖：两态开关的 UI Automation 树（Button 角色、Toggle 状态、隐藏的 On/Off 内容）、关态填充与圆点颜色、已开启后禁用的轨道与描边、真实指针下的悬停与按压、圆点内移后展开的分帧证据、拖动实时跟随、中点提交、不足回弹、两端限位与越界折返、失去捕获后取消、拖动后的 UI Automation Toggle、83 ms 轨道淡入与 167 ms 滑块滑动的分帧证据、Space 松开时提交、开启时右侧 32 DIP 指示环出现并持续旋转、关闭时消失、减少动效时直接落位，以及深色与高对比度的配色。加 `--touch` 可在 Windows 桌面注入触摸，检查开关横向提交与纵向滚动让行。四张截图（浅色、深色、高对比度、减少动效）落在 `target/probe/toggle-switch/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
 
 ## 用法
 
