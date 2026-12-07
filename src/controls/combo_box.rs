@@ -10,7 +10,7 @@ use nsh_base::{SelectEntry, SelectEvent, SelectItem, SelectValue};
 use nsh_core::element::ImageSrc;
 use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::*;
-use nsh_core::{ClipInset, KeyCapture, KeyEvent};
+use nsh_core::{ClipInset, KeyCapture, KeyEvent, MouseEvent};
 
 use crate::theme::{FluentTheme, Palette};
 
@@ -28,6 +28,9 @@ const CHEVRON_SIZE: f32 = 12.0;
 /// `ComboBoxItemPillWidth` and `ComboBoxItemPillHeight`.
 const PILL_WIDTH: f32 = 3.0;
 const PILL_HEIGHT: f32 = 16.0;
+/// `ComboBoxItemPillMinScale` and `ComboBoxItemScaleAnimationDuration`.
+const PRESSED_PILL_SCALE: f32 = 0.625;
+const PILL_PRESS_MS: f32 = 167.0;
 /// WinUI's `MaxDropDownHeight`, used as the limit for the scrollable rows only.
 const MAX_ROWS_HEIGHT: f32 = 504.0;
 /// The row's outer gap (`ComboBoxItem`'s `Margin="5,2,5,2"` top and bottom).
@@ -38,8 +41,12 @@ const ROW_PITCH: f32 = TRIGGER_HEIGHT + 2.0 * ROW_MARGIN_Y;
 const DROPDOWN_PAD_Y: f32 = 4.0;
 /// The first row's centre below the popup's inner border.
 const ROW_CENTRE: f32 = DROPDOWN_PAD_Y + ROW_MARGIN_Y + TRIGGER_HEIGHT / 2.0;
-/// The popup border between the list's frame and its content.
+/// `ComboBoxDropdownBorderThickness`, on all four sides.
 const DROPDOWN_BORDER: f32 = 1.0;
+/// `SurfaceStrokeColorFlyoutBrush` (#0F000000 / #33000000) over the standard
+/// window base (#F3F3F3 / #202020). WinUI's `InnerBorderEdge` leaves the
+/// popup fill out of that blend, while NSH paints its border over its fill.
+const DROPDOWN_STROKE: AdaptiveColor = AdaptiveColor::rgb(0xe5e5e5, 0x1a1a1a);
 const DROPDOWN_FRAME_HEIGHT: f32 = 2.0 * (DROPDOWN_BORDER + DROPDOWN_PAD_Y);
 const DROPDOWN_MARGIN: f32 = 8.0;
 
@@ -176,15 +183,16 @@ impl SplitMotion {
     }
 }
 
-/// How a ComboBox looks: the field's states, the list's rows.
-struct Look {
-    item_class: String,
-    pill_class: SharedString,
+/// Row styles for real hover, with optional projected focus for the active row.
+struct RowLook {
+    row: SharedString,
+    pill: SharedString,
 }
 
-impl Look {
-    fn new(palette: Palette) -> Self {
-        // The native list projects its highlighted row into `focus:`.
+impl RowLook {
+    fn new(palette: Palette, project_focus: bool) -> Self {
+        use std::fmt::Write as _;
+
         let highlight = if palette.high_contrast {
             palette.action
         } else {
@@ -195,38 +203,40 @@ impl Look {
         } else {
             palette.ink
         };
-        let item_class = format!(
-            "group relative mx-[5px] my-[2px] min-h-[32px] rounded-[3px] text-[14px] \
-             text-[{}] hover:bg-[{}] selected:bg-[{}] focus:bg-[{}]! focus:text-[{}]! active:bg-[{}] \
-             dark:text-[{}] dark:hover:bg-[{}] dark:selected:bg-[{}] dark:focus:bg-[{}]! \
-             dark:focus:text-[{}]! dark:active:bg-[{}] disabled:text-[{}] dark:disabled:text-[{}]",
-            palette.ink.light.to_hex(),
+        let mut row = format!(
+            "group-selected:bg-[{}] dark:group-selected:bg-[{}] \
+             group-active:bg-[{}] dark:group-active:bg-[{}]",
             palette.subtle_fill_hover.light.to_hex(),
-            palette.subtle_fill_hover.light.to_hex(),
-            highlight.light.to_hex(),
-            highlight_text.light.to_hex(),
+            palette.subtle_fill_hover.dark.to_hex(),
             palette.subtle_fill_pressed.light.to_hex(),
-            palette.ink.dark.to_hex(),
-            palette.subtle_fill_hover.dark.to_hex(),
-            palette.subtle_fill_hover.dark.to_hex(),
-            highlight.dark.to_hex(),
-            highlight_text.dark.to_hex(),
             palette.subtle_fill_pressed.dark.to_hex(),
-            palette.disabled_text.light.to_hex(),
-            palette.disabled_text.dark.to_hex(),
         );
-        let pill_class = if palette.high_contrast {
-            format!(
-               "opacity-0 group-selected:opacity-100 group-focus:bg-[{}]! dark:group-focus:bg-[{}]!",
-               palette.action_text.light.to_hex(),
-               palette.action_text.dark.to_hex(),
-            ).into()
-        } else {
-            "opacity-0 group-selected:opacity-100".into()
-        };
+        let mut pill = String::from("opacity-0 group-selected:opacity-100");
+        for state in ["hover", "focus"]
+            .into_iter()
+            .take(if project_focus { 2 } else { 1 })
+        {
+            let _ = write!(
+                row,
+                " group-{state}:bg-[{}]! dark:group-{state}:bg-[{}]! \
+                 group-{state}:text-[{}]! dark:group-{state}:text-[{}]!",
+                highlight.light.to_hex(),
+                highlight.dark.to_hex(),
+                highlight_text.light.to_hex(),
+                highlight_text.dark.to_hex(),
+            );
+            if palette.high_contrast {
+                let _ = write!(
+                    pill,
+                    " group-{state}:bg-[{}]! dark:group-{state}:bg-[{}]!",
+                    palette.action_text.light.to_hex(),
+                    palette.action_text.dark.to_hex(),
+                );
+            }
+        }
         Self {
-            item_class,
-            pill_class,
+            row: row.into(),
+            pill: pill.into(),
         }
     }
 }
@@ -244,7 +254,12 @@ pub fn fluent_combo_box(
 ) -> impl IntoElement {
     let theme = FluentTheme::current();
     let p = theme.palette;
-    let look = Look::new(p);
+    let pointer_look = RowLook::new(p, false);
+    let keyboard_look = RowLook::new(p, true);
+    // NSH keeps the row last picked by pointer movement active after it
+    // leaves. Only that row must use real hover instead of projected focus.
+    let pointer_row = signal(None::<u32>);
+    let last_pointer = stored(None);
     let items = items.into();
     let value = value.into();
     let disabled = disabled.into();
@@ -289,6 +304,8 @@ pub fn fluent_combo_box(
             motion.play(split, !p.high_contrast);
         } else {
             motion.cancel();
+            pointer_row.set(None);
+            last_pointer.replace(None);
         }
         open.set(next);
     };
@@ -302,8 +319,6 @@ pub fn fluent_combo_box(
             motion.finish();
         }
     });
-    let pill_class = look.pill_class;
-
     let field = nsh_base::select()
         .items(items)
         .value(move || SelectValue::from(value.get()))
@@ -319,7 +334,11 @@ pub fn fluent_combo_box(
         .popup_style(move |s| {
             s.bg(p.surface)
                 .border(px(DROPDOWN_BORDER))
-                .border_color(p.flyout_edge())
+                .border_color(if p.high_contrast {
+                    p.flyout_edge()
+                } else {
+                    DROPDOWN_STROKE
+                })
                 .rounded(px(DROPDOWN_RADIUS))
                 .px(px(0.0))
                 .py(px(DROPDOWN_PAD_Y))
@@ -338,8 +357,27 @@ pub fn fluent_combo_box(
         // Keep full rows within the viewport; the decorative inset above
         // must not become scroll overflow when the rows themselves fit.
         .list_style(|s| s.style_with(|s| s.max_h(px(rows_height()))))
-        .item_class(look.item_class)
+        .item_class(format!(
+            "group relative mx-[5px] my-[2px] min-h-[32px] text-[14px] \
+             text-[{}] dark:text-[{}] disabled:text-[{}] dark:disabled:text-[{}]",
+            p.ink.light.to_hex(),
+            p.ink.dark.to_hex(),
+            p.disabled_text.light.to_hex(),
+            p.disabled_text.dark.to_hex(),
+        ))
         .render_item(move |entry: &SelectEntry| {
+            let index = entry.index;
+            let item_disabled = entry.disabled;
+            let choice = entry.value.clone();
+            let selected = computed(move || {
+                !item_disabled && !disabled.get() && value.with(|v| v.as_ref() == Some(&choice))
+            });
+            let pill_pressed = signal(false);
+            let by_pointer = computed(move || pointer_row.get() == Some(index));
+            let (pointer_fill, keyboard_fill) =
+                (pointer_look.row.clone(), keyboard_look.row.clone());
+            let (pointer_pill, keyboard_pill) =
+                (pointer_look.pill.clone(), keyboard_look.pill.clone());
             view()
                 .relative()
                 .flex()
@@ -347,8 +385,25 @@ pub fn fluent_combo_box(
                 .items_center()
                 .h(px(TRIGGER_HEIGHT))
                 .w_full()
+                .rounded(px(3.0))
                 .pl(px(11.0))
                 .pr(px(11.0))
+                .app_class(move || {
+                    Some(if by_pointer.get() {
+                        pointer_fill.clone()
+                    } else {
+                        keyboard_fill.clone()
+                    })
+                })
+                .on_mouse_move(move |event: &MouseEvent| {
+                    if event.pressed_button.is_none()
+                        && last_pointer.replace(Some(event.page_position))
+                            != Some(event.page_position)
+                        && !item_disabled
+                    {
+                        pointer_row.set(Some(index));
+                    }
+                })
                 .child(
                     view()
                         .absolute()
@@ -357,11 +412,57 @@ pub fn fluent_combo_box(
                         .w(px(PILL_WIDTH))
                         .h(px(PILL_HEIGHT))
                         .rounded(px(1.5))
+                        .origin_center()
+                        .scale_y(move || {
+                            if selected.get() && pill_pressed.get() {
+                                PRESSED_PILL_SCALE
+                            } else {
+                                1.0
+                            }
+                        })
+                        .transition_transform()
+                        .duration(move || {
+                            if theme.reduced_motion() {
+                                0.0
+                            } else {
+                                PILL_PRESS_MS
+                            }
+                        })
+                        .ease_bezier(0.0, 0.0, 0.0, 1.0)
                         .bg(p.action)
-                        .app_class(pill_class.clone())
+                        .app_class(move || {
+                            Some(if by_pointer.get() {
+                                pointer_pill.clone()
+                            } else {
+                                keyboard_pill.clone()
+                            })
+                        })
                         .accessibility_elements_hidden(true),
                 )
                 .child(text(entry.title.clone()).truncate())
+                // NSH commits rows on desktop pointer-down. The selected
+                // row can close on release since its value is already set.
+                .child(
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .pointer_events(move || {
+                            if is_desktop() && selected.get() {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            }
+                        })
+                        .accessibility_elements_hidden(true)
+                        .on_press_down(move || pill_pressed.set(true))
+                        .on_mouse_leave(move |_: &MouseEvent| pill_pressed.set(false))
+                        .on_press_up(move || pill_pressed.set(false))
+                        .on_press(move || {
+                            if selected.get_untracked() {
+                                change_open(false);
+                            }
+                        }),
+                )
         })
         .on_change(move |choice: &Option<SharedString>| {
             if !disabled.get_untracked()
@@ -387,6 +488,20 @@ pub fn fluent_combo_box(
                         && event.modifiers.alt
                     {
                         change_open(!open.get_untracked());
+                    }
+                })
+                .on_key_up(move |event: &KeyEvent| {
+                    // NSH handles navigation before raw key-down listeners.
+                    // Release also covers navigation landing on the same row.
+                    let key = event.key.as_str();
+                    if open.get_untracked()
+                        && event.modifiers == Modifiers::default()
+                        && (matches!(
+                            key,
+                            "ArrowUp" | "ArrowDown" | "Home" | "End" | "PageUp" | "PageDown"
+                        ) || matches!(key.as_bytes(), [key] if key.is_ascii_alphanumeric()))
+                    {
+                        pointer_row.set(None);
                     }
                 })
                 .relative()
