@@ -701,6 +701,37 @@ WinUI Gallery 3.0.4.0 在 Windows 150% DPI 实录：文字随面板下滑，菜�
 
 格式、workspace Clippy（`--all-targets -- -D warnings`）、28 项库测试、库 Rustdoc（`-D warnings`）和 Git 差异检查通过。Gallery 仅做编译检查，未构建二进制或启动。截图见[浅色](../target/windows-checkbox-review/light.png)、[深色](../target/windows-checkbox-review/dark.png)、[高对比度预览](../target/windows-checkbox-review/contrast.png)与[减少动效](../target/windows-checkbox-review/reduced-motion.png)。
 
+### 2026-12-06 ComboBox
+
+对照官方 [ComboBox 主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/ComboBox/ComboBox_themeresources.xaml)与本机 Windows App SDK 1.8 的 `Themes/generic.xaml`（`DefaultComboBoxStyle` 34551、`DefaultComboBoxItemStyle` 34849）。独立样张 `showcase/src/bin/combo_box.rs`（720 × 900，150% DPI），探针 [smoke_combo_box_specimen.py](../scripts/windows/smoke_combo_box_specimen.py)，截图在 `target/windows-combo-box-specimen/`。
+
+- **几何**。UIA 里字段 300 × 48 物理像素，即 200 × 32 DIP（`ComboBoxMinHeight`）；右侧箭头列 38 DIP、箭头 12 DIP，行高 32 DIP、行外边距 5/2、内边距 11/5/11/7，弹层圆角 8 DIP（`OverlayCornerRadius`）。
+- **交互**。三个字段在 UIA 里都是 `ControlType.ComboBox`，名称取 `header`，字段内 Text 依次显示 `Blue`、`Calibri`、`11`。指针点开 Colors 后列表出现 Green/Yellow 等四项，点 Green 后字段与 100 × 30 色块同时变绿（取色与 `(0,128,0)` 相差 ≤ 6）；键盘从字段按 Down 打开、再按 Down 高亮 Red、Enter 取值，字段显示 Red；Font 选 Arial、Font Size 选 36 均回写；Esc 关闭列表且值保持 Red。UIA 未暴露 ValuePattern，探针以字段内 Text 作为读屏所见值。
+- **颜色**。字段静止 `ControlFillColorDefault`、悬停 `Secondary`、按下 `Tertiary`，行选中与悬停 `SubtleFillColorSecondary`、按下 `Tertiary`，选中 Pill 用强调色，箭头 `TextFillColorSecondary`；这些令牌到像素的合成与按钮/复选框文档的公式一致。深色下字段 #2C2C2C 附近、弹层略亮 1 级，Pill 与文字保持对比；高对比度预览里字段四边与箭头为 ButtonText 白、Pill 取高亮色。修复记录：高对比度初版只有一条灰底边，改为 `p.ink` 后四边闭合。
+- **动画**。参考 [WinUI SplitOpenThemeAnimation](https://github.com/microsoft/microsoft-ui-xaml/blob/main/dxaml/xcp/dxaml/lib/ThemeAnimations.cpp#L653-L683)，从所选行周围已有高度、不透明的可见带开始，250 ms 内让上下裁剪边同速外移；桌面收起不播动画，减少动效时跳过入场裁剪。行按下 Pill 167 ms 缩到 0.625；颜色切换即时。
+- **回归**。`cargo fmt --all --check`、workspace Clippy（`--all-targets -- -D warnings`）、`cargo test --workspace`、`cargo doc -p fluent-nsh --no-deps`（`RUSTDOCFLAGS=-D warnings`）、`cargo build --workspace --bins` 均通过；`cargo deny --offline check` 报 advisories/bans/licenses/sources 全 ok。在线 `cargo deny check` 因本机无法连接 github.com 取 advisory-db 而失败，与代码无关。
+- **边界**。未构建或启动工程 Gallery（只做编译检查，遵循“不跑 gallery”的约定）；未实现可编辑（`IsEditable`）变体，Gallery 第三例在样张里改为选择式并在文档记录；弹层不按窗口剩余空间收缩，窗口过矮时会伸出窗外；展开位置在选中行靠近窗口顶边时被 NSH 夹到窗口顶（WinUI 会滚动列表内容保持选中行对齐）；未复验真实系统高对比度与动画开关、其它 DPI、macOS。
+- **展开位置**。按 WinUI `ComboBox::ArrangePopup`/`GetNonPannablePopupLayout` 实现：弹层位置 = 字段顶 − 6 DIP − 36 DIP × 选中行号，选中行压在字段上。150% DPI 实测（临时 UIA 探针）：Colors 字段顶 551 px，Blue 行顶 552；选 Yellow 后列表顶 381、Yellow 行顶 552；Font 选 Calibri 时字段顶 733、Calibri 行顶 735。Font Size 的 14 项列表：11 行推出索引 2.98、24 行 8.98，48 与 72 被窗口顶边夹住（推出索引同为 9.96）——NSH 把弹层夹在窗口内，WinUI 则滚动列表内容保持选中行对齐，已记入组件文档与下方边界。
+- **动效复验**（基线 `7a374b0`，未提交改动）。以生产时长录取 Font 样例的 [展开中间帧](../target/windows-combo-box-specimen/animation-open-frames.png)：按 Calibri 行中心取样，早期帧的上下边界各距中心约 84 物理像素，之后上边先到达弹层边缘，行位置不动。`Esc` 后首张有效采样从约 30 ms 开始，已无弹层像素，后续帧无残留。Rust 几何测试覆盖居中/偏心初始高度、上下等距与滚动视口估算。
+- **本轮检查范围**。最终格式、工作区 Clippy、ComboBox 定向单测、独立样张构建及 Windows 原生探针均通过。工作区测试在增加空列表/分组保护前通过，最终复跑等待共享 Cargo 产物锁后取消；工作区 rustdoc 在记录到 Gallery 后无进一步输出，已取消；未完成全量二进制构建。在线 `cargo deny` 无法连接 GitHub，离线复验通过（RustSec 缓存 `7720381`，2026-12-05；未在线复核撤回状态）。
+- **截图**。[浅色静止](../target/windows-combo-box-specimen/light.png) · [浅色展开](../target/windows-combo-box-specimen/light-open.png) · [深色展开](../target/windows-combo-box-specimen/dark.png) · [高对比度预览](../target/windows-combo-box-specimen/high-contrast.png) · [减少动效](../target/windows-combo-box-specimen/reduced-motion.png)
+
+#### 展开时长与阴影复验
+
+同一基线 `7a374b0` 加未提交 ComboBox 改动，Windows 150% DPI。按 [WinUI 源码时长](https://github.com/microsoft/microsoft-ui-xaml/blob/main/dxaml/xcp/dxaml/lib/SplitOpenThemeAnimation_Partial.h#L16-L17)保留 250 ms，移除阴影留白对裁剪终点的影响；展开完成帧才应用阴影。Rust 定向测试覆盖居中和偏心选项在 249 ms 仍未到真实边界、250 ms 解除裁剪。
+
+[Font 展开取帧](../target/windows-combo-box-specimen/animation-shadow-frames.png)使用未放慢的独立样张：拍摄区间 26–53 ms、195–218 ms 分别匹配 124/246、245/246 个展开后的列表像素，两个区间都没有采到阴影（0/352）；301–319 ms 列表和阴影采样点全部匹配稳定帧。入场中途按 Esc 无残留，立即重开重新裁剪、无阴影闪现；开启样张的减少动效后直接显示完整弹层和阴影。拍摄区间是 `PrintWindow` 调用的开始与结束，不等同于精确的显示帧时间。
+
+本次格式、工作区 Clippy（`--all-targets -- -D warnings`）、工作区测试、库 Rustdoc、独立 `combo_box` 二进制构建、Git 差异检查与 Windows 独立探针通过。工作区 Rustdoc 在输出 Gallery 后停滞、已取消；未构建或启动 Gallery 二进制。依赖审核使用离线 RustSec 快照 `7720381`（2026-12-05）并通过，未在线核对撤回状态。
+
+#### 阴影淡入复验
+
+展开仍为 250 ms，阴影改为展开后单独淡入 160 ms。[独立样张取帧](../target/windows-combo-box-specimen/animation-shadow-fade-frames.png)在 195–225 ms 仍未采到阴影；325–351 ms 与 365–392 ms 时列表采样点已全部与稳定帧相同，阴影区域相对于稳定帧分别达到 17.9% 与 67.8% 的变暗幅度；470–487 ms 达到完整阴影。淡入中按 Esc 仍立即移除弹层，重开时没有残留阴影；减少动效直接显示完整阴影。独立 Windows 探针四种外观及工作区测试、Clippy 通过，未启动 Gallery。
+
+#### Font Size 多余滚动条复验
+
+Windows 150% DPI，720 × 900 DIP 独立样张。原先十四行已经占满 504 DIP 行视口，上下留白仍被计为可滚动内容；滚轮让首行移位并显示滚动条，[修复前截图](../target/windows-combo-box-specimen/size-scrollbar-wheel-baseline.png)。将留白移到弹层外框上之后，字号列表的首尾行位置不因滚轮移动，选中行仍与字段对齐，[修复后截图](../target/windows-combo-box-specimen/size-after-wheel.png)。新增原生回归断言在旧二进制上失败、在新二进制上通过。长列表仍受相同行视口高度限制，保留 NSH 滚动。[阴影淡入复验](../target/windows-combo-box-specimen/animation-shadow-fade-after-scroll-fix.png)仍能采到展开无阴影、渐入与完整阴影。格式、工作区 Clippy、工作区测试、库 Rustdoc、独立样张构建和探针通过；依赖审核使用同一离线 RustSec 快照。未构建或启动 Gallery 二进制。
+
 ### 2026-12-06 RadioButton
 
 #### 问题与结果

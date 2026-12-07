@@ -13,6 +13,7 @@ use nsh_core::{
 };
 
 mod checkbox;
+mod combo_box;
 mod drop_down_chevron;
 mod radio;
 mod radio_group_layout;
@@ -22,6 +23,7 @@ mod toggle_switch;
 
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
+pub use self::combo_box::fluent_combo_box;
 use self::drop_down_chevron::ChevronMotion;
 pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,

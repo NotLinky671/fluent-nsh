@@ -1,7 +1,7 @@
 //! Gallery routes and component samples.
 
 use fluent_nsh::{
-    controls::{ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox},
+    controls::{ButtonAppearance, CheckboxState, fluent_button, fluent_checkbox, fluent_combo_box},
     theme::{Appearance, Palette},
     window::{
         FluentWindowOptions, TITLE_BAR_HEIGHT, WindowBackdrop, WindowBackdropController,
@@ -82,13 +82,17 @@ fn sample_cards(page: Signal<Page>, p: Palette, dialog_trigger: View) -> View {
                     checks(p),
                 )),
         )
-        .child(row(&[RadioGroup]).child(demo(
-            page,
-            RadioGroup,
-            "One choice in a set",
-            p,
-            radios(p),
-        )))
+        .child(
+            row(&[ComboBox, RadioGroup])
+                .child(demo(
+                    page,
+                    ComboBox,
+                    "One chosen item from a closed list",
+                    p,
+                    combo_boxes(),
+                ))
+                .child(demo(page, RadioGroup, "One choice in a set", p, radios(p))),
+        )
         .child(
             row(&[Dialog, TextInput])
                 .child(demo(
@@ -238,6 +242,23 @@ fn selection_state(a: CheckboxState, b: CheckboxState) -> CheckboxState {
         (false, false) => CheckboxState::Unchecked,
         _ => CheckboxState::Mixed,
     }
+}
+
+fn combo_boxes() -> impl IntoElement {
+    let chosen = signal(Some(SharedString::from("Blue")));
+    let colours = ["Blue", "Green", "Red", "Yellow"];
+    let items: Vec<nsh_base::SelectItem> = colours
+        .iter()
+        .map(|name| nsh_base::SelectItem::new(*name, *name))
+        .collect();
+    view().w(px(200.0)).child(fluent_combo_box(
+        "Colors",
+        "Pick a color",
+        items,
+        chosen,
+        false,
+        move |choice| chosen.set(Some(choice)),
+    ))
 }
 
 fn checks(p: Palette) -> impl IntoElement {
