@@ -13,6 +13,7 @@ use fluent_nsh::{
 };
 use fluent_nsh_showcase::{specimen, specimen_theme};
 use nsh_core::element::ImageSrc;
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 const CATS: [&str; 97] = [
@@ -262,7 +263,6 @@ fn basic_sample(palette: Palette) -> impl IntoElement {
 fn search_sample(palette: Palette) -> impl IntoElement {
     let query_text = signal(String::new());
     let suggestions = signal(Vec::new());
-    let pending = signal(None::<usize>);
     let details = signal(None::<usize>);
     view()
         .flex_col()
@@ -275,11 +275,8 @@ fn search_sample(palette: Palette) -> impl IntoElement {
                 disabled: false.into(),
                 ..AutoSuggestBoxOptions::new("", "Type a control name")
             },
-            move |query| {
-                suggestions.set(control_suggestions(&query));
-                pending.set(None);
-            },
-            move |item| pending.set(control_index(&item)),
+            move |query| suggestions.set(control_suggestions(&query)),
+            |_| {},
             move |submission: AutoSuggestSubmission| {
                 let title = submission.chosen.clone().unwrap_or(submission.text);
                 if title.is_empty() {
@@ -342,6 +339,56 @@ fn search_sample(palette: Palette) -> impl IntoElement {
         ))
 }
 
+fn suggestion_update_fixture() -> impl IntoElement {
+    let query_text = signal(String::new());
+    let suggestions = signal(Vec::new());
+    let disabled = signal(false);
+    let submitted = signal(String::new());
+    let disabled_beta = || AutoSuggestItem::new("Beta").disabled(true);
+
+    // Change the caller's data without moving focus out of the input.
+    effect(move || {
+        let options = KeyOptions {
+            when: When::Always,
+            ..Default::default()
+        };
+        on_key_with("f2", options, move |_| {
+            suggestions.set(vec![disabled_beta(), AutoSuggestItem::new("Alpha")]);
+        });
+        on_key_with("f3", options, move |_| {
+            suggestions.set(vec![disabled_beta()])
+        });
+        on_key_with("f4", options, move |_| {
+            let mut beta = AutoSuggestItem::new("Beta").with_description("Updated details");
+            beta.icon = glyph("search", 20);
+            suggestions.set(vec![beta]);
+        });
+        on_key_with("f5", options, move |_| disabled.set(true));
+    });
+
+    view()
+        .flex_col()
+        .gap(px(8.0))
+        .child(view().w(px(300.0)).child(fluent_auto_suggest_box(
+            query_text,
+            suggestions,
+            AutoSuggestBoxOptions {
+                disabled: disabled.into(),
+                query_icon: glyph("search", 12),
+                ..AutoSuggestBoxOptions::new("", "Suggestion updates")
+            },
+            move |_| suggestions.set(vec![AutoSuggestItem::new("Alpha"), disabled_beta()]),
+            |_| {},
+            move |submission| {
+                submitted.set(match submission.chosen {
+                    Some(chosen) => format!("Chosen {chosen}"),
+                    None => format!("Query {}", submission.text),
+                });
+            },
+        )))
+        .child(text(move || submitted.get()))
+}
+
 fn section(header: &'static str, body: impl IntoElement) -> impl IntoElement {
     view()
         .flex_col()
@@ -364,6 +411,9 @@ fn AutoSuggestBoxSpecimen() -> impl IntoElement {
         theme,
         || {
             let palette = FluentTheme::current().palette();
+            if std::env::args_os().any(|arg| arg == "--verify-suggestion-updates") {
+                return specimen(suggestion_update_fixture()).into_element();
+            }
             specimen(
                 view()
                     .flex_col()
@@ -392,6 +442,7 @@ fn AutoSuggestBoxSpecimen() -> impl IntoElement {
                         search_sample(palette),
                     )),
             )
+            .into_element()
         },
     )
 }

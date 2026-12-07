@@ -27,7 +27,7 @@ fluent_auto_suggest_box(
 | `options` | `AutoSuggestBoxOptions` | `header`（字段上方的标题，也是可访问名称；空字符串表示不显示标题）、`placeholder`（空文本时的提示文字，`header` 为空时同时作为可访问名称）、`query_icon`（`None` 时不显示查询按钮）与 `disabled`。 |
 | `on_text_change` | `impl Fn(SharedString) + 'static` | 用户编辑文本时回调，载荷是新文本；调用方在这里重新计算 `suggestions`。 |
 | `on_suggestion_chosen` | `impl Fn(SharedString) + 'static` | 高亮或选中建议时回调，载荷是建议的 `text`。 |
-| `on_query_submitted` | `impl Fn(AutoSuggestSubmission) + 'static` | 按 Enter（有高亮项时 `chosen` 为该建议）或点查询按钮（`chosen` 为 `None`）时回调；文本取当前输入。 |
+| `on_query_submitted` | `impl Fn(AutoSuggestSubmission) + 'static` | 按 Enter、点查询按钮或激活建议时回调。点击建议或用 Enter 确认高亮建议时，`chosen` 为该建议。直接提交当前输入时，`chosen` 为 `None`。 |
 
 返回不透明元素：标题行在字段上方（14 DIP、20 DIP 行高、间距 8），字段宽度由容器决定，最小 64 DIP。
 
@@ -40,7 +40,7 @@ AutoSuggestItem::new("Birman")
     .disabled(true)
 ```
 
-`text` 是显示文本，也是 `each` 的键与回调载荷；`description` 是第二行小字，存在时行高从 32 DIP 变为 44 DIP；`icon` 是 20 DIP 的前置图标；`disabled` 的行不可高亮、不可点击。示例用 `disabled(true)` 表示 WinUI 的 `"No results found"` 条目。
+`text` 是显示文本与回调载荷。渲染行按文本及同名项的出现顺序区分；`description` 是第二行小字，存在时行高从 32 DIP 变为 44 DIP；`icon` 是 20 DIP 的前置图标；`disabled` 的行不可高亮、不可点击。示例用 `disabled(true)` 表示 WinUI 的 `"No results found"` 条目。
 
 ### `AutoSuggestSubmission`
 
@@ -54,7 +54,7 @@ AutoSuggestItem::new("Birman")
 | 字段最小宽度 | 64 DIP | `TextControlThemeMinWidth`。 |
 | 字段圆角 | 4 DIP | `ControlCornerRadius`。 |
 | 字段边框 | 1 DIP：顶／左右 `CONTROL_EDGE`，底 `CONTROL_EDGE_STRONG` | `TextControlBorderThemeThickness=1`；`TextControlElevationBorderBrush` 的渐变让底边比其它三边深。 |
-| 字段内边距 | 左 10 DIP，右 = 32 × 按钮数 + 4 DIP | 模板 `TextControlThemePadding=10,5,6,6` 的左值与按钮列宽；右侧留白避免文字压住按钮。 |
+| 字段内边距 | 左 10 DIP，右预留清除按钮 32 DIP 和外侧 4 DIP。有查询按钮时再预留 34 DIP | 模板 `TextControlThemePadding=10,5,6,6` 的左值、按钮列宽及查询按钮的 2 DIP 左外边距。 |
 | 正文 | 14 DIP，常规 `ink`，占位 `muted`，禁用 `disabled_text` | `ControlContentThemeFontSize`。 |
 | 建议列表宽度 | 与字段等宽 | 模板 `ListView` 随 `Popup` 伸展到字段宽度。 |
 | 建议列表位置 | 紧贴字段下方（0 DIP），距窗口安全区 8 DIP | 模板把 `Popup` 对齐到 TextBox 的 `ContentElement` 底边；空间不足时 NSH 自动翻到上方并限制在窗口内。 |
@@ -69,8 +69,8 @@ AutoSuggestItem::new("Birman")
 | 行内边距 | 左右 12 DIP | 模板 `AutoSuggestListPadding` 与列表项内边距。 |
 | 行圆角 | 3 DIP | 列表项 `CornerRadius`。 |
 | 选中 Pill | 3 × 16 DIP，圆角 1.5，左 1、上 8 | 与 ComboBox 的选中条一致，用于标出键盘高亮；出现和消失时纵向缩放 167 ms，按住该行时缩到 0.625 倍高（10 DIP），宽度不变。 |
-| 查询按钮 | 32 × 28 DIP，距右 4 DIP，图标 12 DIP | `AutoSuggestBoxQueryButtonPadding`、`AutoSuggestBoxInnerButtonMargin="1,3"` 与 `AutoSuggestBoxIconFontSize`。 |
-| 清空按钮 | 32 × 32 DIP，查询按钮左侧 | 模板 `DeleteButton` 宽 32，`Margin="0,4"`。 |
+| 查询按钮 | 命中区域 32 × 28 DIP，距字段右边 4 DIP，图标 12 DIP。悬停和按下的底板左右各内缩 1 DIP、上下各内缩 3 DIP，圆角 4 DIP | `QueryButton` 的左外边距为 2 DIP，底板取 `AutoSuggestBoxInnerButtonMargin="1,3"`。 |
+| 清空按钮 | 命中区域 32 × 32 DIP，位于查询按钮左侧，无查询按钮时距字段右边 4 DIP。底板上下各内缩 4 DIP，圆角 4 DIP | `DeleteButton` 宽 32 DIP，底板取 `AutoSuggestBoxDeleteButtonMargin="0,4"`。 |
 | 聚焦底边 | 2 DIP，颜色 `focus` | `TextControlBorderThemeThicknessFocused=1,1,1,2`，`TextControlBorderBrushFocused` 是强调色渐变。 |
 
 ## 状态矩阵
@@ -83,7 +83,7 @@ AutoSuggestItem::new("Birman")
 | 悬停 | 字段不变 | 指针所在行 `subtle_fill_hover` |
 | 焦点 | `surface`，左右与顶边不变，底边 2 DIP `focus` | 键盘高亮行 `subtle_fill_hover` + 强调色 Pill |
 | 按下 | 字段不变 | 行 `subtle_fill_pressed`（由 NSH 的 hover/press 链叠加）；已高亮行的 Pill 纵向缩到 0.625 |
-| 禁用 | `control_fill_disabled`，文字 `disabled_text`，四边 `CONTROL_EDGE`，按钮不响应 | 行仍可显示但不可高亮、不可点击 |
+| 禁用 | `control_fill_disabled`，文字 `disabled_text`，四边 `CONTROL_EDGE`，按钮不响应 | 控件禁用时收起列表。单独禁用的建议行仍可显示，且不可高亮或点击。 |
 | 高对比度 | 四边 `ink`，底边聚焦时 2 DIP | 高亮行使用主题前景/背景 |
 
 摘要：字段只切换边框颜色与填充；建议行的悬停与键盘高亮共用 `subtle_fill_hover`，选中条只在高亮时完全展开，高亮移走时缩回，按住已高亮的行时缩到 0.625，与 ComboBox 的按压参数一致。
@@ -92,7 +92,7 @@ AutoSuggestItem::new("Birman")
 
 | 状态 | 顶边 | 底边 | 左右 | 按钮 |
 | --- | --- | --- | --- | --- |
-| 静止 / 悬停 | `CONTROL_EDGE` | `CONTROL_EDGE_STRONG`，1 DIP | `CONTROL_EDGE` | 图标 `muted`，悬停 `subtle_fill_hover` |
+| 静止 / 悬停 | `CONTROL_EDGE` | `CONTROL_EDGE_STRONG`，1 DIP | `CONTROL_EDGE` | 图标 `muted`，底板静止透明、悬停 `subtle_fill_hover`、按下 `subtle_fill_pressed` |
 | 焦点 | `CONTROL_EDGE` | `focus`，2 DIP | `CONTROL_EDGE` | 同上 |
 | 禁用 | `CONTROL_EDGE` | `CONTROL_EDGE` | `CONTROL_EDGE` | `disabled_text`，不响应 |
 | 高对比度 | `ink` | `ink`（聚焦 2 DIP） | `ink` | 主题前景色 |
@@ -111,8 +111,9 @@ AutoSuggestItem::new("Birman")
 - `Tab` 聚焦字段；字段本身是文本框，读屏名称为 `header`（为空时用 `placeholder`）。
 - 输入文本后列表自动展开（由调用方在 `on_text_change` 中提供非空建议）。`Down`/`Up` 在列表关闭时先展开，然后高亮第一条/最后一条可用的建议；继续按方向键在可用建议间循环，跳过 `disabled` 行。
 - 高亮建议时会把建议文本写回字段并触发 `on_suggestion_chosen`，与 WinUI 的 `SuggestionChosen` 行为一致。高亮项超出可视区域时，列表会滚动到最近边缘，使当前项保持可见（循环回第一项时同样滚回顶部）。
-- `Enter` 有高亮项时选中它并关闭列表；没有高亮项时触发 `on_query_submitted`（`chosen: None`）并关闭。查询按钮触发同样的提交。
-- `Esc` 关闭列表并清除高亮，文本保留。点击字段和列表之外也会关闭。
+- `Enter` 确认高亮建议，点击建议行确认对应建议。两种方式都会关闭列表并触发 `on_query_submitted`，`chosen` 为确认的建议。没有高亮时按 `Enter`，或点击查询按钮，提交当前文字，`chosen` 为 `None`。
+- 建议重新排序时保留高亮。同名建议按列表中出现的顺序区分。高亮建议被移除或禁用时清除高亮，随后按 `Enter` 提交当前文字。图标、说明及禁用状态随建议更新。
+- `Esc`、点击外部、焦点移到其他控件、控件禁用或建议清空都会收起列表。方向键导航只在输入字段聚焦且可用时生效。
 - 查询按钮与清空按钮的可访问名称分别是 “Submit query” 与 “Clear text”；两者都不进入 Tab 序列，避免与文本编辑争夺焦点。
 - 指针按在已高亮的建议行上时 Pill 纵向缩到 0.625；松开即选择该行，点击外部则关闭。
 - 建议列表是 `List`，行是 `Menuitem`，行上暴露 `selected`（键盘高亮）与 `disabled`。
@@ -131,7 +132,6 @@ AutoSuggestItem::new("Birman")
 - **查询图标是调用方给的 `ImageSrc`**：示例用 `icons::icon_variant("search", 12, Regular, None)`；没有内置的 `QueryIcon` 枚举，也没有 `AnimatedIcon` 的指针/按下状态。
 - **标题是 `&'static str`**：没有单独的 `AutomationProperties.Name` 覆盖，也没有标题模板。
 - **没有触摸/手柄的加大行高**：行高固定 32/44 DIP。
-- **Tab 离开不自动收起**：弹层只在 `Esc`、点击外部、选择建议、提交查询或清空时关闭；用 `Tab` 把焦点移走时弹层仍留在原处。
 
 ## 验证
 

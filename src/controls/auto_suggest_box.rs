@@ -26,6 +26,7 @@ const MIN_WIDTH: f32 = 64.0;
 const FIELD_HEIGHT: f32 = 32.0;
 /// `ControlCornerRadius`.
 const FIELD_RADIUS: f32 = 4.0;
+const FIELD_BORDER: f32 = 1.0;
 /// `OverlayCornerRadius`.
 const FLYOUT_RADIUS: f32 = 8.0;
 /// `AutoSuggestListMaxHeight`.
@@ -34,6 +35,9 @@ const MAX_LIST_HEIGHT: f32 = 374.0;
 const BUTTON_COLUMN: f32 = 32.0;
 /// `AutoSuggestBoxRightButtonMargin`.
 const RIGHT_MARGIN: f32 = 4.0;
+/// The query button's left margin separates it from the clear button column.
+const QUERY_LEFT_MARGIN: f32 = 2.0;
+const HELPER_BUTTON_GROUP: &str = "auto-suggest-helper-button";
 /// The glyph in the query and clear buttons.
 const GLYPH_SIZE: f32 = 12.0;
 /// One row of the suggestion list.
@@ -112,6 +116,42 @@ pub struct AutoSuggestSubmission {
     pub chosen: Option<SharedString>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SuggestionKey {
+    text: SharedString,
+    occurrence: usize,
+}
+
+#[derive(Clone, PartialEq)]
+struct SuggestionRow {
+    key: SuggestionKey,
+    item: AutoSuggestItem,
+}
+
+fn suggestion_rows(items: &[AutoSuggestItem]) -> Vec<SuggestionRow> {
+    let mut occurrences = HashMap::new();
+    items
+        .iter()
+        .map(|item| {
+            let occurrence = occurrences.entry(&item.text).or_insert(0);
+            let key = SuggestionKey {
+                text: item.text.clone(),
+                occurrence: *occurrence,
+            };
+            *occurrence += 1;
+            SuggestionRow {
+                key,
+                item: item.clone(),
+            }
+        })
+        .collect()
+}
+
+fn enabled_index(rows: &[SuggestionRow], key: &SuggestionKey) -> Option<usize> {
+    rows.iter()
+        .position(|row| &row.key == key && !row.item.disabled)
+}
+
 /// An AutoSuggestBox whose suggestions are filtered by the caller.
 ///
 /// `text` is the field's text: the control updates it as the user types and
@@ -119,8 +159,8 @@ pub struct AutoSuggestSubmission {
 /// only (not for the text a chosen suggestion writes), so the caller can
 /// update `suggestions` without a feedback loop. `on_suggestion_chosen` fires
 /// when a row is highlighted with the arrow keys or chosen with a pointer.
-/// `on_query_submitted` fires when the user presses Enter or the query button;
-/// it carries the highlighted suggestion when Enter commits one.
+/// `on_query_submitted` fires on Enter, the query button, or activation of a
+/// suggestion. It carries the suggestion when one was committed.
 pub fn fluent_auto_suggest_box(
     text: Signal<String>,
     suggestions: impl Into<Prop<Vec<AutoSuggestItem>>>,
@@ -137,6 +177,7 @@ pub fn fluent_auto_suggest_box(
         PILL_PRESS_MS
     };
     let suggestions = suggestions.into();
+    let rows = computed(move || suggestions.with(|items| suggestion_rows(items)));
     let AutoSuggestBoxOptions {
         header,
         placeholder,
@@ -144,16 +185,46 @@ pub fn fluent_auto_suggest_box(
         ..
     } = options;
     let disabled = options.disabled;
-    let is_disabled: Rc<dyn Fn() -> bool> = Rc::new(move || disabled.get_untracked());
 
     let open = signal(false);
-    let active = signal(None::<usize>);
-    let pressed_row = signal(None::<SharedString>);
+    let active = signal(None::<SuggestionKey>);
+    let pressed_row = signal(None::<SuggestionKey>);
     let focused = signal(false);
     let anchor = element_ref();
     let field_anchor = element_ref();
-    let row_refs: Stored<HashMap<SharedString, ElementRef>> = stored(HashMap::new());
+    let row_refs: Stored<HashMap<SuggestionKey, ElementRef>> = stored(HashMap::new());
     let field_width = signal(0.0);
+    let close = move || {
+        open.set(false);
+        active.set(None);
+        pressed_row.set(None);
+    };
+
+    effect(move || {
+        if disabled.get() {
+            close();
+        } else if open.get() {
+            rows.with(|rows| {
+                if rows.is_empty() {
+                    close();
+                    return;
+                }
+                if let Some(key) = active.get()
+                    && enabled_index(rows, &key).is_none()
+                {
+                    active.set(None);
+                }
+                if let Some(key) = pressed_row.get()
+                    && enabled_index(rows, &key).is_none()
+                {
+                    pressed_row.set(None);
+                    if !focused.get_untracked() {
+                        close();
+                    }
+                }
+            });
+        }
+    });
 
     // A chosen suggestion writes the text itself. NSH reports the text a
     // native editor receives, so remember what was written and ignore that
@@ -172,34 +243,42 @@ pub fn fluent_auto_suggest_box(
         })
     };
 
-    let choose: Rc<dyn Fn(usize)> = {
+    let submit = {
         let apply_text = apply_text.clone();
         let on_suggestion_chosen = on_suggestion_chosen.clone();
-        Rc::new(move |index: usize| {
-            let Some(item) = suggestions
-                .with_untracked(|items| items.get(index).cloned())
-                .filter(|item| !item.disabled)
-            else {
+        Rc::new(move |chosen: Option<SharedString>| {
+            if disabled.get_untracked() {
                 return;
-            };
-            apply_text(item.text.clone());
-            on_suggestion_chosen(item.text.clone());
-            open.set(false);
-            active.set(None);
+            }
+            close();
+            if let Some(chosen) = &chosen {
+                apply_text(chosen.clone());
+                on_suggestion_chosen(chosen.clone());
+            }
+            on_query_submitted(AutoSuggestSubmission {
+                text: text.get_untracked().into(),
+                chosen,
+            });
+        })
+    };
+
+    let choose = {
+        let submit = submit.clone();
+        Rc::new(move |key: &SuggestionKey| {
+            if !open.get_untracked()
+                || disabled.get_untracked()
+                || rows.with_untracked(|rows| enabled_index(rows, key).is_none())
+            {
+                return false;
+            }
+            submit(Some(key.text.clone()));
+            true
         })
     };
 
     let query: Rc<dyn Fn()> = {
-        let on_query_submitted = on_query_submitted.clone();
-        Rc::new(move || {
-            let value = text.get_untracked();
-            on_query_submitted(AutoSuggestSubmission {
-                text: value.into(),
-                chosen: None,
-            });
-            open.set(false);
-            active.set(None);
-        })
+        let submit = submit.clone();
+        Rc::new(move || submit(None))
     };
 
     let clear: Rc<dyn Fn()> = {
@@ -208,8 +287,7 @@ pub fn fluent_auto_suggest_box(
         Rc::new(move || {
             apply_text(SharedString::from(""));
             on_text_change(SharedString::from(""));
-            open.set(false);
-            active.set(None);
+            close();
             after_answer(move || anchor.focus());
         })
     };
@@ -218,14 +296,16 @@ pub fn fluent_auto_suggest_box(
         let apply_text = apply_text.clone();
         let on_suggestion_chosen = on_suggestion_chosen.clone();
         Rc::new(move |forward: bool| {
-            let items = suggestions.with_untracked(|items| items.clone());
-            let next = next_enabled(&items, active.get_untracked(), forward);
-            if let Some(next) = next {
-                active.set(Some(next));
-                let item = items[next].clone();
-                apply_text(item.text.clone());
-                on_suggestion_chosen(item.text.clone());
-                if let Some(row) = row_refs.with(|refs| refs.get(&item.text).copied()) {
+            let current = active.get_untracked();
+            let next = rows.with_untracked(|rows| {
+                let current = current.as_ref().and_then(|key| enabled_index(rows, key));
+                next_enabled(rows, current, forward).map(|index| rows[index].key.clone())
+            });
+            if let Some(key) = next {
+                active.set(Some(key.clone()));
+                apply_text(key.text.clone());
+                on_suggestion_chosen(key.text.clone());
+                if let Some(row) = row_refs.with(|refs| refs.get(&key).copied()) {
                     row.reveal(
                         RevealOptions::default()
                             .vertical(ScrollAlignment::Nearest)
@@ -243,44 +323,27 @@ pub fn fluent_auto_suggest_box(
         let query = query.clone();
         let move_active = move_active.clone();
         let choose_key = choose.clone();
-        let submit_key = on_query_submitted.clone();
         Rc::new(move |key: &str| {
             if disabled.get_untracked() {
                 return;
             }
             match key {
-                "ArrowDown" => {
+                "ArrowDown" | "ArrowUp" if focused.get_untracked() => {
                     if !open.get_untracked() {
-                        open.set(!suggestions.get_untracked().is_empty());
+                        open.set(!rows.with_untracked(Vec::is_empty));
                     }
-                    move_active(true);
-                }
-                "ArrowUp" => {
-                    if !open.get_untracked() {
-                        open.set(!suggestions.get_untracked().is_empty());
-                    }
-                    move_active(false);
+                    move_active(key == "ArrowDown");
                 }
                 "Enter" => {
-                    if let Some(index) = active.get_untracked() {
-                        let chosen = suggestions
-                            .with_untracked(|items| items.get(index).cloned())
-                            .filter(|item| !item.disabled);
-                        if let Some(item) = chosen {
-                            choose_key(index);
-                            submit_key(AutoSuggestSubmission {
-                                text: item.text.clone(),
-                                chosen: Some(item.text),
-                            });
-                        }
-                    } else {
+                    if !active
+                        .get_untracked()
+                        .as_ref()
+                        .is_some_and(|key| choose_key(key))
+                    {
                         query();
                     }
                 }
-                "Escape" => {
-                    open.set(false);
-                    active.set(None);
-                }
+                "Escape" => close(),
                 _ => {}
             }
         })
@@ -289,7 +352,7 @@ pub fn fluent_auto_suggest_box(
     {
         let key_action = key_action.clone();
         effect(move || {
-            if !focused.get() && !open.get() {
+            if !focused.get() || disabled.get() {
                 return;
             }
             for (name, direction) in [("down", true), ("up", false)] {
@@ -314,7 +377,12 @@ pub fn fluent_auto_suggest_box(
     };
     let clear_icon = fluent_glyph("dismiss");
     let has_query = query_icon.is_some();
-    let right_inset = BUTTON_COLUMN * if has_query { 2.0 } else { 1.0 } + RIGHT_MARGIN;
+    let query_column = if has_query {
+        QUERY_LEFT_MARGIN + BUTTON_COLUMN
+    } else {
+        0.0
+    };
+    let right_inset = BUTTON_COLUMN + query_column + RIGHT_MARGIN;
 
     let input = {
         let on_text_change = on_text_change.clone();
@@ -335,8 +403,13 @@ pub fn fluent_auto_suggest_box(
                 }
                 text.set(value.to_owned());
                 active.set(None);
+                pressed_row.set(None);
                 on_text_change(SharedString::from(value.to_owned()));
-                open.set(!suggestions.get_untracked().is_empty());
+                open.set(
+                    focused.get_untracked()
+                        && !disabled.get_untracked()
+                        && !rows.with_untracked(Vec::is_empty),
+                );
             })
             .on_key_press(move |key: &str| {
                 if disabled.get_untracked() {
@@ -350,7 +423,18 @@ pub fn fluent_auto_suggest_box(
                 }
             })
             .on_focus(move || focused.set(true))
-            .on_blur(move || focused.set(false))
+            .on_blur(move || {
+                focused.set(false);
+                if open.get_untracked() {
+                    // Windows moves focus to the host before dispatching a
+                    // pointer down on a suggestion. Let that press start.
+                    nsh_core::element::request_animation_frame(move |_| {
+                        if !focused.get_untracked() && pressed_row.get_untracked().is_none() {
+                            close();
+                        }
+                    });
+                }
+            })
             .h_full()
             .w_full()
             .pl(px(10.0))
@@ -384,7 +468,7 @@ pub fn fluent_auto_suggest_box(
             move || open.get(),
             |style| style.rounded_bl(px(0.0)).rounded_br(px(0.0)),
         )
-        .border(px(1.0))
+        .border(px(FIELD_BORDER))
         .border_color(move || {
             if p.high_contrast {
                 p.ink
@@ -431,10 +515,10 @@ pub fn fluent_auto_suggest_box(
             p,
             query_icon.clone(),
             SharedString::from("Submit query"),
-            is_disabled.clone(),
+            disabled,
             query.clone(),
             RIGHT_MARGIN,
-            28.0,
+            HelperButton::Query,
         ))
     } else {
         field
@@ -447,10 +531,10 @@ pub fn fluent_auto_suggest_box(
                 p,
                 clear_icon.clone(),
                 SharedString::from("Clear text"),
-                is_disabled.clone(),
+                disabled,
                 clear.clone(),
-                RIGHT_MARGIN + if has_query { BUTTON_COLUMN } else { 0.0 },
-                FIELD_HEIGHT,
+                RIGHT_MARGIN + query_column,
+                HelperButton::Clear,
             )
         },
     ));
@@ -472,24 +556,34 @@ pub fn fluent_auto_suggest_box(
             .style_with(move |style| p.theme_shadow(style, 32.0))
             .child(scroll().max_h(px(MAX_LIST_HEIGHT)).child(
                 view().flex_col().role(AccessibilityRole::List).child({
-                    let suggestions = suggestions;
                     let choose = choose.clone();
-                    let active = active;
-                    let p = p;
                     each(
-                        suggestions,
-                        |item: &AutoSuggestItem| item.text.clone(),
-                        move |item, index| {
-                            let snapshot = item.get();
-                            let item_disabled = snapshot.disabled;
-                            let has_description = snapshot.description.is_some();
+                        rows,
+                        |row: &SuggestionRow| row.key.clone(),
+                        move |row, _| {
                             let choose = choose.clone();
-                            let row_key = snapshot.text.clone();
-                            let row_ref = row_refs.with(|refs| {
-                                *refs
-                                    .entry(snapshot.text.clone())
-                                    .or_insert_with(element_ref)
-                            });
+                            let key = row.with_untracked(|row| row.key.clone());
+                            let row_ref = element_ref();
+                            row_refs.with(|refs| refs.insert(key.clone(), row_ref));
+                            {
+                                let key = key.clone();
+                                cleanup(move || {
+                                    row_refs.with(|refs| {
+                                        if refs.get(&key) == Some(&row_ref) {
+                                            refs.remove(&key);
+                                        }
+                                    });
+                                });
+                            }
+                            let row_disabled =
+                                move || disabled.get() || row.with(|row| row.item.disabled);
+                            let selected = {
+                                let key = key.clone();
+                                move || {
+                                    !row_disabled()
+                                        && active.with(|active| active.as_ref() == Some(&key))
+                                }
+                            };
                             view()
                                 .element_ref(&row_ref)
                                 .relative()
@@ -497,41 +591,60 @@ pub fn fluent_auto_suggest_box(
                                 .flex_row()
                                 .items_center()
                                 .w_full()
-                                .min_h(px(if has_description { 44.0 } else { 32.0 }))
+                                .min_h(move || {
+                                    px(if row.with(|row| row.item.description.is_some()) {
+                                        44.0
+                                    } else {
+                                        32.0
+                                    })
+                                })
                                 .pl(px(12.0))
                                 .pr(px(12.0))
                                 .rounded(px(3.0))
                                 .role(AccessibilityRole::Menuitem)
-                                .accessibility_state(move || AccessibilityState {
-                                    selected: active.get() == Some(index.get()),
-                                    disabled: item_disabled,
-                                    ..AccessibilityState::default()
-                                })
-                                .style_when(
-                                    move || !item_disabled && active.get() == Some(index.get()),
-                                    |style| style.bg(p.subtle_fill_hover),
-                                )
-                                .hover(move |style| {
-                                    if item_disabled {
-                                        style
-                                    } else {
-                                        style.bg(p.subtle_fill_hover)
+                                .focusable(false)
+                                .disabled(row_disabled)
+                                .accessibility_state({
+                                    let selected = selected.clone();
+                                    move || AccessibilityState {
+                                        selected: selected(),
+                                        disabled: row_disabled(),
+                                        ..AccessibilityState::default()
                                     }
                                 })
-                                .on_press(move || {
-                                    if !item_disabled {
-                                        choose(index.get_untracked());
+                                .style_when(selected.clone(), |style| style.bg(p.subtle_fill_hover))
+                                .hover(move |style| style.bg(p.subtle_fill_hover))
+                                .disabled_style(|style| style.bg(AdaptiveColor::TRANSPARENT))
+                                .on_press({
+                                    let key = key.clone();
+                                    move || {
+                                        choose(&key);
                                     }
                                 })
                                 .on_press_down({
-                                    let row_key = row_key.clone();
+                                    let key = key.clone();
                                     move |_: &PressEvent| {
-                                        if !item_disabled {
-                                            pressed_row.set(Some(row_key.clone()));
+                                        if !disabled.get_untracked()
+                                            && !row.with_untracked(|row| row.item.disabled)
+                                        {
+                                            pressed_row.set(Some(key.clone()));
                                         }
                                     }
                                 })
-                                .on_press_up(move |_: &PressEvent| pressed_row.set(None))
+                                .on_press_up(move |_: &PressEvent| {
+                                    pressed_row.set(None);
+                                    if !focused.get_untracked() {
+                                        // NSH calls on_press immediately after on_press_up
+                                        // for a completed press. Close here only if it cancels.
+                                        after_answer(move || {
+                                            if !focused.get_untracked()
+                                                && pressed_row.get_untracked().is_none()
+                                            {
+                                                close();
+                                            }
+                                        });
+                                    }
+                                })
                                 .child(
                                     view()
                                         .absolute()
@@ -542,18 +655,15 @@ pub fn fluent_auto_suggest_box(
                                         .rounded(px(1.5))
                                         .bg(p.action)
                                         .origin_center()
-                                        .scale_y({
-                                            let row_key = row_key.clone();
-                                            move || {
-                                                if active.get() != Some(index.get()) {
-                                                    0.0_f32
-                                                } else if pressed_row.get().as_deref()
-                                                    == Some(row_key.as_str())
-                                                {
-                                                    PRESSED_PILL_SCALE
-                                                } else {
-                                                    1.0_f32
-                                                }
+                                        .scale_y(move || {
+                                            if !selected() {
+                                                0.0_f32
+                                            } else if pressed_row
+                                                .with(|pressed| pressed.as_ref() == Some(&key))
+                                            {
+                                                PRESSED_PILL_SCALE
+                                            } else {
+                                                1.0_f32
                                             }
                                         })
                                         .transition_transform()
@@ -561,19 +671,21 @@ pub fn fluent_auto_suggest_box(
                                         .ease_bezier(0.0, 0.0, 0.0, 1.0)
                                         .accessibility_elements_hidden(true),
                                 )
-                                .children(snapshot.icon.clone().map(|icon| {
-                                    svg(icon)
-                                        .size(px(20.0))
-                                        .mr(px(8.0))
-                                        .flex_none()
-                                        .text_color(move || {
-                                            if item_disabled {
-                                                p.disabled_text
-                                            } else {
-                                                p.muted
-                                            }
-                                        })
-                                        .accessibility_elements_hidden(true)
+                                .child(dynamic(move || {
+                                    row.with(|row| row.item.icon.clone()).map(|icon| {
+                                        svg(icon)
+                                            .size(px(20.0))
+                                            .mr(px(8.0))
+                                            .flex_none()
+                                            .text_color(move || {
+                                                if row_disabled() {
+                                                    p.disabled_text
+                                                } else {
+                                                    p.muted
+                                                }
+                                            })
+                                            .accessibility_elements_hidden(true)
+                                    })
                                 }))
                                 .child(
                                     view()
@@ -582,23 +694,33 @@ pub fn fluent_auto_suggest_box(
                                         .min_w(px(0.0))
                                         .justify_center()
                                         .child(
-                                            text_label(move || item.get().text.to_string())
-                                                .truncate()
-                                                .text_size(px(14.0))
-                                                .text_color(move || {
-                                                    if item_disabled {
-                                                        p.disabled_text
-                                                    } else {
-                                                        p.ink
-                                                    }
-                                                }),
+                                            text_label(
+                                                row.with_untracked(|row| row.key.text.clone()),
+                                            )
+                                            .truncate()
+                                            .text_size(px(14.0))
+                                            .text_color(move || {
+                                                if row_disabled() {
+                                                    p.disabled_text
+                                                } else {
+                                                    p.ink
+                                                }
+                                            }),
                                         )
-                                        .children(snapshot.description.clone().map(
-                                            |description| {
-                                                text_label(description)
-                                                    .truncate()
-                                                    .text_size(px(12.0))
-                                                    .text_color(p.muted)
+                                        .child(when(
+                                            move || row.with(|row| row.item.description.is_some()),
+                                            move || {
+                                                text_label(move || {
+                                                    row.with(|row| {
+                                                        row.item
+                                                            .description
+                                                            .clone()
+                                                            .unwrap_or_default()
+                                                    })
+                                                })
+                                                .truncate()
+                                                .text_size(px(12.0))
+                                                .text_color(p.muted)
                                             },
                                         )),
                                 )
@@ -634,57 +756,92 @@ pub fn fluent_auto_suggest_box(
                     .align(Align::Start)
                     .offset(px(0.0))
                     .margin(px(8.0))
-                    .on_press_outside(move |_: &Point<Points>| {
-                        open.set(false);
-                        active.set(None);
-                    })
-                    .on_cancel(move || {
-                        open.set(false);
-                        active.set(None);
-                    })
+                    .on_press_outside(move |_: &Point<Points>| close())
+                    .on_cancel(close)
                     .child(flyout())
                     .into_element()
             },
         ))
 }
 
+enum HelperButton {
+    Clear,
+    Query,
+}
+
 fn button(
     p: Palette,
     icon: Option<ImageSrc>,
     label: SharedString,
-    disabled: Rc<dyn Fn() -> bool>,
+    disabled: Prop<bool>,
     on_press: Rc<dyn Fn()>,
     right: f32,
-    height: f32,
+    kind: HelperButton,
 ) -> impl IntoElement {
-    let looks = disabled.clone();
-    let colors = disabled.clone();
-    let pressable = disabled;
+    let (height, inset_x, inset_y) = match kind {
+        HelperButton::Clear => (FIELD_HEIGHT, 0.0, 4.0), // AutoSuggestBoxDeleteButtonMargin
+        HelperButton::Query => (28.0, 1.0, 3.0),         // AutoSuggestBoxInnerButtonMargin
+    };
     view()
         .absolute()
-        .right(px(right))
-        .top(px((FIELD_HEIGHT - height) / 2.0))
+        // NSH offsets absolute children from the inner edge of the field border.
+        .right(px(right - FIELD_BORDER))
+        .top(px((FIELD_HEIGHT - height) / 2.0 - FIELD_BORDER))
         .w(px(BUTTON_COLUMN))
         .h(px(height))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.0))
+        .group_named(HELPER_BUTTON_GROUP)
         .focusable(false)
         .role(AccessibilityRole::Button)
         .label(label)
-        .style_when(move || looks(), |style| style.opacity(0.4))
-        .hover(move |style| style.bg(p.subtle_fill_hover))
-        .active(move |style| style.bg(p.subtle_fill_pressed))
+        .disabled(disabled)
+        .disabled_style(|style| style.opacity(0.4))
+        .child(
+            view()
+                .absolute()
+                .left(px(inset_x))
+                .right(px(inset_x))
+                .top(px(inset_y))
+                .bottom(px(inset_y))
+                .rounded(px(FIELD_RADIUS))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .group_hover_named(HELPER_BUTTON_GROUP, move |style| {
+                    style.bg(move || {
+                        if disabled.get() {
+                            AdaptiveColor::TRANSPARENT
+                        } else {
+                            p.subtle_fill_hover
+                        }
+                    })
+                })
+                .group_active_named(HELPER_BUTTON_GROUP, move |style| {
+                    style.bg(move || {
+                        if disabled.get() {
+                            AdaptiveColor::TRANSPARENT
+                        } else {
+                            p.subtle_fill_pressed
+                        }
+                    })
+                }),
+        )
         .on_press(move || {
-            if !pressable() {
+            if !disabled.get_untracked() {
                 on_press();
             }
         })
         .child(match icon {
             Some(icon) => svg(icon)
                 .size(px(GLYPH_SIZE))
-                .text_color(move || if colors() { p.disabled_text } else { p.muted })
+                .text_color(move || {
+                    if disabled.get() {
+                        p.disabled_text
+                    } else {
+                        p.muted
+                    }
+                })
                 .into_element(),
             None => text_label("×")
                 .text_size(px(14.0))
@@ -700,7 +857,7 @@ fn fluent_glyph(name: &str) -> Option<ImageSrc> {
 }
 
 /// The next choosable row in list order, wrapping at either end.
-fn next_enabled(items: &[AutoSuggestItem], current: Option<usize>, forward: bool) -> Option<usize> {
+fn next_enabled(items: &[SuggestionRow], current: Option<usize>, forward: bool) -> Option<usize> {
     let len = items.len();
     if len == 0 {
         return None;
@@ -722,7 +879,7 @@ fn next_enabled(items: &[AutoSuggestItem], current: Option<usize>, forward: bool
         }
     };
     for _ in 0..len {
-        if !items[index].disabled {
+        if !items[index].item.disabled {
             return Some(index);
         }
         index = if forward {
@@ -738,12 +895,12 @@ fn next_enabled(items: &[AutoSuggestItem], current: Option<usize>, forward: bool
 mod tests {
     use super::*;
 
-    fn items() -> Vec<AutoSuggestItem> {
-        vec![
+    fn items() -> Vec<SuggestionRow> {
+        suggestion_rows(&[
             AutoSuggestItem::new("Alpha"),
             AutoSuggestItem::new("No results found").disabled(true),
             AutoSuggestItem::new("Beta"),
-        ]
+        ])
     }
 
     #[test]
@@ -757,7 +914,7 @@ mod tests {
 
     #[test]
     fn navigation_stops_when_every_row_is_disabled() {
-        let all = vec![AutoSuggestItem::new("Only").disabled(true)];
+        let all = suggestion_rows(&[AutoSuggestItem::new("Only").disabled(true)]);
         assert_eq!(next_enabled(&all, None, true), None);
         assert_eq!(next_enabled(&[], None, true), None);
     }

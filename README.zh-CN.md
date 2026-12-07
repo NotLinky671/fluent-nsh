@@ -62,7 +62,7 @@ cargo run -p fluent-nsh-showcase --bin button --locked
 
 `fluent_split_button` 提供 WinUI 的两半式按钮：主半执行回调、次半展开同一套锚定菜单。整体只有一个 Tab 停靠点，Enter／Space 松键时执行主操作，F4 与 Alt+Down 打开菜单；Windows UI Automation 可分别执行主操作和开关菜单。`fluent_toggle_split_button` 在此之上增加调用方持有的勾选态：主半提出相反值并仍报告点击，勾选后整体换成强调色按钮外观。详见 [SplitButton 参数与状态](docs/controls/split-button.md)。
 
-`fluent_auto_suggest_box` 是 WinUI 的可编辑建议框：文本由调用方持有，建议列表由调用方过滤，右侧可选查询按钮。输入时触发 `on_text_change`；Up／Down 移动高亮并跳过禁用行，Enter 选择高亮行或提交当前查询，Escape 或点击外部收起。选择行会回写文字并报告 `on_suggestion_chosen`；查询按钮或无高亮时按 Enter 报告 `on_query_submitted`，带上当前文字与已选值。条目可带 20 DIP 图标和次要说明行。详见 [AutoSuggestBox 参数与状态](docs/controls/auto-suggest-box.md)。
+`fluent_auto_suggest_box` 沿用 WinUI 可编辑建议框的交互。文本与建议列表由调用方提供，右侧可添加查询按钮。Up／Down 移动高亮并跳过禁用行。点击建议或用 Enter 确认高亮建议时，`on_query_submitted` 会收到选中的建议。无高亮时按 Enter 或点击查询按钮会提交当前文字。焦点移到其他控件、禁用控件、按 Escape 或点击外部都会关闭列表。条目可带 20 DIP 图标和次要说明行。详见 [AutoSuggestBox 参数与状态](docs/controls/auto-suggest-box.md)。
 
 ## 验证
 

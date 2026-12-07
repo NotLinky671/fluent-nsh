@@ -816,4 +816,22 @@ Windows x64 10.0.26200，NSH 0.7.2，rustc 1.98.0，NSH 原生 Windows 窗口、
 - **按住行的收缩（2026-12-07 追加）**。对齐 ComboBox 的按压参数：`ComboBoxItemPillMinScale=0.625`、`ComboBoxItemScaleAnimationDuration=167ms`，只做 `scale_y`，宽度仍为 3 DIP。行的 `on_press_down` 把 `pressed_row` 置为该行文本，已高亮行的 Pill 在 167 ms 内缩到 0.625（16 DIP → 10 DIP）；`on_press_up` 清空，弹层随选择关闭。探针按在已高亮的 “British Longhair” 行上 360 ms 时，Pill 的蓝色像素高度为 13 px，未按时为 21 px（两者比值 0.62）。临时脚本 `target/probe/auto-suggest/presshold.py`。
 - **通过：Windows 探针**。`cargo build -p fluent-nsh-showcase --bin auto_suggest_box --locked` 后运行 `python scripts/windows/smoke_auto_suggest_box_specimen.py --out target/probe/auto-suggest`，两轮分别断言基础过滤/Down/Enter/Esc 与查询按钮提交，并保存 `light.png`、`focused.png`、`basic-open.png`、`basic-active.png`、`basic-chosen.png`、`search-details.png`、`query-button.png`；两轮 stderr 均为空。
 - **通过：静态验证**。`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test -p fluent-nsh --lib --locked`（60 项）、`cargo test --workspace --locked`、`cargo build --workspace --bins --locked` 与 `cargo doc --workspace --no-deps --locked`。工作区 Rustdoc 与二进制构建在键盘改动前通过，键盘改动后复跑格式、Clippy 与库测试。
-- **未验证 / 边界**。工程 Gallery 按约定不构建、不启动；未复验深色、高对比度、减少动效、其它 DPI、实物触屏与 macOS。弹层为固定宽度并跟随字段，不按窗口剩余空间收缩；未实现 Alt+Down、Home/End/PageUp/PageDown、`MaxSuggestions` 等 WinUI 属性；筛选与“无结果”行由调用方提供；输入法组合期间的按键行为未单独验收。
+- **未验证 / 边界**。工程 Gallery 未启动；未复验深色、高对比度、减少动效、其它 DPI、实物触屏与 macOS。弹层为固定宽度并跟随字段，不按窗口剩余空间收缩；未实现 Alt+Down、Home/End/PageUp/PageDown、`MaxSuggestions` 等 WinUI 属性；筛选与“无结果”行由调用方提供；输入法组合期间的按键行为未单独验收。
+
+#### AutoSuggestBox 审核修复
+
+基准 `c272720` 加工作区未提交改动，Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。基准在输入 `butt` 后点击 `Button` 只回写文本，焦点切到第二个字段后第一个列表仍留在屏幕上。
+
+- 通过扩展后的 [Windows 探针](../scripts/windows/smoke_auto_suggest_box_specimen.py)，四组均完成且 stderr 为空。用 `cargo build -p fluent-nsh-showcase --bin auto_suggest_box --locked` 构建，再运行 `python scripts/windows/smoke_auto_suggest_box_specimen.py --out target/probe/auto-suggest-fixed`。
+- 点击 `Button` 后回写文本、收起列表并显示详情（[点击截图](../target/probe/auto-suggest-fixed/search-click.png)）。用 UI Automation 把焦点从基础框移到搜索框后，旧列表收起，Down 保留基础框的 `bri`。
+- 用样张的 `--verify-suggestion-updates` 模式在焦点保持期间修改建议。`Alpha` 重排后仍以 `chosen` 提交，移除后则以当前文字提交。同名 `Beta` 能随数据更新说明、图标和启用状态（[更新截图](../target/probe/auto-suggest-fixed/suggestion-updated.png)）。禁用控件时列表收起，输入框和查询按钮均暴露禁用状态。
+- Windows 原生输入框先收到失焦，再派发建议行的按下事件。修复后保留进行中的按压，松手才提交。复测已高亮行的选中条，蓝色像素高度由 21 px 缩到 15 px（约 60 ms）和 13 px（约 360 ms），松开后列表关闭。连续按 15 次 Down 后，列表滚动并保持 `Cornish Rex` 高亮可见（[滚动截图](../target/probe/auto-suggest-fixed/scroll-follow.png)）。
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 和 `cargo build --workspace --bins --locked` 通过。工作区 Rustdoc 未通过。本机 Cargo 的文档命令卡住，改用 Rust 1.98.0 工具链和独立目标目录后，Rustdoc 报 `E0514`，无法读取依赖元数据。
+- `cargo deny --locked check` 的 bans、licenses 和 sources 通过。advisories 因基准锁定的 `serde_json 1.0.154` 未通过，见 [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649) 和 [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)。
+
+#### AutoSuggestBox 内嵌按钮的悬停留白
+
+基准 `c272720` 加此前的审核修复，Windows x64 10.0.26200、150% DPI、浅色主题。基准通过新探针复现清空按钮的悬停底色伸出预期内沿。WinUI 在清空按钮的 `ButtonLayoutGrid` 上用 `AutoSuggestBoxDeleteButtonMargin=0,4`，在查询按钮的 `ContentPresenter` 上用 `AutoSuggestBoxInnerButtonMargin=1,3`。本实现将悬停和按压底色画在相应的内层圆角区域。参见 [WinUI AutoSuggestBox 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/AutoSuggestBox/AutoSuggestBox_themeresources.xaml)。
+
+- 同一 [Windows 探针](../scripts/windows/smoke_auto_suggest_box_specimen.py) 使用 `--out target/probe/auto-suggest-hover` 通过。探针对照悬停前后的截图，确认两种输入框的清空按钮与搜索框的查询按钮均有四边留白，并复验清空点击和查询提交。[基础清空按钮](../target/probe/auto-suggest-hover/clear-hover.png)、[搜索清空按钮](../target/probe/auto-suggest-hover/search-clear-hover.png)、[查询按钮](../target/probe/auto-suggest-hover/query-hover.png)。
+- 工作区格式、Clippy、测试和二进制构建通过。Rustdoc 此次仍超时。依赖审计仍报上述基准告警。
