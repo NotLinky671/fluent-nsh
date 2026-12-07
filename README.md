@@ -24,8 +24,11 @@ At a client width of 1008 DIP or more, the 320 DIP sidebar docks and can collaps
 
 The [showcase](showcase/Cargo.toml) renders one component on its own — no sidebar, no page header, no sample chrome — so a component can be compared with its WinUI page case by case. It starts with Button, following WinUI Gallery's `ButtonPage.xaml`: a text button with its disable switch, a 50 DIP graphic button, WinUI's three built-in styles (Default, Accent and Subtle), and the two wrapping layouts. The AutoSuggestBox specimen follows that page's two cases: a basic cat-breed suggestion box with its chosen-value line, and a search box with a query icon that shows the selected control's icon, title, and description.
 
+The [Slider specimen](showcase/src/bin/slider.rs) follows the four WinUI Gallery Slider examples: simple, range and steps with four live numeric options, outside ticks with a snap-mode selector, and vertical. Slider is not wired into the project Gallery.
+
 ```sh
 cargo run -p fluent-nsh-showcase --bin button --locked
+cargo run -p fluent-nsh-showcase --bin slider --locked
 ```
 
 `--light`, `--dark`, `--high-contrast-preview` and `--reduced-motion` pin the theme for a review or a screenshot. `scripts/windows/smoke_button_specimen.py` drives the window through every case and saves the light, dark and high-contrast renders.
