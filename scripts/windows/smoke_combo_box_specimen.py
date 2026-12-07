@@ -7,9 +7,11 @@ Escape, dark, high contrast and reduced motion.
 """
 
 import argparse
+import ctypes as c
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from smoke_windows import (
@@ -24,6 +26,7 @@ from smoke_windows import (
     key,
     named,
     post,
+    u,
 )
 
 COLORS = 'Colors'
@@ -159,20 +162,61 @@ def chosen_row_overlaps(probe, field, row):
     raise AssertionError(f'{field}: {row} row is not centred on its field: {last}')
 
 
+def wheel_down(probe, x, y):
+    ox, oy = helpers.client_origin(probe.hwnd)
+    post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
+    where = ((x + ox) & 0xffff) | (((y + oy) & 0xffff) << 16)
+    post(probe.hwnd, 0x020a, (-120 & 0xffff) << 16, where)
+
+
 def size_list_fits(probe):
     """Fourteen 36-DIP rows fit: decorative padding must not scroll."""
     chosen_row_overlaps(probe, SIZE, '11')
     top = exactly(probe, '8', 'ListItem')['bounds'][1]
     bottom = exactly(probe, '72', 'ListItem')['bounds'][1]
-    x, y = client_point(probe, combo(probe, SIZE)['bounds'])
-    ox, oy = helpers.client_origin(probe.hwnd)
-    post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
-    where = ((x + ox) & 0xffff) | (((y + oy) & 0xffff) << 16)
-    post(probe.hwnd, 0x020a, (-120 & 0xffff) << 16, where)
+    wheel_down(probe, *client_point(probe, combo(probe, SIZE)['bounds']))
     time.sleep(0.14)
     capture(probe.hwnd, output_size=None).save(probe.out / 'size-after-wheel.png')
     assert exactly(probe, '8', 'ListItem')['bounds'][1] == top, 'font sizes scrolled'
     assert exactly(probe, '72', 'ListItem')['bounds'][1] == bottom, 'font sizes scrolled'
+
+
+def compact_sizes(probe):
+    """Short windows scroll the rows inside the popup frame."""
+    width, _ = helpers.client_size(probe.hwnd)
+    assert u.SetWindowPos(probe.hwnd, None, 0, 0, width, round(455 * probe.scale),
+                          0x0002 | 0x0004 | 0x0010), c.WinError()
+    press(probe, SIZE)
+    shows(probe, '72')
+    time.sleep(0.45)
+    before = exactly(probe, '72', 'ListItem')['bounds'][1]
+    x, y = client_point(probe, combo(probe, SIZE)['bounds'])
+    for _ in range(10):
+        wheel_down(probe, x, y)
+        time.sleep(0.06)
+    last = exactly(probe, '72', 'ListItem')['bounds']
+    _, oy = helpers.client_origin(probe.hwnd)
+    _, height = helpers.client_size(probe.hwnd)
+    assert last[1] < before and 0 <= last[1] - oy <= height - last[3], (before, last, height)
+    capture(probe.hwnd, output_size=None).save(probe.out / 'size-short-window.png')
+    picks(probe, '72')
+    wait_value(probe, SIZE, '72')
+    press(probe, SIZE)
+    shows(probe, '72')
+    last = exactly(probe, '72', 'ListItem')['bounds']
+    assert 0 <= last[1] - oy <= height - last[3], (last, height)
+
+
+def alt_down(hwnd):
+    # Posted keys do not set the modifier state for WM_SYSKEYDOWN.
+    u.SetForegroundWindow(hwnd)
+    eventually(lambda: u.GetForegroundWindow() == hwnd,
+               'The specimen did not get foreground focus for Alt+Down')
+    u.keybd_event(0x12, 0, 0, 0)
+    u.keybd_event(0x28, 0, 0, 0)
+    time.sleep(0.1)
+    u.keybd_event(0x28, 0, 0x0002, 0)
+    u.keybd_event(0x12, 0, 0x0002, 0)
 
 
 def swatch(probe):
@@ -187,6 +231,142 @@ def distance(a, b):
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
 
 
+def popup_border(probe, stroke):
+    """Find the stroke on all four straight edges, clear of the rounded corners."""
+    chosen_row_overlaps(probe, COLORS, 'Blue')
+    ox, oy = helpers.client_origin(probe.hwnd)
+    left, _, width, _ = combo(probe, COLORS)['bounds']
+    _, top, _, _ = exactly(probe, 'Blue', 'ListItem')['bounds']
+    _, bottom, _, last_height = exactly(probe, 'Yellow', 'ListItem')['bounds']
+    # The vertical inset to the first/last row is border (1), padding (4),
+    # and row margin (2). UIA rounds row edges to client pixels.
+    inset = 7 * probe.scale
+    x0, x1 = round(left - ox), round(left + width - ox)
+    y0, y1 = round(top - inset - oy), round(bottom + last_height + inset - oy)
+    x = (x0 + x1) // 2
+    y = round(bottom + last_height / 2 - oy)
+    radius = max(2, round(probe.scale))
+    edges = (
+        [(i, y) for i in range(x0, x0 + radius)],
+        [(i, y) for i in range(x1 - radius, x1)],
+        [(x, i) for i in range(y0, y0 + radius + 1)],
+        [(x, i) for i in range(y1 - radius, y1 + radius)],
+    )
+
+    def outlined_frame():
+        image = capture(probe.hwnd, output_size=None)
+        return image if all(
+            any(distance(image.getpixel(point), stroke) <= 2 for point in edge)
+            for edge in edges
+        ) else None
+
+    return eventually(outlined_frame, f'Popup border {stroke} missing on one or more edges')
+
+
+def pointer_and_keyboard_highlights(probe, baseline):
+    """Mouse hover clears on leave, and keyboard navigation still highlights rows."""
+    ox, oy = helpers.client_origin(probe.hwnd)
+
+    def row_point(name):
+        x, y, width, height = exactly(probe, name, 'ListItem')['bounds']
+        return round(x + 0.8 * width - ox), round(y + height / 2 - oy)
+
+    def move(point):
+        x, y = point
+        post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
+
+    green, red, blue = [row_point(name) for name in ('Green', 'Red', 'Blue')]
+    outside = (green[0] + round(100 * probe.scale), green[1])
+    normal = baseline.getpixel(green)
+    selected = baseline.getpixel(blue)
+
+    def expect(point, highlighted, description):
+        def has_expected_color():
+            image = capture(probe.hwnd, output_size=None)
+            changed = distance(image.getpixel(point), normal) > 3
+            return image if changed == highlighted else None
+        return eventually(has_expected_color, description)
+
+    move(green)
+    image = expect(green, True, 'Green did not highlight on pointer enter')
+    image.save(probe.out / 'light-hover.png')
+    move(outside)
+    image = expect(green, False, 'Green stayed highlighted after pointer leave')
+    assert distance(image.getpixel(blue), selected) <= 2, 'Blue lost its selected fill'
+    exactly(probe, 'Green', 'ListItem')
+    image.save(probe.out / 'light-hover-leave.png')
+
+    # Home and Down take the active row back to Green without changing the selection.
+    key(probe.hwnd, 0x24)
+    key(probe.hwnd, 0x28)
+    expect(green, True, 'Down did not restore keyboard highlight on Green')
+    move(red)
+    expect(red, True, 'Red did not highlight when switching to the pointer')
+    move(outside)
+    expect(red, False, 'Red stayed highlighted after switching off the keyboard')
+    key(probe.hwnd, 0x24)
+    key(probe.hwnd, 0x28)
+    expect(green, True, 'Down did not restore keyboard highlight after pointer leave')
+
+
+def selected_pill_press(probe, appearance='light'):
+    """The selected pill shrinks around its centre while the button is held."""
+    bounds = exactly(probe, 'Blue', 'ListItem')['bounds']
+    x, y = client_point(probe, bounds)
+    pill_x = round(x - bounds[2] / 2 + 2.5 * probe.scale)
+    radius = round(10 * probe.scale)
+    blue = (15, 108, 189)
+
+    def measure(image):
+        rows = [py for py in range(y - radius, y + radius + 1)
+                if distance(image.getpixel((pill_x, py)), blue) <= 4]
+        return len(rows), (rows[0] + rows[-1]) / 2 if rows else None
+
+    def frame_at_height(height, description):
+        def matches():
+            frame = capture(probe.hwnd, output_size=None)
+            pixels, centre = measure(frame)
+            return frame if abs(pixels - height * probe.scale) <= 1.5 and abs(centre - y) <= 1.5 else None
+        return eventually(matches, description)
+
+    def pointer(message, state, position):
+        px, py = position
+        post(probe.hwnd, message, state, (px & 0xffff) | ((py & 0xffff) << 16))
+
+    cursor = (x, y)
+    outside = (x + round(160 * probe.scale), y)
+    frame_at_height(16, 'Selected pill did not start at 16 DIP')
+    previous = wintypes.POINT()
+    assert u.GetCursorPos(c.byref(previous)), 'Cannot read the Windows cursor position'
+    ox, oy = helpers.client_origin(probe.hwnd)
+    try:
+        # The window reconciles posted moves with the desktop cursor on its tracking timer.
+        assert u.SetCursorPos(ox + x, oy + y), 'Cannot position the cursor over the selected row'
+        pointer(0x0200, 0, cursor)
+        pointer(0x0201, 1, cursor)
+        try:
+            held = frame_at_height(10, 'Holding the selected item did not show a 10 DIP pill')
+            exactly(probe, 'Blue', 'ListItem')
+            held.save(probe.out / f'{appearance}-selected-pressed.png')
+            # Dragging off the item restores the pill before button-up.
+            assert u.SetCursorPos(ox + outside[0], oy + outside[1]), 'Cannot drag the cursor off the row'
+            pointer(0x0200, 1, outside)
+            frame_at_height(16, 'The pill did not recover when the held pointer left the row')
+        finally:
+            pointer(0x0202, 0, outside)
+
+        assert u.SetCursorPos(ox + x, oy + y), 'Cannot return the cursor to the selected row'
+        click(probe.hwnd, *cursor)
+        eventually(lambda: not named(tree(probe), 'Blue', 'ListItem'),
+                   'Releasing over the selected row did not close the list')
+        wait_value(probe, COLORS, 'Blue')
+        key(probe.hwnd, 0x28)
+        shows(probe, 'Blue')
+        frame_at_height(16, 'Reopening the list left its pill shortened')
+    finally:
+        u.SetCursorPos(previous.x, previous.y)
+
+
 def light(probe):
     for name in (COLORS, FONT, SIZE):
         assert combo(probe, name)['role'] == 'ControlType.ComboBox'
@@ -198,8 +378,9 @@ def light(probe):
     press(probe, COLORS)
     shows(probe, 'Green')
     assert any(node['name'] == 'Yellow' for node in tree(probe))
-    chosen_row_overlaps(probe, COLORS, 'Blue')
-    capture(probe.hwnd, output_size=None).save(probe.out / 'light-open.png')
+    image = popup_border(probe, (229, 229, 229))
+    image.save(probe.out / 'light-open.png')
+    pointer_and_keyboard_highlights(probe, image)
     picks(probe, 'Green')
     wait_value(probe, COLORS, 'Green')
     pixel = capture(probe.hwnd, output_size=None).getpixel(swatch(probe))[:3]
@@ -234,12 +415,42 @@ def light(probe):
     capture(probe.hwnd, output_size=None).save(probe.out / 'light.png')
 
 
-def appearance(name):
+def high_contrast(probe):
+    # Take the sample well inside the row, clear of text and the selection pill.
+    press(probe, COLORS)
+    shows(probe, 'Green')
+    image = popup_border(probe, (255, 255, 255))
+    ox, oy = helpers.client_origin(probe.hwnd)
+    x, y, width, height = exactly(probe, 'Green', 'ListItem')['bounds']
+    point = (round(x + 0.8 * width - ox), round(y + height / 2 - oy))
+    before = image.getpixel(point)
+    key(probe.hwnd, 0x28)
+
+    def highlighted_frame():
+        image = capture(probe.hwnd, output_size=None)
+        return image if distance(image.getpixel(point), before) > 64 else None
+
+    after = eventually(highlighted_frame, 'High contrast did not visibly highlight Green after Down')
+    after.save(probe.out / 'high-contrast.png')
+    key(probe.hwnd, 0x0D)
+    wait_value(probe, COLORS, 'Green')
+
+    alt_down(probe.hwnd)
+    shows(probe, 'Yellow')
+    alt_down(probe.hwnd)
+    eventually(lambda: not named(tree(probe), 'Yellow', 'ListItem'),
+               'Alt+Down did not close the popup')
+    wait_value(probe, COLORS, 'Green')
+
+
+def appearance(name, stroke, press_appearance=None):
     def check(probe):
         wait_value(probe, COLORS, 'Blue')
         press(probe, COLORS)
         shows(probe, 'Yellow')
-        capture(probe.hwnd, output_size=None).save(probe.out / f'{name}.png')
+        popup_border(probe, stroke).save(probe.out / f'{name}.png')
+        if press_appearance:
+            selected_pill_press(probe, press_appearance)
     return check
 
 
@@ -250,10 +461,14 @@ def main():
     arguments.out.mkdir(parents=True, exist_ok=True)
 
     render(['--light'], arguments.out, 'light', light)
-    render(['--dark'], arguments.out, 'dark', appearance('dark'))
-    render(['--high-contrast-preview'], arguments.out, 'high-contrast', appearance('high-contrast'))
-    render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion', appearance('reduced-motion'))
-    print('ComboBox specimen: values, centred rows, pointer, keyboard, Escape and four appearances passed')
+    render(['--dark'], arguments.out, 'dark', appearance('dark', (26, 26, 26)))
+    render(['--high-contrast-preview'], arguments.out, 'high-contrast', high_contrast)
+    render(['--light'], arguments.out, 'short-window', compact_sizes)
+    render(['--light'], arguments.out, 'light-pill',
+           appearance('light-pill', (229, 229, 229), press_appearance='light'))
+    render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion',
+           appearance('reduced-motion', (229, 229, 229), press_appearance='reduced-motion'))
+    print('ComboBox specimen: pressed pill, hover, selection, keyboard, scrolling and popup borders passed')
 
 
 if __name__ == '__main__':
