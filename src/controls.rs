@@ -12,6 +12,7 @@ use nsh_core::{
     prelude::*,
 };
 
+mod auto_suggest_box;
 mod checkbox;
 mod combo_box;
 mod drop_down_chevron;
@@ -21,6 +22,9 @@ mod repeat_button;
 mod split_button;
 mod toggle_switch;
 
+pub use self::auto_suggest_box::{
+    AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
+};
 use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
 pub use self::combo_box::fluent_combo_box;

@@ -29,8 +29,8 @@ const CHEVRON_SIZE: f32 = 12.0;
 const PILL_WIDTH: f32 = 3.0;
 const PILL_HEIGHT: f32 = 16.0;
 /// `ComboBoxItemPillMinScale` and `ComboBoxItemScaleAnimationDuration`.
-const PRESSED_PILL_SCALE: f32 = 0.625;
-const PILL_PRESS_MS: f32 = 167.0;
+pub(crate) const PRESSED_PILL_SCALE: f32 = 0.625;
+pub(crate) const PILL_PRESS_MS: f32 = 167.0;
 /// WinUI's `MaxDropDownHeight`, used as the limit for the scrollable rows only.
 const MAX_ROWS_HEIGHT: f32 = 504.0;
 /// The row's outer gap (`ComboBoxItem`'s `Margin="5,2,5,2"` top and bottom).
