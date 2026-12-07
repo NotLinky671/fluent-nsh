@@ -1,6 +1,6 @@
 # Slider
 
-对应 WinUI 的 `Slider`（`Slider_themeresources.xaml` 与 `DefaultSliderStyle`）。外观按官方模板逐层复刻：32 DIP 的行高、4 DIP 的轨道、18 DIP 的滑块盒（画成 22 DIP 的圆盘加 1 DIP 描边）、12 DIP 的强调色内点，以及 `TickPlacement` 的全部五种刻度布局。本实现保留 WinUI 的 `Header`、`Minimum` / `Maximum` / `StepFrequency` / `SmallChange` / `TickFrequency` / `SnapsTo` / `Orientation` 结构，因此在[独立样张](../../showcase/src/bin/slider.rs)里按 WinUI Gallery 的 Slider 页复刻了「无标题滑块」「范围与步长」「刻度与 Snaps to」「垂直」四个示例，每例带 Gallery 式的 `Output` 行。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/slider.rs`](../../src/controls/slider.rs)，回归在 [`scripts/windows/smoke_slider_specimen.py`](../../scripts/windows/smoke_slider_specimen.py)。
+对应 WinUI 的 `Slider`（`Slider_themeresources.xaml` 与 `DefaultSliderStyle`）。外观按官方模板逐层复刻：32 DIP 的行高、4 DIP 的轨道、18 DIP 的滑块盒（画成 22 DIP 的圆盘加 1 DIP 描边）、12 DIP 的强调色内点，以及 `TickPlacement` 的全部五种刻度布局。本实现保留 WinUI 的 `Header`、`Minimum` / `Maximum` / `StepFrequency` / `SmallChange` / `TickFrequency` / `SnapsTo` / `Orientation` 结构，因此在[独立样张](../../showcase/src/bin/slider.rs)里按 WinUI Gallery 的 Slider 页复刻了「无标题滑块」「范围与步长」（四项数值可编辑）、「刻度与 Snaps to」「垂直」四个示例，每例带 Gallery 式的 `Output` 行。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/slider.rs`](../../src/controls/slider.rs)，回归在 [`scripts/windows/smoke_slider_specimen.py`](../../scripts/windows/smoke_slider_specimen.py)。
 
 ## 入口与参数
 
@@ -27,7 +27,7 @@ fluent_slider_with_commit(
 ) -> View
 ```
 
-`change` 对应 WinUI 的 `ValueChanged`：拖动过程中每次吸附到新值都回调一次。`commit` 对应 `ChangeEnd`：一次操作结束时回调一次，载荷是最终值。两者都是提案，`value` 是唯一真相；调用方不接受提案时，滑块会在下一帧回到 `value`。
+`change` 对应 WinUI 的 `ValueChanged`：拖动过程中每次吸附到新值都回调一次。`commit` 是本库额外提供的结束通知：一次有变更的操作结束时回调一次，载荷是最终值。两者都是提案，`value` 由调用方持有；若不接受提案，结束后回到调用方的值。显示与交互使用同一组有效边界：反序端点互换；端点或跨度非有限时回退到 `0..100`；越界值夹在边界内，`NaN` 显示为最小值。这些归一化不会回写调用方。
 
 ### `SliderSettings`
 
@@ -65,7 +65,7 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 | 内点 | 12 DIP 圆，居中（内缩 3 DIP） | `SliderInnerThumbWidth` / `Height`。 |
 | 内点缩放 | 静止 0.86，悬停 1.167，按下 0.71，禁用 1.167 | 模板 `CommonStates` 对 `SliderInnerThumb` 的 `ScaleX` / `ScaleY`；注释给出的 14→12、12→14、14→10 换算。 |
 | 内点动画 | 83 ms（静止、禁用）／167 ms（悬停、按下），`cubic-bezier(0,0,0,1)` | `ControlFastAnimationDuration` / `ControlNormalAnimationDuration` + `ControlFastOutSlowInKeySpline`。 |
-| 刻度 | 1 × 4 DIP，间距 4 DIP | `TickBar` 画 1 DIP 宽、与 bar 等高的刻度；`SliderOutsideTickBarThemeHeight` = 4。 |
+| 刻度 | 1 × 4 DIP，外侧离轨道 4 DIP | `SliderOutsideTickBarThemeHeight` = 4；沿轴对齐滑块中心的行程，取自 [`TickBar::ArrangeOverride`](https://github.com/microsoft/microsoft-ui-xaml/blob/main/dxaml/xcp/dxaml/lib/TickBar_Partial.cpp)。WinUI 用 1 个物理像素作为刻度厚度，本库用 1 DIP。 |
 | 刻度位置 | 轨道起 6 DIP、终 22 DIP、内嵌 14 DIP | 模板 `TopTickBar`（底对齐、下边距 4）、`BottomTickBar`（顶对齐、上边距 4）、内侧列 14 DIP。 |
 | 标题间距 | 下 4 DIP | `SliderTopHeaderMargin="0,0,0,4"`。 |
 | 字重 | 常规 | `SliderHeaderThemeFontWeight="Normal"`（与 ToggleSwitch 的 SemiBold 不同）。 |
@@ -78,7 +78,7 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 | 气泡动画 | 167 ms 淡入淡出 | `ControlNormalAnimationDuration`，代替模板里的 `FadeInThemeAnimation`。 |
 | 刻度上限 | 512 个 | 防止极小频率把布局撑爆；超过时只画前 512 个。 |
 
-应用启用减少动效时，内点直接落在目标缩放。
+应用启用减少动效时，内点和气泡直接进入目标状态。
 
 ## 状态矩阵
 
@@ -99,8 +99,8 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 
 - 按下轨道：值直接跳到指针位置，换算与 `MoveThumbToPoint` 相同——指针距离轨道起点的长度减去半个滑块，除以「轨长减滑块长」，再按 `SnapsTo` 吸附。滑块由此**跳值**，而不是先把指针追到滑块上。
 - 按下滑块：从当前值开始拖动，位移除以「轨长减滑块长」再乘以范围，同样按 `SnapsTo` 吸附。
-- 松手：发一次 `commit`。拖动期间每次吸附到新值发一次 `change`，同一个值不会重复发。
-- 键盘：方向键按 `SmallChange` 移动，`PageUp` / `PageDown` 按范围的十分之一，`Home` / `End` 直达两端。键盘与轨道点击都是一次性操作，直接提交。
+- 松手：先读取释放位置，再对有变更的操作发一次 `commit`。拖动期间每次吸附到新值发一次 `change`，不会连续重复发相同值。手势被取消或拖动中禁用时，不再拖动或提交；此前已由调用方接受的值不回滚。
+- 键盘：方向键使用 `SmallChange`，`PageUp` / `PageDown` 使用范围的十分之一，键盘按各自的间隔吸附到最近的步点，不使用指针的 `StepFrequency`。`SnapsTo=Ticks` 时方向键用刻度频率，翻页取最接近的整数倍（至少一个刻度）；`Home` / `End` 直达两端。键盘或辅助技术步进改值后立即提交。
 - 拖动期间滑块上方显示数值气泡（垂直滑块在左侧 20 DIP 处），内容随指针与数值实时更新；键盘调整后同样显示，焦点离开时收起。气泡文本按 `StepFrequency` 的小数位格式化（最多 4 位），与 `DefaultDisambiguationUIConverter` 一致——即使 `SnapsTo=Ticks` 也用步长精度。
 - 指针离开滑块：内点回到静止大小；拖动中内点保持按下尺寸。
 - 禁用：不响应指针、键盘和辅助技术动作，配色切到禁用令牌。
@@ -111,7 +111,8 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 
 - 触摸拖动也按指针的 20 DIP 间距（WinUI 的 `DEFAULT_TOUCH_OFFSET` 是 44），因为 NSH 的触摸事件不区分鼠标与触摸。
 - 数值气泡画在控件内部而不是独立弹窗（WinUI 的 `ToolTip` 是 popup）：靠近窗口边缘或父元素被裁剪时气泡可能被裁掉；气泡不进无障碍树，数值仍由 `Adjustable` 角色的 value 暴露。
-- 没有 `Logarithmic` 刻度（WinUI 的 `IsThumbToolTipEnabled` 与对数刻度属于桌面专属的附加属性），`Value` 的映射始终是线性的。
+- NSH 0.7.2 的 Windows UIA `RangeValue` 提供当前值与边界，但 `SetValue` 只发一次增减动作，不能直接设置任意目标值；`SmallChange` / `LargeChange` 由后端估算，不是此控件的实际键盘步长。
+- 本库的 `Value` 映射始终为线性，不提供对数刻度。
 - 垂直滑块在容器比 32 DIP 宽时把轨道居中；WinUI 的垂直模板固定「14 / Auto / 14」三列，轨道靠左。居中是为了在不定宽的容器里保持视觉平衡，属于本库的取舍。
 - 不支持 `IsDirectionReversed`（RTL 镜像）；NSH 的布局方向仍会把整个滑块镜像，但不会反转数值方向。
 - `SnapsTo=Ticks` 且 `TickFrequency` 非正时回退到 `StepFrequency`；WinUI 在这种情况下没有可吸附的刻度。
@@ -123,12 +124,13 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 
 - 几何：九个滑块的 UIA 边界分别等于 200×32、200×56、290×32、100×100、200×32、4 个 120×32 DIP（带标题的一例多出 4 DIP 间距与一行标题）。
 - 状态：禁用滑块 `IsEnabled=false`，其余为 true；悬停时内点从 0.86 长到 1.167（像素扫描宽度）。
-- 交互：点轨道跳值、从滑块拖动、`change` 与 `commit` 的次数（一次点击一次提交、一次拖动再加一次）、范围 500–1000 步长 10 的吸附、垂直滑块底/中/顶对应 -50/0/50、禁用滑块不动、方向键 / `PageUp` / `Home` / `End`，以及焦点留在滑块上。
-- 刻度：`None` 无刻度、`TopLeft` 只有上排、`BottomRight` 只有下排、`Inline` 落在轨道内、`Outside` 上下都有。
-- 配色：浅色、深色、高对比度三种外观下轨道、强调填充、禁用轨道、刻度、圆盘描边的合成像素值。
-- 数值气泡（气泡不进无障碍树，用帧差与像素计数验证）：按住时滑块上方出现气泡、拖动后气泡跟随并换成新值、松手后消失；垂直滑块的气泡出现在左侧且能数到数字；键盘调整后出现，焦点移走时收起。
+- 交互：轨道跳值、滑块拖动、缺少末次 Move 的释放坐标、一次手势只提交一次；实时修改范围与步长、反序范围的端点、键盘和指针使用不同吸附间隔、切换 `StepValues` / `Ticks`、垂直最小值在底部、禁用不响应。
+- 生命周期：拖动中禁用后不再变更或提交；提交回调移除滑块后不访问已销毁的状态。
+- 刻度：检查各摆放方式，并验证端点刻度与滑块中心行程对齐。
+- 配色：浅色、深色、高对比度预览下的轨道、强调填充、禁用轨道、刻度和圆盘。
+- 数值气泡：用帧差与像素计数验证水平跟随、垂直在 −30 与 30 的位置、松手后消失，以及键盘调整与失焦后的显示状态。
 
-三例的截图与 UIA 快照写在 `target/probe/slider/{light,dark,contrast}[-bottom].{png,json}`，气泡另有 `tooltip.png` / `tooltip-drag.png` / `tooltip-vertical.png`；后半部分需要先滚动，探针会自己滚到第二段再取禁用与刻度的像素。
+默认将三种外观、气泡和生命周期的截图或 UIA 快照写入 `target/probe/slider/`，也可用 `--out` 指定目录。
 
 Rust 侧 `cargo test -p fluent-nsh --lib` 覆盖取值换算、吸附、刻度序数、步长小数位、`TickPlacement` 的可见性与高对比度配色。
 

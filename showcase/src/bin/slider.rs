@@ -16,7 +16,8 @@ use fluent_nsh::{
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
 use fluent_nsh_showcase::{specimen, specimen_theme_with_appearance};
-use nsh_core::prelude::*;
+use nsh_base::number_input;
+use nsh_core::{element::StyleRefinement, prelude::*};
 
 /// A `Double` as WinUI Gallery's `Output` line shows it.
 fn shown(value: f64) -> String {
@@ -95,6 +96,181 @@ fn row(
         .child(output(palette, line))
 }
 
+/// The live NumberBox options in WinUI Gallery's second example.
+fn number_option(
+    palette: Palette,
+    label: &'static str,
+    value: Signal<f64>,
+    minimum: Option<f64>,
+) -> impl IntoElement {
+    let button = |style: StyleRefinement| {
+        style
+            .w(px(24.0))
+            .h(px(30.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+    };
+    let glyph = |symbol| text(symbol).text_size(px(14.0)).text_color(palette.ink);
+    view()
+        .w(px(120.0))
+        .flex_col()
+        .gap(px(4.0))
+        .child(text(label).text_size(px(12.0)).text_color(palette.muted))
+        .child(
+            number_input()
+                .value(Prop::bind(move || Some(value.get())))
+                .min(minimum)
+                .accessibility_label(Prop::bind(named(label)))
+                .flex_row()
+                .items_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.control_fill)
+                .input_style(|style| {
+                    style
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(30.0))
+                        .text_size(px(14.0))
+                        .text_color(palette.ink)
+                        .text_center()
+                })
+                .decrement_button_style(button)
+                .increment_button_style(button)
+                .decrement_button(glyph("−"))
+                .increment_button(glyph("+"))
+                .on_change(move |next: &Option<f64>| {
+                    if let Some(next) = *next {
+                        value.set(next);
+                    }
+                }),
+        )
+}
+
+fn range_example(palette: Palette) -> impl IntoElement {
+    let value = signal(800.0_f64);
+    let minimum = signal(500.0_f64);
+    let maximum = signal(1000.0_f64);
+    let step = signal(10.0_f64);
+    let small = signal(10.0_f64);
+    let shown_value = move || {
+        let (min, max) = (minimum.get(), maximum.get());
+        value.get().clamp(min.min(max), min.max(max))
+    };
+    card(
+        palette,
+        "A Slider with a range and steps.",
+        "Change the bounds, the pointer step or the amount a direction key moves the Slider.",
+        view()
+            .w_full()
+            .flex_row()
+            .flex_wrap()
+            .items_start()
+            .gap(px(16.0))
+            .child(
+                view()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(framed(
+                        200.0,
+                        None,
+                        fluent_slider(
+                            Prop::bind(|| Some(SharedString::from("Control header"))),
+                            Prop::bind(shown_value),
+                            SliderSettings::new()
+                                .range(minimum, maximum)
+                                // A draft below the field's minimum must not reset its caret.
+                                .step(Prop::bind(move || step.get().max(1.0)))
+                                .small_change(small),
+                            move |next| value.set(next),
+                        )
+                        .optional_label(Prop::bind(named("Slider2"))),
+                    ))
+                    .child(output(palette, move || {
+                        format!("Slider2.Value = {}", shown(shown_value()))
+                    })),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(260.0))
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(number_option(palette, "Minimum", minimum, None))
+                    .child(number_option(palette, "Maximum", maximum, None))
+                    .child(number_option(palette, "StepFrequency", step, Some(1.0)))
+                    .child(number_option(palette, "SmallChange", small, None)),
+            ),
+    )
+}
+
+/// Opt-in native regressions without adding fixtures to the visible examples.
+fn lifecycle_fixtures(palette: Palette) -> impl IntoElement {
+    let disabled = signal(false);
+    let visible = signal(true);
+    let first = (signal(0.0_f64), signal(0_u32), signal(0_u32));
+    let second = (signal(0.0_f64), signal(0_u32), signal(0_u32));
+    let first_name = "Disable during drag";
+    let second_name = "Remove on commit";
+    let readout = |name, (value, changes, commits): (Signal<f64>, Signal<u32>, Signal<u32>)| {
+        move || {
+            format!(
+                "{name}.Value = {} changes={} commits={}",
+                shown(value.get()),
+                changes.get(),
+                commits.get()
+            )
+        }
+    };
+    specimen(
+        view()
+            .items_start()
+            .gap(px(16.0))
+            .child(row(
+                palette,
+                200.0,
+                fluent_slider_with_commit(
+                    None::<SharedString>,
+                    first.0,
+                    SliderSettings::new().disabled(disabled),
+                    move |next| {
+                        first.0.set(next);
+                        first.1.set(first.1.get() + 1);
+                        disabled.set(true);
+                    },
+                    move |_| first.2.set(first.2.get() + 1),
+                )
+                .optional_label(Prop::bind(named(first_name))),
+                readout(first_name, first),
+            ))
+            .child(when(visible, move || {
+                framed(
+                    200.0,
+                    None,
+                    fluent_slider_with_commit(
+                        None::<SharedString>,
+                        second.0,
+                        SliderSettings::new(),
+                        move |next| {
+                            second.0.set(next);
+                            second.1.set(second.1.get() + 1);
+                        },
+                        move |_| {
+                            second.2.set(second.2.get() + 1);
+                            visible.set(false);
+                        },
+                    )
+                    .optional_label(Prop::bind(named(second_name))),
+                )
+            }))
+            .child(output(palette, readout(second_name, second))),
+    )
+}
+
 #[component]
 fn SliderSpecimen() -> impl IntoElement {
     let (theme, _appearance) = specimen_theme_with_appearance();
@@ -105,10 +281,12 @@ fn SliderSpecimen() -> impl IntoElement {
         theme,
         move || {
             let palette = FluentTheme::current().palette();
+            if std::env::args().any(|arg| arg == "--probe-lifecycle") {
+                return lifecycle_fixtures(palette).into_element();
+            }
             let simple = signal(0.0_f64);
             let changes = signal(0_u32);
             let commits = signal(0_u32);
-            let range = signal(800.0_f64);
             let ticks = signal(40.0_f64);
             let snaps = signal(SliderSnapTo::StepValues);
             let vertical = signal(0.0_f64);
@@ -152,35 +330,7 @@ fn SliderSpecimen() -> impl IntoElement {
                                 )
                             })),
                     ))
-                    .child(card(
-                        palette,
-                        "A Slider with a range and steps.",
-                        "The Gallery's options give this slider a 500 to 1000 range with a step of 10, \
-                         a small change of 10 and an initial value of 800. Every move lands on a \
-                         multiple of 10, and because 1000 is a multiple of the step the maximum is \
-                         reachable.",
-                        view()
-                            .flex_col()
-                            .items_start()
-                            .gap(px(12.0))
-                            .child(framed(
-                                200.0,
-                                None,
-                                fluent_slider(
-                                    Prop::bind(|| Some(SharedString::from("Control header"))),
-                                    range,
-                                    SliderSettings::new()
-                                        .range(500.0, 1000.0)
-                                        .step(10.0)
-                                        .small_change(10.0),
-                                    move |next| range.set(next),
-                                )
-                                .optional_label(Prop::bind(named("Slider2"))),
-                            ))
-                            .child(output(palette, move || {
-                                format!("Slider2.Value = {}", shown(range.get()))
-                            })),
-                    ))
+                    .child(range_example(palette))
                     .child(card(
                         palette,
                         "A Slider with tick marks.",

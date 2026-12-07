@@ -347,7 +347,21 @@ fn paint(palette: Palette, disabled: bool, pressed: bool, hovered: bool) -> Pain
 
 /// `[min, max]` ordered, so a caller that swaps the two still gets a range.
 fn span(min: f64, max: f64) -> (f64, f64) {
-    if min <= max { (min, max) } else { (max, min) }
+    if !min.is_finite() || !max.is_finite() || !(max - min).is_finite() {
+        (0.0, 100.0)
+    } else if min <= max {
+        (min, max)
+    } else {
+        (max, min)
+    }
+}
+
+fn bounded(value: f64, low: f64, high: f64) -> f64 {
+    if value.is_nan() {
+        low
+    } else {
+        value.clamp(low, high)
+    }
 }
 
 /// Where `value` sits in the thumb's travel, from 0 at `min` to 1 at `max`.
@@ -369,11 +383,13 @@ fn value_at(fraction: f32, min: f64, max: f64) -> f64 {
 /// `from` is nearest, kept inside the range; a tie keeps the smaller one.
 fn closest_step(step: f64, from: f64, min: f64, max: f64) -> f64 {
     let (low, high) = span(min, max);
-    if !step.is_finite() || step <= 0.0 {
-        return from.clamp(low, high);
+    let from = bounded(from, low, high);
+    let units = from / step;
+    if !step.is_finite() || step <= 0.0 || !units.is_finite() {
+        return from;
     }
-    let next = ((from / step).ceil() * step).min(high);
-    let previous = ((from / step).floor() * step).max(low);
+    let next = (units.ceil() * step).clamp(low, high);
+    let previous = (units.floor() * step).clamp(low, high);
     if (from - previous).abs() <= (next - from).abs() {
         previous
     } else {
@@ -394,6 +410,26 @@ fn effective_step(snaps_to: SliderSnapTo, step: f64, tick_frequency: f64) -> f64
     } else {
         0.0
     }
+}
+
+/// WinUI's `Step` uses the keyboard interval's own grid, not the pointer's.
+fn keyboard_step(now: f64, direction: f64, distance: f64, low: f64, high: f64) -> f64 {
+    if !distance.is_finite() || distance <= 0.0 {
+        return now;
+    }
+    // The maximum may be the end of a shortened interval. Step back to the
+    // last full grid point rather than skipping it.
+    let units = high / distance;
+    if direction < 0.0 && now == high && units.is_finite() && units.fract().abs() > SAME_VALUE {
+        return bounded(units.floor() * distance, low, high);
+    }
+    closest_step(distance, now + direction * distance, low, high)
+}
+
+/// The axis offset measured from the screen's top or left, shared by the
+/// thumb, its tooltip and each tick. `offset` is measured from the minimum.
+fn axis_origin(travel: f32, offset: f32, vertical: bool) -> f32 {
+    if vertical { travel - offset } else { offset }
 }
 
 /// The tick marks' ordinals: `0` at `min`, `TickFrequency` apart, the last one
@@ -497,8 +533,9 @@ fn shell(
     let change = stored(change);
     let commit = stored(commit);
 
-    let low = move || settings.min.get();
-    let high = move || settings.max.get();
+    let range = move || span(settings.min.get(), settings.max.get());
+    let low = move || range().0;
+    let high = move || range().1;
     let step = move || {
         effective_step(
             settings.snaps_to.get(),
@@ -508,14 +545,15 @@ fn shell(
     };
     // The value the slider draws: the drag's proposal until the caller answers
     // it, then the caller's own.
-    let shown = move || match pending.get() {
-        Some(next) => next,
-        None => value.get(),
+    let shown = move || {
+        let (low, high) = range();
+        bounded(pending.get().unwrap_or_else(|| value.get()), low, high)
     };
     // The thumb's travel: `UpdateTrackLayout` scales `track - thumb`, which
     // keeps the 18 DIP thumb inside the track at both ends.
     let travel = move || (length.get() - THUMB_SIZE).max(0.0);
     let offset = move || fraction(shown(), low(), high()) * travel();
+    let thumb_origin = move || axis_origin(travel(), offset(), vertical);
     // WinUI places the tooltip 20 DIP from the thumb for a pointer and 12 for
     // the keyboard (`DEFAULT_MOUSE_OFFSET` / `DEFAULT_KEYBOARD_OFFSET`). Touch
     // would be 44, but NSH's touch events don't say which device they come
@@ -529,14 +567,8 @@ fn shell(
     };
     let paint_now = move || paint(palette, settings.disabled.get(), held.get(), over.get());
     let snap = move |next: f64| {
-        let (low, high) = (low(), high());
-        let clamped = next.clamp(low, high);
-        let step = step();
-        if step > 0.0 {
-            closest_step(step, clamped, low, high)
-        } else {
-            clamped
-        }
+        let (low, high) = range();
+        closest_step(step(), next, low, high)
     };
     // The vertical track grows upward: WinUI puts its minimum at the bottom,
     // so a point's distance from the minimum end is measured from the bottom.
@@ -562,42 +594,49 @@ fn shell(
     // is nothing left to commit when no press is in progress.
     let apply = move |next: f64| {
         if (next - shown()).abs() > SAME_VALUE {
+            let answer = commit.get();
             change.with(|answer| answer(next));
-            commit.with(|answer| {
-                if let Some(answer) = answer {
-                    answer(next);
-                }
-            });
+            if !settings.disabled.get_untracked()
+                && let Some(answer) = answer
+            {
+                answer(next);
+            }
         }
+    };
+    let track_value = move |position: f32| {
+        // `MoveThumbToPoint` uses distance past half a thumb over the travel.
+        let travelled = travel();
+        let fraction = if travelled <= 0.0 {
+            0.0
+        } else {
+            ((position - THUMB_SIZE / 2.0) / travelled).clamp(0.0, 1.0)
+        };
+        snap(value_at(fraction, low(), high()))
     };
     let begin = move |position: f32| {
         let on_thumb = is_on_thumb(position);
-        let start = shown();
-        let next = if on_thumb {
-            start
-        } else {
-            // `MoveThumbToPoint`: the click's distance past the thumb's half,
-            // over the travel, is the fraction the value jumps to.
-            let travelled = travel();
-            let fraction = if travelled <= 0.0 {
-                0.0
-            } else {
-                ((position - THUMB_SIZE / 2.0) / travelled).clamp(0.0, 1.0)
-            };
-            snap(value_at(fraction, low(), high()))
-        };
         drag.replace(Some(Drag {
             from: position,
-            value: next,
+            value: shown(),
             on_thumb,
         }));
         held.set(true);
         if !on_thumb {
-            propose(next);
+            propose(track_value(position));
         }
     };
     let advance = move |position: f32| {
         let Some(state) = drag.get() else { return };
+        if !state.on_thumb {
+            propose(track_value(position));
+            return;
+        }
+        if position == state.from {
+            // Releasing a stationary thumb must not re-snap a keyboard value.
+            let (low, high) = range();
+            propose(bounded(state.value, low, high));
+            return;
+        }
         let travelled = travel();
         if travelled <= 0.0 {
             return;
@@ -614,7 +653,8 @@ fn shell(
             pending.set(None);
             return;
         }
-        if pressed && let Some(next) = pending.get() {
+        if pressed && pending.get().is_some() {
+            let next = shown();
             commit.with(|answer| {
                 if let Some(answer) = answer {
                     answer(next);
@@ -624,23 +664,46 @@ fn shell(
         // The caller answers `change` inside this press, so one render is
         // enough for its value to replace the proposal; a caller that keeps
         // the old value gets the old thumb back.
-        after_render(move || pending.set(None));
+        after_render(move || {
+            // The commit callback may remove this slider before the next frame.
+            pending.try_set(None);
+        });
     };
-    let small = move || {
-        let small_change = settings.small_change.get();
-        if small_change > 0.0 {
-            small_change
-        } else if step() > 0.0 {
-            step()
-        } else {
-            (high() - low()) / 10.0
+    effect(move || {
+        if settings.disabled.get() {
+            finger.replace(None);
+            keyed.set(false);
+            over.set(false);
+            thumb_over.set(false);
+            finish(false);
         }
-    };
+    });
     let nudge = move |direction: f64, page: bool| {
-        let now = shown();
-        let (low, high) = (low(), high());
-        let distance = if page { (high - low) / 10.0 } else { small() };
-        apply(snap((now + direction * distance).clamp(low, high)));
+        if settings.disabled.get_untracked() {
+            return;
+        }
+        let (low, high) = range();
+        let tenth = (high - low) / 10.0;
+        let tick = settings.tick_frequency.get();
+        let small = settings.small_change.get();
+        let distance =
+            if settings.snaps_to.get() == SliderSnapTo::Ticks && tick.is_finite() && tick > 0.0 {
+                if page {
+                    let rounded = (tenth / tick).round().max(1.0) * tick;
+                    if rounded.is_finite() { rounded } else { tenth }
+                } else {
+                    tick
+                }
+            } else if page {
+                tenth
+            } else if small.is_finite() && small > 0.0 {
+                small
+            } else if step() > 0.0 {
+                step()
+            } else {
+                tenth
+            };
+        apply(keyboard_step(shown(), direction, distance, low, high));
     };
 
     let ink = move || {
@@ -672,6 +735,12 @@ fn shell(
             move || tick_ordinals(low(), high(), settings.tick_frequency.get()),
             |ordinal| *ordinal,
             move |ordinal, _| {
+                let mark = move || {
+                    let offset =
+                        tick_fraction(ordinal.get(), low(), high(), settings.tick_frequency.get())
+                            * travel();
+                    axis_origin(travel(), offset, vertical) + (THUMB_SIZE - TICK_THICKNESS) / 2.0
+                };
                 view()
                     .absolute()
                     .pointer_events(PointerEvents::None)
@@ -691,30 +760,8 @@ fn shell(
                             style.w(px(TICK_THICKNESS)).h(px(TICK_LENGTH))
                         }
                     })
-                    .left(move || {
-                        px(if vertical {
-                            side.offset()
-                        } else {
-                            tick_fraction(
-                                ordinal.get(),
-                                low(),
-                                high(),
-                                settings.tick_frequency.get(),
-                            ) * (length.get() - TICK_THICKNESS).max(0.0)
-                        })
-                    })
-                    .top(move || {
-                        px(if vertical {
-                            (1.0 - tick_fraction(
-                                ordinal.get(),
-                                low(),
-                                high(),
-                                settings.tick_frequency.get(),
-                            )) * (length.get() - TICK_THICKNESS).max(0.0)
-                        } else {
-                            side.offset()
-                        })
-                    })
+                    .left(move || px(if vertical { side.offset() } else { mark() }))
+                    .top(move || px(if vertical { mark() } else { side.offset() }))
             },
         )
     };
@@ -849,7 +896,7 @@ fn shell(
         .h(px(THUMB_SIZE))
         .style_when(
             move || vertical,
-            |style| style.translate_y(move || px((travel() - offset()).max(0.0))),
+            |style| style.translate_y(move || px(thumb_origin())),
         )
         .style_when(
             move || !vertical,
@@ -873,7 +920,12 @@ fn shell(
     // vertical). `SetDefaultThumbToolTip` formats with `StepFrequency`'s
     // decimals, at most four, so a step of 10 shows "74" and one of 0.1 shows
     // "74.5".
-    let tooltip_open = move || held.get() || keyed.get();
+    let tooltip_open = move || !settings.disabled.get() && (held.get() || keyed.get());
+    let tooltip_duration = if theme.reduced_motion() {
+        0.0
+    } else {
+        TOOLTIP_FADE_MS
+    };
     let tooltip = view()
         .absolute()
         .whitespace_nowrap()
@@ -887,7 +939,7 @@ fn shell(
                 // right side of the box lands on the plot's left edge.
                 style
                     .left(px(0.0))
-                    .top(move || px(offset() + THUMB_SIZE / 2.0))
+                    .top(move || px(thumb_origin() + THUMB_SIZE / 2.0))
                     .pr(px(gap()))
                     .translate_x(relative(-1.0))
                     .translate_y(relative(-0.5))
@@ -899,7 +951,7 @@ fn shell(
                 // The box's bottom lands on the plot's top edge, then the
                 // padding leaves the gap above the thumb.
                 style
-                    .left(move || px(offset() + THUMB_SIZE / 2.0))
+                    .left(move || px(thumb_origin() + THUMB_SIZE / 2.0))
                     .bottom(px(0.0))
                     .pb(px((gap() - THUMB_TOP).max(0.0)))
                     .translate_x(relative(-0.5))
@@ -908,7 +960,7 @@ fn shell(
         )
         .opacity(move || if tooltip_open() { 1.0_f32 } else { 0.0_f32 })
         .transition_opacity()
-        .duration(TOOLTIP_FADE_MS)
+        .duration(tooltip_duration)
         .child(
             view()
                 .rounded(px(TOOLTIP_RADIUS))
@@ -974,10 +1026,18 @@ fn shell(
                         hit.focus();
                         begin(along(point.location));
                     }
-                    TouchPhase::Move if ours => advance(along(point.location)),
-                    TouchPhase::End | TouchPhase::Cancel if ours => {
+                    TouchPhase::Move if ours && !settings.disabled.get_untracked() => {
+                        advance(along(point.location));
+                    }
+                    TouchPhase::End if ours && !settings.disabled.get_untracked() => {
                         finger.replace(None);
-                        finish(event.phase == TouchPhase::End);
+                        // The end event can be the only report of the final coordinate.
+                        advance(along(point.location));
+                        finish(!settings.disabled.get_untracked());
+                    }
+                    TouchPhase::Move | TouchPhase::End | TouchPhase::Cancel if ours => {
+                        finger.replace(None);
+                        finish(false);
                     }
                     _ => {}
                 }
@@ -1075,13 +1135,14 @@ fn shell(
 /// like `Slider.Header`; it is hidden when `None`. `value` is the value the
 /// slider shows; `change` proposes the next one and the caller owns the value,
 /// so one signal can drive the slider and whatever it sets. Dragging proposes
-/// on every move and settles with [`fluent_slider_with_commit`]'s `commit` on
-/// release, as WinUI's `Change` and `ChangeEnd`.
+/// whenever the value changes. [`fluent_slider_with_commit`] also reports when
+/// the interaction settles.
 ///
 /// A press on the track jumps the value to the pointer, a press on the thumb
 /// drags from where it is, and both stop the thumb inside the track's ends.
-/// The keyboard's arrows step by `SmallChange`, PageUp and PageDown by a tenth
-/// of the range, and Home and End jump to the ends.
+/// The keyboard uses a separate interval (`SmallChange` for arrows, a tenth of
+/// the range for PageUp and PageDown). In tick mode these follow `TickFrequency`;
+/// Home and End always jump to the ends.
 ///
 /// The example WinUI Gallery shows for this control pairs it with the value it
 /// reports; see `docs/controls/slider.md`.
@@ -1101,9 +1162,9 @@ pub fn fluent_slider(
     )
 }
 
-/// [`fluent_slider`] with WinUI's `ChangeEnd`: `commit` gets the value once the
-/// press, the key or the automation action settles it, for work too costly to
-/// do on every move.
+/// [`fluent_slider`] with a `commit` callback for work too costly to do on
+/// every move. It gets the new value once a press, key or automation action
+/// settles it. Cancelled or disabled gestures do not commit.
 pub fn fluent_slider_with_commit(
     header: impl Into<Prop<Option<SharedString>>>,
     value: impl Into<Prop<f64>>,
@@ -1162,6 +1223,42 @@ mod tests {
         assert_near(fraction(11.0, 0.0, 10.0), 1.0, "above the range");
         assert_eq!(value_at(0.0, 10.0, 0.0), 0.0);
         assert_eq!(value_at(1.0, 10.0, 0.0), 10.0);
+    }
+
+    #[test]
+    fn invalid_bounds_fall_back_and_invalid_values_are_bounded() {
+        assert_eq!(span(f64::NAN, 1.0), (0.0, 100.0));
+        assert_eq!(span(0.0, f64::INFINITY), (0.0, 100.0));
+        assert_eq!(span(-f64::MAX, f64::MAX), (0.0, 100.0));
+        assert_eq!(bounded(f64::NAN, 5.0, 8.0), 5.0);
+        assert_eq!(bounded(f64::INFINITY, 5.0, 8.0), 8.0);
+        assert_eq!(closest_step(2.0, 9.0, 10.0, 0.0), 8.0);
+    }
+
+    #[test]
+    fn keyboard_uses_its_own_interval_and_reaches_a_short_final_step() {
+        assert_eq!(closest_step(10.0, 51.0, 0.0, 100.0), 50.0);
+        assert_eq!(keyboard_step(50.0, 1.0, 1.0, 0.0, 100.0), 51.0);
+        assert_eq!(closest_step(20.0, 50.0, 0.0, 100.0), 40.0);
+        assert_eq!(keyboard_step(40.0, 1.0, 10.0, 0.0, 100.0), 50.0);
+        assert_eq!(keyboard_step(100.0, -1.0, 30.0, 0.0, 100.0), 90.0);
+        assert_eq!(keyboard_step(90.0, 1.0, 30.0, 0.0, 100.0), 100.0);
+        assert_eq!(keyboard_step(5.0, 1.0, 0.0, 5.0, 5.0), 5.0);
+    }
+
+    #[test]
+    fn vertical_centres_move_up_from_the_minimum() {
+        let travel = 100.0 - THUMB_SIZE;
+        assert_near(
+            axis_origin(travel, 0.2 * travel, true) + THUMB_SIZE / 2.0,
+            74.6,
+            "-30",
+        );
+        assert_near(
+            axis_origin(travel, 0.8 * travel, true) + THUMB_SIZE / 2.0,
+            25.4,
+            "+30",
+        );
     }
 
     #[test]
