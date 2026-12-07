@@ -22,7 +22,7 @@ At a client width of 1008 DIP or more, the 320 DIP sidebar docks and can collaps
 
 ## Run the showcase
 
-The [showcase](showcase/Cargo.toml) renders one component on its own — no sidebar, no page header, no sample chrome — so a component can be compared with its WinUI page case by case. It starts with Button, following WinUI Gallery's `ButtonPage.xaml`: a text button with its disable switch, a 50 DIP graphic button, WinUI's three built-in styles (Default, Accent and Subtle), and the two wrapping layouts.
+The [showcase](showcase/Cargo.toml) renders one component on its own — no sidebar, no page header, no sample chrome — so a component can be compared with its WinUI page case by case. It starts with Button, following WinUI Gallery's `ButtonPage.xaml`: a text button with its disable switch, a 50 DIP graphic button, WinUI's three built-in styles (Default, Accent and Subtle), and the two wrapping layouts. The AutoSuggestBox specimen follows that page's two cases: a basic cat-breed suggestion box with its chosen-value line, and a search box with a query icon that shows the selected control's icon, title, and description.
 
 ```sh
 cargo run -p fluent-nsh-showcase --bin button --locked
@@ -41,6 +41,8 @@ cargo run -p fluent-nsh-showcase --bin button --locked
 `fluent_split_button` shares the anchored menu: its primary half runs a callback, and the chevron opens the menu. It has one Tab stop; Enter and Space activate on release, and F4 or Alt+Down opens the menu. Windows UI Automation can invoke the primary action or expand and collapse the menu separately. `fluent_toggle_split_button` adds a caller-owned checked state: the primary half proposes the opposite value, reports its click, and the control switches to the accent button look. See the [SplitButton reference](docs/controls/split-button.md).
 
 `fluent_toggle_switch` renders WinUI's ToggleSwitch: a 40×20 DIP track, a 12 DIP dot that grows to 14 on hover and a 17×14 capsule anchored 3 DIP from the track edge while pressed, a 154 DIP minimum width, an optional header above the track, and On/Off content that swaps instantly. Hold and drag the knob left or right; releasing at or beyond the midpoint toward the other end toggles the switch, while a shorter drag returns the knob to its original side. The checked fill cross-fades in 83 ms while the knob slides in 167 ms — both instant with reduced motion. Use `fluent_toggle_switch_with_content` for custom On/Off text. See the [ToggleSwitch reference](docs/controls/toggle-switch.md).
+
+`fluent_auto_suggest_box` is WinUI's editable suggestion field: a caller-owned text signal, a caller-supplied suggestion list, and an optional query button. Typing raises `on_text_change`; Up/Down move a highlight that skips disabled rows, Enter chooses the highlighted row or submits the current query, and Escape or a press outside closes the drop-down. Choosing a row writes its text back and reports `on_suggestion_chosen`; the query button, or Enter without a highlight, reports `on_query_submitted` with the text and any chosen value. Items may carry a 20 DIP icon and a secondary line. See the [AutoSuggestBox reference](docs/controls/auto-suggest-box.md).
 
 ## Design sources
 

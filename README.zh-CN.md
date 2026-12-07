@@ -44,7 +44,7 @@ cargo run -p fluent-nsh-gallery --bin fluent-nsh --locked
 
 ## 运行案例程序
 
-[showcase](showcase/Cargo.toml) 把一个组件单独渲染出来：没有侧栏、没有页标题、没有示例外壳，便于逐项对照 WinUI 对应页面的案例。目前从 Button 开始，内容取自 WinUI Gallery 的 `ButtonPage.xaml`：带禁用开关的文字按钮、50 DIP 图形按钮、WinUI 的三套内置样式（Default、Accent、Subtle），以及两种换行布局。
+[showcase](showcase/Cargo.toml) 把一个组件单独渲染出来：没有侧栏、没有页标题、没有示例外壳，便于逐项对照 WinUI 对应页面的案例。目前从 Button 开始，内容取自 WinUI Gallery 的 `ButtonPage.xaml`：带禁用开关的文字按钮、50 DIP 图形按钮、WinUI 的三套内置样式（Default、Accent、Subtle），以及两种换行布局。AutoSuggestBox 样张按同一页面的两个案例展示：带已选值一行的猫咪品种基础建议框，以及带查询图标、选中后显示控件图标／标题／说明的搜索框。
 
 ```sh
 cargo run -p fluent-nsh-showcase --bin button --locked
@@ -61,6 +61,8 @@ cargo run -p fluent-nsh-showcase --bin button --locked
 [控件](src/controls.rs)提供 Fluent 按钮、复选框、单选组和开关。`fluent_button` 支持常量和响应式文字，最小高度 32 DIP，内边距为 WinUI 的 11/5/11/6。纯图标操作用 `fluent_icon_button` 并提供可访问名称，其他内容用 `fluent_button_with`。三个入口共享外观、状态样式和原生激活行为。详见 [Button 参数与状态](docs/controls/button.md)。`fluent_drop_down_button` 与 `fluent_drop_down_icon_button` 在同一外壳上加 WinUI 的下拉菜单按钮，菜单默认锚定触发器下方 4 DIP，行样式取自 `MenuFlyout`，菜单使用窗口内 Acrylic（透明效果关闭或高对比度时实色回退），使用 250 ms 裁剪滑入和 83 ms 淡出（减少动效时即时开合），见 [DropDownButton 参数与状态](docs/controls/drop-down-button.md)。`fluent_hyperlink` 与 `fluent_hyperlink_with` 渲染 WinUI 的超链接按钮：32 DIP 盒高，强调色文字及其悬停、按下色阶，只有背景参与过渡。Enter 与 Space 在松键时激活，地址由构造参数提供，高对比度模式使用系统前景色和透明背景——见 [HyperlinkButton 参数与状态](docs/controls/hyperlink-button.md)。`fluent_repeat_button` 在按住时持续激活：按下帧先报一次，等待 `Delay`（默认 250 ms）后按 `Interval`（默认 250 ms）连报，松开、指针移出或禁用即停；Space 与 Return 同样重复，失焦时停止；无障碍调用仅激活一次——见 [RepeatButton 参数与状态](docs/controls/repeat-button.md)。`fluent_toggle_button`、`fluent_toggle_icon_button` 与 `fluent_toggle_button_with` 是保持状态的两态按钮：未选中是标准按钮，选中换成强调色并把填充画到 1 DIP 外边框，Space 与 Enter 在松键时切换，经 UI Automation 暴露 `TogglePattern`——见 [ToggleButton 参数与状态](docs/controls/toggle-button.md)。`fluent_radio` 返回受控的 `RadioOption`，绘制 WinUI 的 20 DIP 圆环与带悬停／按下动效的 12 DIP 内点。`fluent_radio_buttons`／`fluent_radio_buttons_row` 以单列／单行展示组标题和选项；每组只停一次 Tab，方向键跳过禁用项，不首尾循环——见 [RadioButton 参数与状态](docs/controls/radio-button.md)。
 
 `fluent_split_button` 提供 WinUI 的两半式按钮：主半执行回调、次半展开同一套锚定菜单。整体只有一个 Tab 停靠点，Enter／Space 松键时执行主操作，F4 与 Alt+Down 打开菜单；Windows UI Automation 可分别执行主操作和开关菜单。`fluent_toggle_split_button` 在此之上增加调用方持有的勾选态：主半提出相反值并仍报告点击，勾选后整体换成强调色按钮外观。详见 [SplitButton 参数与状态](docs/controls/split-button.md)。
+
+`fluent_auto_suggest_box` 是 WinUI 的可编辑建议框：文本由调用方持有，建议列表由调用方过滤，右侧可选查询按钮。输入时触发 `on_text_change`；Up／Down 移动高亮并跳过禁用行，Enter 选择高亮行或提交当前查询，Escape 或点击外部收起。选择行会回写文字并报告 `on_suggestion_chosen`；查询按钮或无高亮时按 Enter 报告 `on_query_submitted`，带上当前文字与已选值。条目可带 20 DIP 图标和次要说明行。详见 [AutoSuggestBox 参数与状态](docs/controls/auto-suggest-box.md)。
 
 ## 验证
 
