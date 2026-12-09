@@ -207,7 +207,7 @@ fn source_panel(
     let trigger = element_ref();
     let status = signal("");
     let copy = move || {
-        let answer = set_clipboard(snippet());
+        let answer = set_clipboard_text(snippet());
         spawn(async move {
             status.set(match answer.await {
                 ClipboardWrite::Written => "Copied to the clipboard",

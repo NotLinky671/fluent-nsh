@@ -13,5 +13,5 @@ path = "src/bin/button.rs"
 
 [dependencies]
 fluent-nsh = { path = ".." }
-nsh-base = { version = "=0.7.2", default-features = false }
-nsh-core = "=0.7.2"
+nsh-base = { version = "=0.9.0", default-features = false }
+nsh-core = "=0.9.0"

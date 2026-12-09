@@ -175,7 +175,7 @@ pub(super) fn icon_browser(
                 .text_color(p.ink),
         )
         .child(
-            virtual_list(
+            list(
                 move || results.with(|list| list.len()),
                 move |at| {
                     let icon_index =
@@ -283,7 +283,7 @@ fn icon_tile(index: Memo<Option<usize>>, copy_status: Signal<String>, p: Palette
             let Some(icon) = icon() else {
                 return;
             };
-            let answer = set_clipboard(rust_lookup(icon));
+            let answer = set_clipboard_text(rust_lookup(icon));
             spawn(async move {
                 let message = match answer.await {
                     ClipboardWrite::Written => {
