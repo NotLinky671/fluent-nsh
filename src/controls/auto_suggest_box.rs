@@ -454,15 +454,14 @@ pub fn fluent_auto_suggest_box(
             .selection_color(move || color(p.focus))
     };
 
-    let field = view()
-        .element_ref(&field_anchor)
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(MIN_WIDTH))
-        .h(px(FIELD_HEIGHT))
+    // Draw the rounded fill and border on a non-interactive underlay so
+    // thickening the focused bottom border from 1 to 2 DIP matches WinUI's
+    // sibling BorderElement and does not shrink or shift the inner input.
+    let chrome = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
         .rounded(px(FIELD_RADIUS))
         .style_when(
             move || open.get(),
@@ -502,12 +501,24 @@ pub fn fluent_auto_suggest_box(
             } else {
                 p.control_fill
             }
-        })
+        });
+
+    let field = view()
+        .element_ref(&field_anchor)
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .min_w(px(MIN_WIDTH))
+        .h(px(FIELD_HEIGHT))
+        .p(px(FIELD_BORDER))
         .on_layout(move |bounds: &Bounds<Points>| {
             if bounds.size.width.0 != field_width.get_untracked() {
                 field_width.set(bounds.size.width.0);
             }
         })
+        .child(chrome)
         .child(input);
 
     let field = if has_query {
@@ -784,9 +795,8 @@ fn button(
     };
     view()
         .absolute()
-        // NSH offsets absolute children from the inner edge of the field border.
-        .right(px(right - FIELD_BORDER))
-        .top(px((FIELD_HEIGHT - height) / 2.0 - FIELD_BORDER))
+        .right(px(right))
+        .top(px((FIELD_HEIGHT - height) / 2.0))
         .w(px(BUTTON_COLUMN))
         .h(px(height))
         .flex()

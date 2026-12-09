@@ -168,8 +168,9 @@ def helper_button_hover(probe, hwnd):
         eventually(lambda: not rows(probe), 'Escape did not close the suggestions')
         edit = node(probe, field, 'Edit')
         edit_center = center(hwnd, edit)
-        # The focused native edit is inside a 32 DIP field with 1 and 2 DIP borders.
-        scale = edit['bounds'][3] / 29
+        # The native edit stays inset 1 DIP from the 32 DIP field even when the
+        # focused bottom border thickens to 2 DIP on the underlay chrome.
+        scale = edit['bounds'][3] / 30
         buttons = [('Clear text', 'clear-hover' if field == BASIC else 'search-clear-hover', 32, 24)]
         if field == SEARCH:
             buttons.append((SUBMIT, 'query-hover', 30, 22))
