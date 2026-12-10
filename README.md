@@ -2,56 +2,97 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Fluent NSH is a Rust native component library inspired by Microsoft Fluent 2. The separate [Gallery application](gallery/Cargo.toml) exercises the library’s public APIs in a desktop window. The project uses the published Native Shell (NSH) 0.9.0 crates. The Gallery has Windows and macOS launchers. Windows has been verified on a native desktop. The Apple Silicon target has been cross-checked, and macOS desktop behavior still needs verification.
+**Fluent NSH** is a Rust native desktop component library inspired by Microsoft Fluent 2 / WinUI 3, built on the published Native Shell (`nsh-*` `0.9.0`) crates.
 
-The [WinUI style guide](docs/winui-style-guide.md) documents the design reference for color, typography, spacing, and control defaults. Window content draws in Segoe UI on Windows, the family WinUI resolves `XamlAutoFontFamily` to; macOS and Linux keep the system UI font, and `font_family` on any element overrides either. The [migration archive](docs/migration-from-gpui.md) retains the previous implementation, component specifications, and visual baselines.
+- **Design baseline**: Colors, typography, spacing, motion, and control defaults follow WinUI templates. See the [WinUI style guide](docs/winui-style-guide.md) and the [Fluent token snapshot](design/fluent-tokens.json).
+- **Platforms & current status**:
+  - **Windows**: Verified on a native desktop for interaction, UI Automation accessibility, and pixel probes. Window content defaults to Segoe UI (WinUI's `XamlAutoFontFamily`).
+  - **macOS**: Cross-checked on Apple Silicon with ongoing native desktop verification and visual refinement. Defaults to the system UI font.
+  - Any element can override its font family via `font_family`. For the previous GPUI implementation and baselines, see the [migration archive](docs/migration-from-gpui.md).
 
-## Run the Gallery
+## Workspace Layout
 
-Run from the repository root on Windows or macOS. Rustup selects the pinned toolchain.
+| Crate / Path | Description |
+| --- | --- |
+| [`fluent-nsh`](Cargo.toml) | Core library exporting theming, windowing, navigation, icons, and Fluent controls |
+| [`fluent-nsh-gallery`](gallery/Cargo.toml) | Full desktop Gallery app exercising public APIs (navigation, settings, icon browser, interactive demos) |
+| [`fluent-nsh-showcase`](showcase/Cargo.toml) | Standalone single-control specimens (no sidebar or chrome) for case-by-case WinUI comparison |
+
+## Quick Start
+
+The pinned Rust toolchain (`1.98.0`, MSRV `1.97`) is configured in [`rust-toolchain.toml`](rust-toolchain.toml). Run from the repository root on Windows or macOS:
+
+### Run the Gallery
 
 ```sh
 cargo run -p fluent-nsh-gallery --locked
 ```
 
-The [Gallery](gallery/src/component_gallery.rs) includes Button, Checkbox, RadioButton, ToggleSwitch, TextInput, Dialog, and Carousel samples. RadioButton follows WinUI Gallery with an initially unselected Options group and two colour groups that drive one swatch. The ToggleSwitch page follows WinUI Gallery: a bare switch with a disable option, and a "Toggle work" switch whose Working/Do work content drives a spinning indicator. **Feedback form** demonstrates Field, Label, Textarea, validation, and a searchable single-select Combobox. **Icons** shows the bundled Fluent System Icons by name, size, and style. On Windows, run `cargo run -p fluent-nsh-gallery --bin fluent-nsh --locked` to open the standalone Dialog, TextInput, and Carousel sample.
+The Gallery includes a custom title bar, responsive three-mode sidebar navigation (`>= 1008 DIP` docked, `641–1007 DIP` compact icon rail, `< 641 DIP` hidden overlay), `Ctrl+K` search, session state persistence, the Fluent System Icons browser, and **Settings** for theme and backdrop switching:
 
-At a client width of 1008 DIP or more, the 320 DIP sidebar docks and can collapse to a 48 DIP icon rail. From 641 DIP to just under 1008 DIP, the rail is the default and the full sidebar opens over the page. Below 641 DIP, the toggle opens the overlay from a fully hidden sidebar. Expand **Controls → Basic input** to open **Button**, which shows the WinUI Gallery examples: a text button with a disable option, a graphic button, the built-in styles, and long text that wraps, each with a Rust usage example that can be copied while **Source code** is expanded. Press Ctrl+K to focus search and Enter to open the first result. **Settings** opens from the bottom of the sidebar. The Gallery remembers navigation and sample values during the session.
+- **App theme**: Live Light / Dark switching (follows system colors and disables the selector when a Windows contrast theme is active).
+- **Window backdrop**: Mica (default), Mica Alt, Desktop Acrylic, and Solid on Windows 11 22H2+; System material (default) and Solid on macOS, falling back to Solid when Reduce Transparency is enabled.
 
-**App theme** switches between Light and Dark. **Window backdrop** offers Mica, Mica Alt, Desktop Acrylic and Solid on Windows 11 22H2 or later. Earlier Windows versions and high-contrast mode use a solid surface. On macOS the choices are System material and Solid, with a solid fallback while Reduce Transparency is enabled. The content area shows that material through WinUI's `LayerFillColorDefault` layer (50 % white in Light, 30 % `#3A3A3A` in Dark), under an 8 DIP top-left corner and a 1 DIP `CardStrokeColorDefault` edge; high-contrast mode fills it solid and drops the edge. Settings apply to the current session.
+On Windows, you can also launch the minimal standalone demo (Dialog, TextInput, Carousel):
 
-## Run the showcase
+```powershell
+cargo run -p fluent-nsh-gallery --bin fluent-nsh --locked
+```
 
-The [showcase](showcase/Cargo.toml) renders one component on its own — no sidebar, no page header, no sample chrome — so a component can be compared with its WinUI page case by case. It starts with Button, following WinUI Gallery's `ButtonPage.xaml`: a text button with its disable switch, a 50 DIP graphic button, WinUI's three built-in styles (Default, Accent and Subtle), and the two wrapping layouts. The AutoSuggestBox specimen follows that page's two cases: a basic cat-breed suggestion box with its chosen-value line, and a search box with a query icon that shows the selected control's icon, title, and description.
-
-The [Slider specimen](showcase/src/bin/slider.rs) follows the four WinUI Gallery Slider examples: simple, range and steps with four live numeric options, outside ticks with a snap-mode selector, and vertical. Slider is not wired into the project Gallery.
+### Run Standalone Control Specimens (Showcase)
 
 ```sh
 cargo run -p fluent-nsh-showcase --bin button --locked
+cargo run -p fluent-nsh-showcase --bin auto_suggest_box --locked
 cargo run -p fluent-nsh-showcase --bin slider --locked
 ```
 
-`--light`, `--dark`, `--high-contrast-preview` and `--reduced-motion` pin the theme for a review or a screenshot. `scripts/windows/smoke_button_specimen.py` drives the window through every case and saves the light, dark and high-contrast renders.
+All specimens accept theme-pinning flags for visual review and screenshots:
 
-## Public APIs
+- `--light` / `--dark`
+- `--high-contrast-preview`
+- `--reduced-motion`
 
-[NavigationView](src/navigation_view.rs) accepts groups of nested destinations, icons, and an application-controlled selection. It supplies responsive pane layout, branch expansion, an optional search field and back button, and native navigation semantics. Use `navigation_view_with_content_background` with `Palette::content_layer()` to let the window backdrop show through. In docked and compact rail layouts, the content fill starts at the inner edge of the rounded border. High contrast uses an opaque fill and a transparent border. The floating pane uses an in-app Acrylic treatment with blurred page content, a theme tint, fine grain, and a soft shadow. High contrast and system transparency preferences use solid pane fills. [The Gallery adapter](gallery/src/gallery_navigation.rs) supplies routes, page content, history, and focus after a route change.
+See the component table below for all available `--bin` targets.
 
-[FluentTheme](src/theme.rs) binds the app’s color scheme and provides accessible colors. [The window API](src/window.rs) launches the native backend, creates themed windows, and supplies caption layout and system backdrop controls. The [Gallery settings page](gallery/src/gallery_settings.rs) uses these public APIs for theme and material selection.
+## Controls & Public APIs
 
-[Controls](src/controls.rs) provides the Fluent button, checkbox, radio group, switch and toggle switch. `fluent_button` accepts constant or reactive text (32 DIP minimum height and WinUI's 11/5/11/6 padding). Use `fluent_icon_button` for a named icon-only action or `fluent_button_with` for custom content. All three share the appearance, state styling, and native activation. Details are in the [Button reference](docs/controls/button.md). `fluent_drop_down_button` and `fluent_drop_down_icon_button` add WinUI's drop-down menu button on top of that shell, with the flyout anchored 4 DIP below by default, row styling taken from `MenuFlyout`, in-app acrylic with a solid accessibility fallback, a 250 ms clipped slide-in and an 83 ms fade-out (instant with reduced motion) — see the [DropDownButton reference](docs/controls/drop-down-button.md). `fluent_hyperlink` and `fluent_hyperlink_with` render WinUI's hyperlink button: a 32 DIP box, the accent text colour with its hover and pressed steps, background-only animation, and a single destination with no hover bubble. Enter and Space activate on release, and high-contrast mode uses the system foreground colors over a transparent background — see the [HyperlinkButton reference](docs/controls/hyperlink-button.md). `fluent_repeat_button` keeps firing while the button is held: once on the press frame, then again after `Delay` (250 ms by default) and every `Interval` (250 ms by default), stopping on release, pointer exit, or disable. Space and Return repeat the same way and stop on focus loss. Assistive activation fires once — see the [RepeatButton reference](docs/controls/repeat-button.md). `fluent_radio` returns a controlled `RadioOption` with WinUI's 20 DIP ring and 12 DIP dot, animated on hover and press. `fluent_radio_buttons` and `fluent_radio_buttons_row` arrange options in a single column or row, with one Tab stop per group and arrow navigation that skips disabled items without wrapping. The selected value stays with the caller, and arrow keys roam and select within a group — see the [RadioButton reference](docs/controls/radio-button.md).
+### Input & Selection Controls
 
-`fluent_split_button` shares the anchored menu: its primary half runs a callback, and the chevron opens the menu. It has one Tab stop; Enter and Space activate on release, and F4 or Alt+Down opens the menu. Windows UI Automation can invoke the primary action or expand and collapse the menu separately. `fluent_toggle_split_button` adds a caller-owned checked state: the primary half proposes the opposite value, reports its click, and the control switches to the accent button look. See the [SplitButton reference](docs/controls/split-button.md).
+| Control | Primary APIs | Spec | Showcase `--bin` |
+| --- | --- | --- | --- |
+| Button | `fluent_button`, `fluent_icon_button`, `fluent_button_with` | [button.md](docs/controls/button.md) | `button` |
+| DropDownButton | `fluent_drop_down_button`, `fluent_drop_down_icon_button` | [drop-down-button.md](docs/controls/drop-down-button.md) | `drop_down_button` |
+| HyperlinkButton | `fluent_hyperlink`, `fluent_hyperlink_with` | [hyperlink-button.md](docs/controls/hyperlink-button.md) | `hyperlink_button` |
+| RepeatButton | `fluent_repeat_button` | [repeat-button.md](docs/controls/repeat-button.md) | `repeat_button` |
+| ToggleButton | `fluent_toggle_button`, `fluent_toggle_icon_button`, `fluent_toggle_button_with` | [toggle-button.md](docs/controls/toggle-button.md) | `toggle_button` |
+| SplitButton | `fluent_split_button` | [split-button.md](docs/controls/split-button.md) | `split_button` |
+| ToggleSplitButton | `fluent_toggle_split_button` | [split-button.md](docs/controls/split-button.md) | `toggle_split_button` |
+| CheckBox | `fluent_checkbox` | [checkbox.md](docs/controls/checkbox.md) | `checkbox` |
+| RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
+| ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
+| Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
+| ComboBox | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
+| AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 
-`fluent_toggle_switch` renders WinUI's ToggleSwitch: a 40×20 DIP track, a 12 DIP dot that grows to 14 on hover and a 17×14 capsule anchored 3 DIP from the track edge while pressed, a 154 DIP minimum width, an optional header above the track, and On/Off content that swaps instantly. Hold and drag the knob left or right; releasing at or beyond the midpoint toward the other end toggles the switch, while a shorter drag returns the knob to its original side. The checked fill cross-fades in 83 ms while the knob slides in 167 ms — both instant with reduced motion. Use `fluent_toggle_switch_with_content` for custom On/Off text. See the [ToggleSwitch reference](docs/controls/toggle-switch.md).
+### Navigation, Containers & Forms
 
-`fluent_auto_suggest_box` follows WinUI's editable suggestion field with caller-owned text, caller-supplied suggestions, and an optional query button. Up/Down highlight suggestions and skip disabled rows. Clicking a suggestion or confirming it with Enter reports `on_query_submitted` with the chosen value. Enter without a highlight and the query button submit the current text. The list closes when focus moves elsewhere, the control is disabled, the user presses Escape, or the user clicks outside. Items may carry a 20 DIP icon and a secondary line. See the [AutoSuggestBox reference](docs/controls/auto-suggest-box.md).
+- **NavigationView** ([`src/navigation_view.rs`](src/navigation_view.rs)): Nested destination groups, responsive three-mode pane layout, search, back history, native accessibility, and `navigation_view_with_content_background` with `Palette::content_layer()` to reveal the window backdrop; floating panes use in-app Acrylic with solid accessibility fallbacks.
+- **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native NSH modal container with Fluent 250 ms scale/fade motion, in-app keyboard handling, focus restoration, and reduced-motion support.
+- **TextInput** ([`src/text_input.rs`](src/text_input.rs)): Native single-line editor with controlled value, UTF-16 selection, submission, readonly/disabled states, and password masking (`F2` toggles masking while focused).
+- **Carousel** ([`src/carousel.rs`](src/carousel.rs)): Side previews, button and arrow-key wrapping, direction reversal, reduced motion, and UIA active-slide announcements.
+- **Form & Single-Select Combobox** ([`src/form.rs`](src/form.rs), [`src/combobox.rs`](src/combobox.rs)): `Field`, `Label`, and `Textarea` validation building blocks, plus a searchable single-select Combobox (arrow keys skip disabled items, Enter commits, Escape dismisses).
 
-## Design sources
+### Theme, Windowing & Icons
 
-The [Fluent 2 token snapshot](design/fluent-tokens.json) is a reference for component work. [The snapshot script](scripts/snapshot-tokens.mjs) captures it from the pinned Fluent UI package. The [bundled icon catalog](assets/fluent-icons.tsv) and [license](assets/fluent-icons.LICENSE) come from Microsoft's [pinned Fluent System Icons snapshot](https://github.com/microsoft/fluentui-system-icons/tree/a3de63245b4fa49c30e20d9838593a105affe774). Use [the icon generator](scripts/generate_icons.py) with the [source archive](https://codeload.github.com/microsoft/fluentui-system-icons/tar.gz/a3de63245b4fa49c30e20d9838593a105affe774) to regenerate assets or check them with `--check`.
+- **Theme & Windowing** ([`src/theme.rs`](src/theme.rs), [`src/window.rs`](src/window.rs)): `FluentTheme` manages palettes, high contrast, and motion preferences; the window API wraps native app startup, custom title bar layout, and system backdrops.
+- **Fluent System Icons** ([`src/icons.rs`](src/icons.rs)): Bundles 3,004 icon names and 20,957 SVG variants from Microsoft's MIT-licensed snapshot [`a3de6324`](https://github.com/microsoft/fluentui-system-icons/tree/a3de63245b4fa49c30e20d9838593a105affe774), looked up by exact name, size, style (Regular, Filled, Light, Color), and direction without implicit fallbacks. Regenerate or verify assets with [the icon generator](scripts/generate_icons.py) and the [pinned source archive](https://codeload.github.com/microsoft/fluentui-system-icons/tar.gz/a3de63245b4fa49c30e20d9838593a105affe774) (`python scripts/generate_icons.py <archive.tar.gz> --check`).
 
-## Verify
+## Verification
+
+See [engineering rules](docs/code-standards.md) and the [subsystem map](docs/subsystems/README.md) for contributor guidelines and the full verification matrix.
+
+### Workspace Checks
 
 ```sh
 cargo fmt --all --check
@@ -62,4 +103,38 @@ cargo build --workspace --bins --locked
 cargo deny --locked check
 ```
 
-The [Windows probes](scripts/windows) need an interactive desktop, Python with Pillow, and Windows PowerShell. For example, after building both binaries, run `python scripts/windows/smoke_navigation_windows.py` to verify routing, settings, and window backdrops. See the [Chinese guide](README.zh-CN.md#验证) for the full probe commands and [Windows verification record](docs/validation-windows.md) for the evidence and remaining gaps. Contributor guidance is in [the engineering rules](docs/code-standards.md).
+### Windows Automation Probes & Manual Checks
+
+The Python probes under [`scripts/windows/`](scripts/windows) require an interactive Windows desktop, Pillow, and Windows PowerShell (UI Automation). Each probe launches the target binary, asserts UIA trees and pixel expectations, and saves screenshots:
+
+```powershell
+# Gallery, controls, form, and navigation probes
+python scripts/windows/smoke_windows.py
+python scripts/windows/smoke_windows.py --mode reduced-motion --out target/windows-smoke-reduced-motion
+python scripts/windows/smoke_windows.py --mode high-contrast --out target/windows-smoke-high-contrast
+python scripts/windows/smoke_button_windows.py
+python scripts/windows/smoke_controls_windows.py
+python scripts/windows/smoke_unified_windows.py
+python scripts/windows/smoke_form_windows.py
+python scripts/windows/smoke_navigation_windows.py
+
+# Specimen probes (see scripts/windows/ for the full list)
+python scripts/windows/smoke_button_specimen.py
+python scripts/windows/smoke_auto_suggest_box_specimen.py
+python scripts/windows/smoke_slider_specimen.py
+```
+
+- Accessibility modes default to launch-flag previews without modifying Windows settings. Pass `--system-settings` when verifying against live Windows Contrast Themes or Animation Effects settings.
+- See the [Windows verification record](docs/validation-windows.md) for recorded evidence, Narrator checks, and Chinese IME verification notes.
+
+## Documentation
+
+- [WinUI Style Guide](docs/winui-style-guide.md)
+- [Engineering Rules & Component Inventory](docs/code-standards.md)
+- [Subsystem Map](docs/subsystems/README.md)
+- [Windows Verification Record](docs/validation-windows.md)
+- [GPUI Migration Archive](docs/migration-from-gpui.md)
+
+## License
+
+Licensed under [Apache-2.0](Cargo.toml). Bundled Fluent System Icons assets are subject to their included [MIT license](assets/fluent-icons.LICENSE).
