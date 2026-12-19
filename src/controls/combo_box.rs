@@ -342,9 +342,13 @@ pub fn fluent_combo_box(
                 .rounded(px(DROPDOWN_RADIUS))
                 .px(px(0.0))
                 .py(px(DROPDOWN_PAD_Y))
-                .style_with(move |s| match motion.frame.get() {
-                    OpenFrame::Clipped(clip) => s.clip_path(clip).shadow_none(),
-                    OpenFrame::Shadow(opacity) => p.theme_shadow_with_opacity(s, 32.0, opacity),
+                .style_with(move |s| {
+                    // Keep the same native popup bounds across the reveal and fade.
+                    let (s, opacity) = match motion.frame.get() {
+                        OpenFrame::Clipped(clip) => (s.clip_path(clip), 0.0),
+                        OpenFrame::Shadow(opacity) => (s, opacity),
+                    };
+                    p.theme_shadow_with_opacity(s, 32.0, opacity)
                 })
         })
         .on_open_change(move |event: &SelectEvent| {

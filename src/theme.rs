@@ -116,11 +116,18 @@ fn theme_shadow_layers(translation_z: f32, dark: bool, opacity: f32) -> Vec<BoxS
     // At flyout depth, NSH's CSS blur falls off more slowly than the
     // WinUI composition shadow. Match the measured edge profile.
     let flyout = elevation == 16.0;
+    // NSH Windows excludes zero-alpha shadows from the popup's drawn area.
+    // Reserve the final bounds from the first frame with the smallest packed
+    // alpha, or the first visible shadow moves and resizes the popup HWND.
+    let mut alpha = directional_opacity * opacity;
+    if cfg!(windows) && flyout {
+        alpha = alpha.max(1.0 / 255.0);
+    }
     let mut layers = vec![BoxShadow {
         offset_y: px(if flyout { 9.0 } else { elevation * 0.5 }),
         blur: px(if flyout { 12.0 } else { elevation }),
         spread: px(if flyout { -2.0 } else { 0.0 }),
-        color: shade(directional_opacity * opacity).into(),
+        color: shade(alpha).into(),
         ..Default::default()
     }];
     if elevation > 16.0 {
@@ -149,7 +156,10 @@ impl Palette {
         translation_z: f32,
         opacity: f32,
     ) -> StyleRefinement {
-        if self.high_contrast || !translation_z.is_finite() || translation_z < 4.0 || opacity <= 0.0
+        if self.high_contrast
+            || !translation_z.is_finite()
+            || translation_z < 4.0
+            || (!cfg!(windows) && opacity <= 0.0)
         {
             return style.shadow_none();
         }
@@ -540,6 +550,25 @@ mod tests {
             palette.section_border.dark.to_hex(),
             Palette::CARD_EDGE.dark.to_hex()
         );
+    }
+
+    #[test]
+    fn flyout_shadow_keeps_its_bounds_even_when_the_fade_rounds_to_zero() {
+        let minimum = if cfg!(windows) { 1.0 / 255.0 } else { 0.0 };
+        for dark in [false, true] {
+            let full = theme_shadow_layers(32.0, dark, 1.0)[0];
+            for opacity in [0.0, 0.0001] {
+                let start = theme_shadow_layers(32.0, dark, opacity)[0];
+                assert_eq!(start.is_visible(), cfg!(windows));
+                assert_eq!(
+                    start,
+                    BoxShadow {
+                        color: shade(minimum).into(),
+                        ..full
+                    }
+                );
+            }
+        }
     }
 
     #[test]

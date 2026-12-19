@@ -14,6 +14,8 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+from PIL import ImageGrab
+
 from smoke_windows import (
     Automation,
     Probe,
@@ -69,6 +71,13 @@ def render(flags, out, name, exercise_case):
                 automation.close()
             finally:
                 close_app(app, hwnd)
+
+
+def client_frame(probe):
+    # PrintWindow on the owner omits NSH's separate popup surface.
+    x, y = helpers.client_origin(probe.hwnd)
+    w, h = helpers.client_size(probe.hwnd)
+    return ImageGrab.grab((x, y, x + w, y + h), all_screens=True)
 
 
 def tree(probe):
@@ -367,6 +376,36 @@ def selected_pill_press(probe, appearance='light'):
         u.SetCursorPos(previous.x, previous.y)
 
 
+def open_without_jump(probe):
+    """The shadow must not move or resize the native popup after first show."""
+    x, y = client_point(probe, combo(probe, COLORS)['bounds'])
+    # Sample the plain canvas 3 DIP outside the 200 DIP field, beside Yellow.
+    point = x + round(103 * probe.scale), y + round(108 * probe.scale)
+
+    def brightness():
+        return client_frame(probe).getpixel(point)[0]
+
+    def popup_bounds():
+        hwnd = u.GetWindow(probe.hwnd, 6)  # GW_ENABLEDPOPUP returns the owner if none.
+        if not hwnd or hwnd == probe.hwnd or not u.IsWindowVisible(hwnd):
+            return None
+        rect = wintypes.RECT()
+        assert u.GetWindowRect(hwnd, c.byref(rect)), c.WinError()
+        return hwnd, rect.left, rect.top, rect.right, rect.bottom
+
+    canvas = brightness()
+    click(probe.hwnd, x, y)
+    first = eventually(popup_bounds, 'Colors popup did not appear')
+
+    def shadow_visible():
+        visible = brightness() <= canvas - 4
+        current = popup_bounds()
+        assert current == first, f'Popup jumped during reveal: {first} -> {current}'
+        return visible
+
+    eventually(shadow_visible, 'Colors popup shadow did not fade in')
+
+
 def light(probe):
     for name in (COLORS, FONT, SIZE):
         assert combo(probe, name)['role'] == 'ControlType.ComboBox'
@@ -375,7 +414,7 @@ def light(probe):
     wait_value(probe, SIZE, '11')
 
     # The pointer: open, pick Green, and the swatch and the value follow.
-    press(probe, COLORS)
+    open_without_jump(probe)
     shows(probe, 'Green')
     assert any(node['name'] == 'Yellow' for node in tree(probe))
     image = popup_border(probe, (229, 229, 229))
@@ -468,7 +507,7 @@ def main():
            appearance('light-pill', (229, 229, 229), press_appearance='light'))
     render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion',
            appearance('reduced-motion', (229, 229, 229), press_appearance='reduced-motion'))
-    print('ComboBox specimen: pressed pill, hover, selection, keyboard, scrolling and popup borders passed')
+    print('ComboBox specimen: stable popup, pressed pill, hover, selection, keyboard, scrolling and borders passed')
 
 
 if __name__ == '__main__':

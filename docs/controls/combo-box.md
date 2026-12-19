@@ -85,6 +85,7 @@ fluent_combo_box(
 ## 动画
 
 - 桌面展开：按 WinUI [SplitOpenThemeAnimation 的实现](https://github.com/microsoft/microsoft-ui-xaml/blob/main/dxaml/xcp/dxaml/lib/ThemeAnimations.cpp#L596-L683)，第一帧已经露出一段不透明的列表，不是从零高度开始。以选中行中心（未选时为首行）为轴，初始裁剪高度取弹层高度的一半，轴靠边时放大。接着上下裁剪边以**相同速度**向外展开，使用官方的 [250 ms 展开时长](https://github.com/microsoft/microsoft-ui-xaml/blob/main/dxaml/xcp/dxaml/lib/SplitOpenThemeAnimation_Partial.h#L16-L17)和 `cubic-bezier(0,0,0,1)`；行本身不移动、不淡入。裁剪只展开到弹层边缘，不额外计算阴影范围；展开完毕时移除裁剪，阴影再用 160 ms 从透明平滑淡入；只改变阴影的透明度，列表保持不透明，阴影的大小和位置不变（高对比度不绘制阴影）。
+- Windows 常规主题从首帧就为最终阴影预留空间。NSH 计算原生弹窗边界时会忽略完全透明的阴影，因此在裁剪阶段和淡入起点把阴影的 8 位 alpha 下限设为 1，避免淡入时弹窗突然移动、变大。高对比度仍不绘制阴影。
 - 桌面收起：确认选择、按 `Esc` 或点击外部后立即移除弹层，不播退场动画。
 - 桌面按住已选行：按 WinUI [ComboBoxItem 的 `SelectedPressed` 状态](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/ComboBox/ComboBox_themeresources.xaml)，选中条以自身中心为轴，在 167 ms 内用 `cubic-bezier(0,0,0,1)` 将高度从 16 DIP 缩到 10 DIP，宽度保持 3 DIP。移出该行或取消按压时恢复，在该行松手确认后收起列表。
 - 颜色切换（字段、行、文字、箭头）都是即时，和模板里的 `DiscreteObjectKeyFrame KeyTime="0"` 一致。
@@ -111,6 +112,8 @@ fluent_combo_box(
 - 可访问名称直接取 `header`；没有单独的 `AutomationProperties.Name` 覆盖。
 
 ## 验证
+
+浅色样张打开 Colors 时，探针从原生弹窗首次可见开始检查窗口句柄和四边坐标，直到列表外侧的阴影像素变暗。这样能发现仅检查最终布局会漏掉的[展开闪烁](../validation-windows.md#combo-popup-bounds)。
 
 [独立 ComboBox 探针](../../scripts/windows/smoke_combo_box_specimen.py)检查三个字段的 UIA 角色、选中项对齐和回写、颜色块像素、已选行按住时选中条同心缩短、拖出时恢复、松手确认、鼠标移出后清除悬停、指针和方向键切换高亮、Enter 选择、Escape 与 Alt+Down 收起、高对比度键盘高亮，以及常规窗口无需滚动和短窗口可滚到并选中末项。探针在浅色、深色、高对比度和减少动效下检查弹层四条直边的描边像素并保存截图。环境和结果见 [Windows 验证记录](../validation-windows.md)。
 

@@ -886,3 +886,14 @@ python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --
 最终串行复验工作树 44 个窗口通过。另导出本批暂存代码，独立构建两样张并用暂存探针复验浅色 11 个窗口通过。最终日志在 `target/b2/release-*.log`，产物元数据和截图在 `target/b2/release/<组件>/<模式>/`，其中 `isolated` 为隔离复验。上述失败日志分别为 `target/b2/dialog-high-contrast-preview.log`、`target/b2/selected-dialog.log`、`target/b2/checkpoint-carousel.log`。
 
 工作树 `cargo fmt --all --check`、全目标 Clippy `-D warnings`、工作区测试（77 项库、1 项样张、1 项文档）、二进制构建、隔离目录 Rustdoc 断链检查和 9 项 Python 会话测试通过。`cargo deny --offline --locked check` 通过；本地公告库 `9af89d8`（2026-12-11），重复依赖、未命中例外和 `pin-project-lite`、`serde`、`serde_core`、`serde_derive` 撤回警告仍在，未联网复核。本批未验证 macOS、其他 DPI、真实系统高对比度切换或讲述人语音。
+
+<a id="combo-popup-bounds"></a>
+
+## 2026-12-19 · ComboBox 展开后闪动
+
+基准 `92ebadd` 加当前未提交工作树，Windows 11 x64 26300、150% DPI、默认字体、NSH 0.9.0 Windows 渲染器、rustc 1.98.0、Python 3.14.7。使用独立样张，未构建或运行 Gallery。报告没有指定主题和缩放。
+
+- **复现**：在 Blue 已选中时点击 Colors 展开。在一次桌面连拍中，275 ms 正常，294 ms 菜单向左、向上各错位 37 px，311 ms 恢复。时间为点击后的采样起点，不是精确呈现时间。旧程序在[新增检查](../scripts/windows/smoke_combo_box_specimen.py)中报 `Popup jumped during reveal`：同一 HWND 的屏幕矩形由 `(45, 290, 385, 561)` 变为 `(8, 253, 422, 599)`。最终行坐标正确，只检查静止画面无法发现这次跳动。
+- **原因与修复**：[展开裁剪](../src/controls/combo_box.rs)阶段原本不设阴影，淡入时 NSH Windows 才把阴影算入绘制范围，导致重新定位和扩容。现从首帧使用[最终阴影几何](../src/theme.rs)，Windows 的 32 DIP 深度阴影保留最小非零 alpha，避免量化成零。高对比度仍无阴影。AutoSuggestBox、共享菜单与 Slider 提示使用固定阴影，不经过这次零透明度交接。公开 API、示例入口、动画时长未变，两个 README 无需修改。
+- **复验**：`cargo build --locked -p fluent-nsh-showcase --bin combo_box`，`python scripts/windows/smoke_combo_box_specimen.py --out target/combo-flash/verified`。7 个窗口通过，含浅色弹窗边界与阴影出现、深色、高对比度预览、减少动效、短窗口滚动和受控边界。浅色 Colors 从首次可见即为 `(8, 253, 422, 599)`。另对浅色和深色的 Colors、Font、Font Size 分别点击与按 Down 各两次，每次采样 630 ms，24 次均未见边界变化。工作区证据：`target/combo-flash/comparison.png`、`target/combo-flash/repeat.log`、`target/combo-flash/verified/`。未验证 macOS、其他 DPI 或系统高对比度切换。
+- **工作区检查**：格式、全目标 Clippy `-D warnings`、测试（库 78、样张 1、文档 1）、二进制构建通过。定制 Cargo 的文档任务无进展且忽略 `--target-dir`，已停止；单换 Cargo 遇到依赖元数据不兼容 `E0514`。统一使用 rustup 的 1.98.0 Cargo、rustc、rustdoc，在独立目录运行 `cargo doc --offline --locked --workspace --no-deps --target-dir target/combo-flash/official` 并拒绝断链，通过。离线 `cargo deny` 通过，公告库 `9af89d8`（2026-12-11），重复依赖、未命中例外和上述撤回警告仍在，未联网复核。日志位于 `target/combo-flash/`。
