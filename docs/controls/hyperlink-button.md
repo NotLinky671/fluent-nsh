@@ -1,6 +1,6 @@
 # HyperlinkButton
 
-WinUI 的 `HyperlinkButton` 是一个"长得像文字、行为像按钮"的控件：它继承 `Button`，用 `ContentPresenter` 画内容，靠前景色和一层几乎看不见的背景表达四个状态。本库以 NSH 原生可按压视图承载超链接角色、焦点与 UI Automation，并提供 WinUI 状态样式与松键激活。逐项像素证据见[Windows 验证记录](../validation-windows.md)，源码在 [`src/controls.rs`](../../src/controls.rs)，回归在 [`scripts/windows/smoke_hyperlink.py`](../../scripts/windows/smoke_hyperlink.py)。
+WinUI 的 `HyperlinkButton` 是一个"长得像文字、行为像按钮"的控件：它继承 `Button`，用 `ContentPresenter` 画内容，靠前景色和一层几乎看不见的背景表达四个状态。本库以 NSH 原生可按压视图承载超链接角色、焦点与 UI Automation，并提供 WinUI 状态样式与松键激活。逐项像素证据见[Windows 验证记录](../validation-windows.md)，源码在 [`src/controls/hyperlink.rs`](../../src/controls/hyperlink.rs)，回归在 [`scripts/windows/smoke_hyperlink.py`](../../scripts/windows/smoke_hyperlink.py)。
 
 ## 上游出处
 

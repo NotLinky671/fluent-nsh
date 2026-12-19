@@ -1,12 +1,11 @@
-//! The WinUI `CheckBox` mark: a 20 DIP box, its twelve visual states and the
-//! `AnimatedAcceptVisualSource` check trajectory. NSH owns the checked value and
-//! activation; this module only draws.
+//! Controlled three-state CheckBox and its animated WinUI mark.
 
 use std::collections::VecDeque;
 
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
+use super::interaction::focus;
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// The pointer's place in WinUI's `CombinedStates`, modulo the three checked
@@ -27,10 +26,70 @@ pub enum CheckboxState {
     Mixed,
 }
 
+/// A three-state checkbox. The callback proposes a value; the caller owns it.
+pub fn fluent_checkbox(
+    label: &'static str,
+    state: impl Into<Prop<CheckboxState>>,
+    disabled: impl Into<Prop<bool>>,
+    change: impl Fn(CheckboxState) + 'static,
+) -> impl IntoElement {
+    let theme = FluentTheme::current();
+    let palette = theme.palette;
+    let state = state.into();
+    let disabled = disabled.into();
+    let motion = CheckboxMotion::new(theme, state);
+    nsh_base::checkbox()
+        .accessibility_label(label)
+        .checked(move || state.get() == CheckboxState::Checked)
+        .indeterminate(move || state.get() == CheckboxState::Mixed)
+        .disabled(disabled)
+        .on_change(move |checked: &bool| {
+            change(if *checked {
+                CheckboxState::Checked
+            } else {
+                CheckboxState::Unchecked
+            })
+        })
+        // `CheckBoxHeight`, `CheckBoxMinWidth` and `CheckBoxPadding`: the mark
+        // sits at the control's left edge and the label starts at 28 DIP with
+        // its first line 5 DIP down.
+        .min_h(px(32.0))
+        .min_w(px(120.0))
+        .max_w(relative(1.0))
+        .self_start()
+        .flex_row()
+        .items_start()
+        .gap_2()
+        .px(px(0.0))
+        .bg(if palette.high_contrast {
+            palette.surface
+        } else {
+            AdaptiveColor::TRANSPARENT
+        })
+        .rounded(px(4.0))
+        .group_named(GROUP)
+        .focus_visible(move |s| focus(s, palette))
+        .indicator_style(|s| {
+            s.size(px(MARK_SIZE))
+                .flex_shrink_0()
+                .relative()
+                .self_center()
+        })
+        .indicator(indicator(palette, motion, state, disabled))
+        .child(
+            view().pt(px(5.0)).min_w(px(0.0)).flex_shrink(1.0).child(
+                text(label)
+                    .text_size(px(14.0))
+                    .text_color(move || label_ink(palette, state.get(), disabled.get()))
+                    .accessibility_elements_hidden(true),
+            ),
+        )
+}
+
 /// `CheckBoxSize`: the mark's box, and the space the check's ink is measured in.
-pub(super) const MARK_SIZE: f32 = 20.0;
+const MARK_SIZE: f32 = 20.0;
 /// The state group the mark's box listens to for hover and press.
-pub(super) const GROUP: &str = "fluent-checkbox";
+const GROUP: &str = "fluent-checkbox";
 /// The radius `CheckBox_themeresources.xaml` takes from `ControlCornerRadius`.
 const MARK_RADIUS: f32 = 4.0;
 /// The glyph's stroke in the mark's DIP space: the composition strokes 4 units
@@ -188,7 +247,7 @@ impl Transitions {
 
 /// The check's two ink tracks and their segment queue.
 #[derive(Clone, Copy)]
-pub(super) struct CheckboxMotion {
+struct CheckboxMotion {
     corner: AnimatedValue,
     tip: AnimatedValue,
     corner_arms: [AnimatedNode; 2],
@@ -226,7 +285,7 @@ fn tip_arms(value: AnimatedValue) -> [AnimatedNode; 2] {
 }
 
 impl CheckboxMotion {
-    pub(super) fn new(theme: FluentTheme, state: Prop<CheckboxState>) -> Self {
+    fn new(theme: FluentTheme, state: Prop<CheckboxState>) -> Self {
         let initial = state.get_untracked();
         let (corner, tip) = ink_at_rest(initial);
         let corner = animated_value(corner);
@@ -346,7 +405,7 @@ impl CheckboxMotion {
 
 /// The box and the check for one checked value and disabled flag; the rest of
 /// the twelve states come from the row's group.
-pub(super) fn indicator(
+fn indicator(
     palette: Palette,
     motion: CheckboxMotion,
     state: Prop<CheckboxState>,
@@ -428,7 +487,7 @@ fn glyph_style(
     })
 }
 
-pub(super) fn label_ink(palette: Palette, state: CheckboxState, disabled: bool) -> AdaptiveColor {
+fn label_ink(palette: Palette, state: CheckboxState, disabled: bool) -> AdaptiveColor {
     match (palette.high_contrast, disabled, state) {
         (true, true, _) => palette.disabled_text,
         (true, false, CheckboxState::Unchecked | CheckboxState::Checked) => {

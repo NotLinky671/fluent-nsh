@@ -1,33 +1,179 @@
-//! The WinUI `RadioButton` mark: the 20 DIP ring, its check glyph, the twelve
-//! ring skins and the glyph's pointer-driven size. NSH owns the checked value,
-//! the group's roving focus and activation; this module only draws.
+//! Controlled radio options and WinUI marks. Stock groups use `group_layout`;
+//! custom groups keep NSH's native navigation.
+
+mod group_layout;
+
+use std::rc::Rc;
 
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
+use super::interaction::focus;
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
+
+/// Groups radios without taking ownership of their selected value.
+/// Custom layouts use NSH's native navigation. For WinUI arrow-key behavior,
+/// use [`fluent_radio_buttons`] or [`fluent_radio_buttons_row`].
+///
+/// ```no_run
+/// use fluent_nsh::controls::{RadioOption, fluent_radio, fluent_radio_group};
+/// use nsh_core::prelude::*;
+///
+/// let compact = signal(false);
+/// let comfortable = Prop::bind(move || !compact.get());
+/// let options: [RadioOption; 2] = [
+///     fluent_radio("Compact", compact, false, move || compact.set(true)),
+///     fluent_radio("Comfortable", comfortable, false, move || compact.set(false)),
+/// ];
+/// let group = fluent_radio_group("Density", view().flex_row().children(options));
+/// ```
+pub fn fluent_radio_group(label: &'static str, children: impl IntoElement) -> impl IntoElement {
+    nsh_base::radio_group()
+        .accessibility_label(label)
+        .child(children)
+}
+
+/// WinUI's `RadioButtons` container: a header over one column of options,
+/// `RadioButtonsRowSpacing` apart. The header names the group too, as WinUI's
+/// `HeaderContentPresenter` does, so assistive technology reads both.
+pub fn fluent_radio_buttons(
+    header: &'static str,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    radio_buttons(header, false, options)
+}
+
+/// The `MaxColumns="3"` arrangement WinUI Gallery uses for its colour options:
+/// options in a row, `RadioButtonsColumnSpacing` apart, under the same header.
+pub fn fluent_radio_buttons_row(
+    header: &'static str,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    radio_buttons(header, true, options)
+}
+
+fn radio_buttons(
+    header: &'static str,
+    row: bool,
+    options: impl IntoIterator<Item = RadioOption>,
+) -> impl IntoElement {
+    let palette = FluentTheme::current().palette;
+    let list = group_layout::options(header, row, options);
+    let mut group = view().flex_col().items_start();
+    if !header.is_empty() {
+        group = group.child(
+            view()
+                .mb(px(HEADER_GAP))
+                .child(text(header).text_size(px(14.0)).text_color(palette.ink)),
+        );
+    }
+    group.child(list)
+}
+
+/// A native radio and its controlled state, used by the Fluent group layouts.
+/// It can also be used directly as a child element.
+pub struct RadioOption {
+    label: &'static str,
+    theme: FluentTheme,
+    checked: Prop<bool>,
+    disabled: Prop<bool>,
+    select: Rc<dyn Fn()>,
+}
+
+impl IntoElement for RadioOption {
+    fn into_element(self) -> nsh_core::element::AnyElement {
+        let Self {
+            label,
+            theme,
+            checked,
+            disabled,
+            select,
+        } = self;
+        radio_style(nsh_base::radio(), theme)
+            .focus_visible(move |s| focus(s, theme.palette))
+            .accessibility_label(label)
+            .checked(checked)
+            .disabled(disabled)
+            .on_change(move |checked: &bool| {
+                if *checked {
+                    select();
+                }
+            })
+            .child(indicator(theme.palette, theme, checked, disabled))
+            .child(radio_label(label, theme.palette, disabled))
+            .into_element()
+    }
+}
+
+/// A default-size radio option. Use it inside a Fluent radio group for arrow-key
+/// navigation. The callback proposes the selection; the caller owns it.
+pub fn fluent_radio(
+    label: &'static str,
+    checked: impl Into<Prop<bool>>,
+    disabled: impl Into<Prop<bool>>,
+    select: impl Fn() + 'static,
+) -> RadioOption {
+    RadioOption {
+        label,
+        theme: FluentTheme::current(),
+        checked: checked.into(),
+        disabled: disabled.into(),
+        select: Rc::new(select),
+    }
+}
+
+fn radio_style<T: Styled>(element: T, theme: FluentTheme) -> T {
+    let palette = theme.palette;
+    // The mark and label start 6 DIP down; the label is 8 DIP past the mark.
+    element
+        .min_h(px(MIN_HEIGHT))
+        .min_w(px(MIN_WIDTH))
+        .max_w(relative(1.0))
+        .self_start()
+        .flex_row()
+        .items_start()
+        .gap(px(LABEL_GAP))
+        .pt(px(MARK_OFFSET_Y))
+        .px(px(0.0))
+        .bg(if palette.high_contrast {
+            palette.surface
+        } else {
+            AdaptiveColor::TRANSPARENT
+        })
+        .rounded(px(4.0))
+        .group_named(GROUP)
+}
+
+fn radio_label(label: &'static str, palette: Palette, disabled: Prop<bool>) -> View {
+    view().min_w(px(0.0)).flex_shrink(1.0).child(
+        text(label)
+            .text_size(px(14.0))
+            .text_color(move || label_ink(palette, disabled.get()))
+            .accessibility_elements_hidden(true),
+    )
+}
 
 /// `RadioButtonSize`: the mark's ring, and its cell in the template's two
 /// column grid.
-pub(super) const MARK_SIZE: f32 = 20.0;
+const MARK_SIZE: f32 = 20.0;
 /// `RadioButtonMinWidth`.
-pub(super) const MIN_WIDTH: f32 = 120.0;
+const MIN_WIDTH: f32 = 120.0;
 /// `RadioButtonMinHeight`: the mark cell's height, which keeps a single line
 /// option on the 32 DIP row.
-pub(super) const MIN_HEIGHT: f32 = 32.0;
+const MIN_HEIGHT: f32 = 32.0;
 /// `RadioButtonPadding` down: the template's `8,6,0,0` places the mark and the
 /// label 6 DIP below the row's top.
-pub(super) const MARK_OFFSET_Y: f32 = 6.0;
+const MARK_OFFSET_Y: f32 = 6.0;
 /// `RadioButtonPadding` left: the label starts 8 DIP right of the 20 DIP mark.
-pub(super) const LABEL_GAP: f32 = 8.0;
+const LABEL_GAP: f32 = 8.0;
 /// `RadioButtonsTopHeaderMargin`: the group header's bottom margin.
-pub(super) const HEADER_GAP: f32 = 8.0;
+const HEADER_GAP: f32 = 8.0;
 /// `RadioButtonsRowSpacing`: the default one-column group's row gap.
-pub(super) const ROW_GAP: f32 = 8.0;
+const ROW_GAP: f32 = 8.0;
 /// `RadioButtonsColumnSpacing`: the gap between the Gallery's three columns.
-pub(super) const COLUMN_GAP: f32 = 7.0;
+const COLUMN_GAP: f32 = 7.0;
 /// The state group the mark listens to for hover and press.
-pub(super) const GROUP: &str = "fluent-radio";
+const GROUP: &str = "fluent-radio";
 /// `RadioButtonCheckGlyphSize`.
 const GLYPH_SIZE: f32 = 12.0;
 /// `RadioButtonCheckGlyphPointerOverSize`.
@@ -65,7 +211,7 @@ struct Skin {
 /// The mark: a bordered ring and the check glyph inside it. The ring swaps
 /// between the unchecked and checked skins; the glyph is hidden while the
 /// option is not selected and scales under the pointer.
-pub(super) fn indicator(
+fn indicator(
     palette: Palette,
     theme: FluentTheme,
     checked: Prop<bool>,
@@ -136,7 +282,7 @@ pub(super) fn indicator(
 }
 
 /// The label's ink: `TextFillColorPrimary`, or `TextFillColorDisabled`.
-pub(super) fn label_ink(palette: Palette, disabled: bool) -> AdaptiveColor {
+fn label_ink(palette: Palette, disabled: bool) -> AdaptiveColor {
     match (palette.high_contrast, disabled) {
         (true, true) => palette.disabled_text,
         (false, true) => edge(shade(92.0 / 255.0), veil(93.0 / 255.0)),

@@ -1,6 +1,6 @@
 # CheckBox
 
-对应 WinUI 的 `CheckBox`（`CheckBox_themeresources.xaml`）。三态：未选、选中、混合。唯一动效是勾的描边画入与抹除，复刻官方 `AnimatedAcceptVisualSource` 的 Lottie 时间轴；填充、边框与文字颜色都是即时切换。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/checkbox.rs`](../../src/controls/checkbox.rs) 与 [`src/controls.rs`](../../src/controls.rs)，回归在 [`scripts/windows/smoke_checkbox_specimen.py`](../../scripts/windows/smoke_checkbox_specimen.py)。
+对应 WinUI 的 `CheckBox`（`CheckBox_themeresources.xaml`）。三态：未选、选中、混合。唯一动效是勾的描边画入与抹除，复刻官方 `AnimatedAcceptVisualSource` 的 Lottie 时间轴；填充、边框与文字颜色都是即时切换。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/checkbox.rs`](../../src/controls/checkbox.rs)，回归在 [`scripts/windows/smoke_checkbox_specimen.py`](../../scripts/windows/smoke_checkbox_specimen.py)。
 
 ## 入口与参数
 

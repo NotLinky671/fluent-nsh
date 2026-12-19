@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nsh_base::{ContextMenuEvents, context_menu, menu_item};
 use nsh_core::{
-    KeyCapture, KeyEvent,
+    KeyEvent,
     element::{
         ElementRef, ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg,
     },
@@ -16,23 +16,27 @@ mod auto_suggest_box;
 mod checkbox;
 mod combo_box;
 mod drop_down_chevron;
+mod hyperlink;
 mod interaction;
 mod radio;
-mod radio_group_layout;
 mod repeat_button;
 mod selection_pill;
 mod slider;
 mod split_button;
+mod switch;
 mod toggle_switch;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
 };
-use self::checkbox::CheckboxMotion;
-pub use self::checkbox::CheckboxState;
+pub use self::checkbox::{CheckboxState, fluent_checkbox};
 pub use self::combo_box::fluent_combo_box;
 use self::drop_down_chevron::ChevronMotion;
-use self::interaction::{activation_key, button_activation_keys, focus};
+pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
+use self::interaction::{activation_key, focus};
+pub use self::radio::{
+    RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
+};
 pub use self::slider::{
     SliderOrientation, SliderSettings, SliderSnapTo, SliderTickPlacement, fluent_slider,
     fluent_slider_with_commit,
@@ -40,6 +44,7 @@ pub use self::slider::{
 pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
 };
+pub use self::switch::fluent_switch;
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
 use crate::{
     material::{ACRYLIC_FALLBACK, acrylic_style, acrylic_texture, transparency_enabled},
@@ -64,7 +69,6 @@ const FILL_TRANSITION_MS: f32 = 83.0;
 const BUTTON_RADIUS: f32 = 4.0;
 const BUTTON_FILL_GROUP: &str = "fluent-button-fill";
 const TOGGLE_GROUP: &str = "fluent-toggle-button";
-const LINK_GROUP: &str = "fluent-link-fill";
 
 /// A text button with a constant or reactive label shared by its text and accessible name.
 /// Native NSH owns pointer and keyboard activation.
@@ -887,272 +891,6 @@ pub fn fluent_toggle_icon_button(
     )
 }
 
-/// A three-state checkbox. The callback proposes a value; the caller owns it.
-pub fn fluent_checkbox(
-    label: &'static str,
-    state: impl Into<Prop<CheckboxState>>,
-    disabled: impl Into<Prop<bool>>,
-    change: impl Fn(CheckboxState) + 'static,
-) -> impl IntoElement {
-    let theme = FluentTheme::current();
-    let palette = theme.palette;
-    let state = state.into();
-    let disabled = disabled.into();
-    let motion = CheckboxMotion::new(theme, state);
-    nsh_base::checkbox()
-        .accessibility_label(label)
-        .checked(move || state.get() == CheckboxState::Checked)
-        .indeterminate(move || state.get() == CheckboxState::Mixed)
-        .disabled(disabled)
-        .on_change(move |checked: &bool| {
-            change(if *checked {
-                CheckboxState::Checked
-            } else {
-                CheckboxState::Unchecked
-            })
-        })
-        // `CheckBoxHeight`, `CheckBoxMinWidth` and `CheckBoxPadding`: the mark
-        // sits at the control's left edge and the label starts at 28 DIP with
-        // its first line 5 DIP down.
-        .min_h(px(32.0))
-        .min_w(px(120.0))
-        .max_w(relative(1.0))
-        .self_start()
-        .flex_row()
-        .items_start()
-        .gap_2()
-        .px(px(0.0))
-        .bg(if palette.high_contrast {
-            palette.surface
-        } else {
-            AdaptiveColor::TRANSPARENT
-        })
-        .rounded(px(4.0))
-        .group_named(checkbox::GROUP)
-        .focus_visible(move |s| focus(s, palette))
-        .indicator_style(|s| {
-            s.size(px(checkbox::MARK_SIZE))
-                .flex_shrink_0()
-                .relative()
-                .self_center()
-        })
-        .indicator(checkbox::indicator(palette, motion, state, disabled))
-        .child(
-            view().pt(px(5.0)).min_w(px(0.0)).flex_shrink(1.0).child(
-                text(label)
-                    .text_size(px(14.0))
-                    .text_color(move || checkbox::label_ink(palette, state.get(), disabled.get()))
-                    .accessibility_elements_hidden(true),
-            ),
-        )
-}
-
-/// Groups radios without taking ownership of their selected value.
-pub fn fluent_radio_group(label: &'static str, children: impl IntoElement) -> impl IntoElement {
-    nsh_base::radio_group()
-        .accessibility_label(label)
-        .child(children)
-}
-
-/// WinUI's `RadioButtons` container: a header over one column of options,
-/// `RadioButtonsRowSpacing` apart. The header names the group too, as WinUI's
-/// `HeaderContentPresenter` does, so assistive technology reads both.
-pub fn fluent_radio_buttons(
-    header: &'static str,
-    options: impl IntoIterator<Item = RadioOption>,
-) -> impl IntoElement {
-    radio_buttons(header, false, options)
-}
-
-/// The `MaxColumns="3"` arrangement WinUI Gallery uses for its colour options:
-/// options in a row, `RadioButtonsColumnSpacing` apart, under the same header.
-pub fn fluent_radio_buttons_row(
-    header: &'static str,
-    options: impl IntoIterator<Item = RadioOption>,
-) -> impl IntoElement {
-    radio_buttons(header, true, options)
-}
-
-fn radio_buttons(
-    header: &'static str,
-    row: bool,
-    options: impl IntoIterator<Item = RadioOption>,
-) -> impl IntoElement {
-    let palette = FluentTheme::current().palette;
-    let list = radio_group_layout::options(header, row, options);
-    let mut group = view().flex_col().items_start();
-    if !header.is_empty() {
-        group = group.child(
-            view()
-                .mb(px(radio::HEADER_GAP))
-                .child(text(header).text_size(px(14.0)).text_color(palette.ink)),
-        );
-    }
-    group.child(list)
-}
-
-/// A native radio and its controlled state, used by the Fluent group layouts.
-/// It can also be used directly as a child element.
-pub struct RadioOption {
-    label: &'static str,
-    theme: FluentTheme,
-    checked: Prop<bool>,
-    disabled: Prop<bool>,
-    select: Rc<dyn Fn()>,
-}
-
-impl IntoElement for RadioOption {
-    fn into_element(self) -> nsh_core::element::AnyElement {
-        let Self {
-            label,
-            theme,
-            checked,
-            disabled,
-            select,
-        } = self;
-        radio_style(nsh_base::radio(), theme)
-            .focus_visible(move |s| focus(s, theme.palette))
-            .accessibility_label(label)
-            .checked(checked)
-            .disabled(disabled)
-            .on_change(move |checked: &bool| {
-                if *checked {
-                    select();
-                }
-            })
-            .child(radio::indicator(theme.palette, theme, checked, disabled))
-            .child(radio_label(label, theme.palette, disabled))
-            .into_element()
-    }
-}
-
-/// A default-size radio option. Use it inside a Fluent radio group for arrow-key
-/// navigation. The callback proposes the selection; the caller owns it.
-pub fn fluent_radio(
-    label: &'static str,
-    checked: impl Into<Prop<bool>>,
-    disabled: impl Into<Prop<bool>>,
-    select: impl Fn() + 'static,
-) -> RadioOption {
-    RadioOption {
-        label,
-        theme: FluentTheme::current(),
-        checked: checked.into(),
-        disabled: disabled.into(),
-        select: Rc::new(select),
-    }
-}
-
-fn radio_style<T: Styled>(element: T, theme: FluentTheme) -> T {
-    let palette = theme.palette;
-    // The mark and label start 6 DIP down; the label is 8 DIP past the mark.
-    element
-        .min_h(px(radio::MIN_HEIGHT))
-        .min_w(px(radio::MIN_WIDTH))
-        .max_w(relative(1.0))
-        .self_start()
-        .flex_row()
-        .items_start()
-        .gap(px(radio::LABEL_GAP))
-        .pt(px(radio::MARK_OFFSET_Y))
-        .px(px(0.0))
-        .bg(if palette.high_contrast {
-            palette.surface
-        } else {
-            AdaptiveColor::TRANSPARENT
-        })
-        .rounded(px(4.0))
-        .group_named(radio::GROUP)
-}
-
-fn radio_label(label: &'static str, palette: Palette, disabled: Prop<bool>) -> View {
-    view().min_w(px(0.0)).flex_shrink(1.0).child(
-        text(label)
-            .text_size(px(14.0))
-            .text_color(move || radio::label_ink(palette, disabled.get()))
-            .accessibility_elements_hidden(true),
-    )
-}
-
-/// A default-size switch. The callback requests the opposite of the supplied value.
-pub fn fluent_switch(
-    label: &'static str,
-    checked: impl Into<Prop<bool>>,
-    disabled: impl Into<Prop<bool>>,
-    change: impl Fn(bool) + 'static,
-) -> impl IntoElement {
-    let palette = FluentTheme::current().palette;
-    let checked = checked.into();
-    let disabled = disabled.into();
-    nsh_base::switch()
-        .accessibility_label(label)
-        .checked(checked)
-        .disabled(disabled)
-        .on_change(move |checked: &bool| change(*checked))
-        .min_h(px(32.0))
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_1()
-        .rounded(px(4.0))
-        .focus_visible(move |s| focus(s, palette))
-        .track_style(move |s| {
-            s.w(px(40.0))
-                .h(px(20.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .border_1()
-                .p(px(2.0))
-                .bg(move || {
-                    if disabled.get() {
-                        palette.disabled_surface
-                    } else if checked.get() {
-                        palette.action
-                    } else {
-                        CLEAR
-                    }
-                })
-                .border_color(move || {
-                    if disabled.get() {
-                        palette.disabled_text
-                    } else if checked.get() {
-                        palette.action
-                    } else {
-                        palette.muted
-                    }
-                })
-        })
-        .thumb_style(move |s| {
-            s.size(px(14.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(move || {
-                    if disabled.get() {
-                        palette.disabled_text
-                    } else if checked.get() {
-                        palette.action_text
-                    } else {
-                        palette.muted
-                    }
-                })
-                .checked(|s| s.translate_x(px(20.0)))
-        })
-        .child(control_label(label, palette, disabled))
-}
-
-fn control_label(label: &'static str, palette: Palette, disabled: Prop<bool>) -> impl IntoElement {
-    text(label)
-        .text_size(px(14.0))
-        .text_color(move || {
-            if disabled.get() {
-                palette.disabled_text
-            } else {
-                palette.ink
-            }
-        })
-        .accessibility_elements_hidden(true)
-}
-
 const MENU_RADIUS: f32 = 8.0;
 const MENU_SHADOW_DEPTH: f32 = 32.0;
 const MENU_SHADOW_BLEED: f32 = 32.0;
@@ -1729,167 +1467,6 @@ pub fn fluent_drop_down_icon_button(
         default_open,
         on_open_change,
         items,
-    )
-}
-
-fn link_text(label: Prop<SharedString>) -> nsh_core::element::Text {
-    text(label)
-        .font_weight(FontWeight::NORMAL)
-        .text_size(px(14.0))
-        .accessibility_elements_hidden(true)
-}
-
-fn hyperlink_fill(theme: FluentTheme) -> impl IntoElement {
-    let palette = theme.palette;
-    // WinUI keeps the foreground discrete and transitions only the fill layer.
-    // A disabled link has no hover or pressed fill even when it is under the pointer.
-    let disabled_background = format!(
-        "group-disabled/{LINK_GROUP}:bg-[{}]! dark:group-disabled/{LINK_GROUP}:bg-[{}]!",
-        CLEAR.light.to_hex(),
-        CLEAR.dark.to_hex(),
-    );
-    view()
-        .absolute()
-        .inset_0()
-        .rounded(px(BUTTON_RADIUS - 1.0))
-        .pointer_events(PointerEvents::None)
-        .accessibility_elements_hidden(true)
-        .bg(CLEAR)
-        .group_hover_named(LINK_GROUP, move |style| style.bg(palette.subtle_fill_hover))
-        .group_active_named(LINK_GROUP, move |style| {
-            style.bg(palette.subtle_fill_pressed)
-        })
-        .app_class(Some(disabled_background.into()))
-        .transition_colors()
-        .duration(move || {
-            if theme.reduced_motion() {
-                0.0
-            } else {
-                FILL_TRANSITION_MS
-            }
-        })
-        .ease_linear()
-}
-
-fn hyperlink_shell(
-    accessibility_label: Prop<Option<SharedString>>,
-    href: Prop<Option<SharedString>>,
-    disabled: Prop<bool>,
-    press: impl Fn() + 'static,
-    content: impl IntoElement,
-) -> impl Element + Styled {
-    let theme = FluentTheme::current();
-    let palette = theme.palette;
-    let [rest, hover, pressed, inactive] = theme.hyperlink_foregrounds();
-    let pending_key = signal(None::<Key>);
-    effect(move || {
-        if disabled.get() {
-            pending_key.set(None);
-        }
-    });
-    let activate = Rc::new(move || {
-        // A pointer release can arrive after the control became disabled.
-        if disabled.get_untracked() {
-            return;
-        }
-        press();
-        if let Some(href) = href.get_untracked() {
-            drop(open_url(href.to_string()));
-        }
-    });
-    let activate_on_release = Rc::clone(&activate);
-    let activation_keys = button_activation_keys();
-
-    // Use the same native pressable view as NSH Link. Key capture must be
-    // installed on the mounted view alongside its native press listener.
-    view()
-        .disabled(disabled)
-        .style_when(
-            move || !disabled.get(),
-            |style| style.cursor(Cursor::Pointer),
-        )
-        .role(AccessibilityRole::Link)
-        .optional_label(accessibility_label)
-        .on_press(move || activate())
-        .relative()
-        .group_named(LINK_GROUP)
-        .min_h(px(32.0))
-        .px(px(11.0))
-        .pt(px(5.0))
-        .pb(px(6.0))
-        .rounded(px(BUTTON_RADIUS))
-        .border_1()
-        .border_color(CLEAR)
-        .text_color(rest)
-        .hover(move |style| style.text_color(hover))
-        .active(move |style| style.text_color(pressed))
-        .focus_visible(move |style| focus(style, palette))
-        .disabled_style(move |style| style.text_color(inactive))
-        .when(!palette.high_contrast, |link| {
-            link.child(hyperlink_fill(theme))
-        })
-        .child(content)
-        .capture_keys(KeyCapture::keys(activation_keys))
-        .on_key_down(move |event: &KeyEvent| {
-            if event.default_prevented
-                && !event.repeat
-                && pending_key.get_untracked().is_none()
-                && !disabled.get_untracked()
-                && let Some(key) = activation_key(event)
-            {
-                pending_key.set(Some(key));
-            }
-        })
-        .on_key_up(move |event: &KeyEvent| {
-            if let Some(key) = activation_key(event)
-                && pending_key.get_untracked() == Some(key)
-            {
-                pending_key.set(None);
-                activate_on_release();
-            }
-        })
-        .on_blur(move || pending_key.set(None))
-}
-
-/// A hyperlink that looks and measures like WinUI's `HyperlinkButton`.
-///
-/// `label` is both the visible text and the accessible name. `href` is the single
-/// destination, and `None` makes activation run only `press`. Enter and Space
-/// activate once on release. The callback runs before the shell opens the URL.
-pub fn fluent_hyperlink(
-    label: impl Into<Prop<SharedString>>,
-    href: impl Into<Prop<Option<SharedString>>>,
-    disabled: impl Into<Prop<bool>>,
-    press: impl Fn() + 'static,
-) -> impl Element + Styled {
-    let label = label.into();
-    hyperlink_shell(
-        Prop::bind(move || Some(label.get())),
-        href.into(),
-        disabled.into(),
-        press,
-        link_text(label),
-    )
-}
-
-/// A hyperlink with custom content, for an icon or a label with an icon.
-///
-/// Supply the accessible name and use the `content` for the link's visuals.
-/// The destination and activation follow the same rules as [`fluent_hyperlink`].
-pub fn fluent_hyperlink_with(
-    accessibility_label: impl Into<Prop<SharedString>>,
-    href: impl Into<Prop<Option<SharedString>>>,
-    disabled: impl Into<Prop<bool>>,
-    press: impl Fn() + 'static,
-    content: impl IntoElement,
-) -> impl Element + Styled {
-    let label = accessibility_label.into();
-    hyperlink_shell(
-        Prop::bind(move || Some(label.get())),
-        href.into(),
-        disabled.into(),
-        press,
-        content,
     )
 }
 

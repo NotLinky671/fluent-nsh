@@ -1,6 +1,6 @@
 # RadioButton
 
-对应 WinUI 的 `RadioButton` 与 `RadioButtons` 容器（`RadioButton_themeresources.xaml`、`RadioButtons.xaml`、`RadioButtons_themeresources.xaml`）。选项是一个 20 DIP 的圆环加内点：选中态换成强调色圆盘与 `TextOnAccentFillColorPrimary` 点；动效只有两处——点在指针悬停时从 12 长到 14、按下时缩到 10，以及按住未选项时浮现的 `PressedCheckGlyph`（4 → 10 DIP，167 ms），圆环与文字的颜色都是即时切换。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/radio.rs`](../../src/controls/radio.rs) 与 [`src/controls.rs`](../../src/controls.rs)，回归在 [`scripts/windows/smoke_radio_button_specimen.py`](../../scripts/windows/smoke_radio_button_specimen.py)。
+对应 WinUI 的 `RadioButton` 与 `RadioButtons` 容器（`RadioButton_themeresources.xaml`、`RadioButtons.xaml`、`RadioButtons_themeresources.xaml`）。选项是一个 20 DIP 的圆环加内点：选中态换成强调色圆盘与 `TextOnAccentFillColorPrimary` 点；动效只有两处——点在指针悬停时从 12 长到 14、按下时缩到 10，以及按住未选项时浮现的 `PressedCheckGlyph`（4 → 10 DIP，167 ms），圆环与文字的颜色都是即时切换。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/radio.rs`](../../src/controls/radio.rs) 与 [内置组布局](../../src/controls/radio/group_layout.rs)，回归在 [`scripts/windows/smoke_radio_button_specimen.py`](../../scripts/windows/smoke_radio_button_specimen.py)。
 
 ## 入口与参数
 

@@ -768,7 +768,7 @@ Windows 150% DPI。WinUI 的 `SelectedPressed` 用 167 ms 和 `cubic-bezier(0,0,
 
 被测版本为 `1a2c947` 加本次未提交的修复。对照官方 [RadioButton 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/RadioButton_themeresources.xaml#L194)、[RadioButtons 组资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/RadioButtons/RadioButtons_themeresources.xaml)、[Gallery 示例 XAML](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml#L21-L74)和[颜色处理](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml.cs)。旧版默认选择 Option 1，Gallery 缺少颜色示例，样张又用两个色板；现在两处共用[同一份示例](../examples/shared/radio_button.rs)，初始无选中项，Background / Border 只更新同一块色板的对应属性。
 
-`fluent_radio` 现在返回可直接组成数组的 `RadioOption`（仍可直接作为子元素）；[内置单列／单行组](../src/controls/radio_group_layout.rs)避免竖组响应左右键或方向键首尾循环。自定义 `fluent_radio_group` 和独立选项仍走 NSH 原入口。修复不改变 RadioButton 的绘制状态矩阵，也不改动 CheckBox / ToggleButton 的实现；复验由库测试覆盖。中英文 README、[子系统索引](subsystems/README.md)和 [RadioButton API](controls/radio-button.md)已同步。
+`fluent_radio` 现在返回可直接组成数组的 `RadioOption`（仍可直接作为子元素）；[内置单列／单行组](../src/controls/radio/group_layout.rs)避免竖组响应左右键或方向键首尾循环。自定义 `fluent_radio_group` 和独立选项仍走 NSH 原入口。修复不改变 RadioButton 的绘制状态矩阵，也不改动 CheckBox / ToggleButton 的实现；复验由库测试覆盖。中英文 README、[子系统索引](subsystems/README.md)和 [RadioButton API](controls/radio-button.md)已同步。
 
 #### 验证记录
 
@@ -911,3 +911,15 @@ python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --
 - **最终复验**：`python -m unittest discover -s scripts/windows -p 'test_*.py'` 9 项通过。串行运行 `python scripts/windows/smoke_<名称>.py --out target/c1a/final/<名称>`，名称和退出码见 `final/windows.log`。Button、RepeatButton、ToggleButton、ToggleSwitch、Hyperlink、DropDownButton、SplitButton、ToggleSplitButton、CheckBox、RadioButton、Slider、ComboBox、AutoSuggestBox 共 13 组全部通过。按各探针覆盖浅色、深色、高对比度预览及减少动效，并非每组都跑了四种模式。
 - **补充抽查**：单选组同窗连续 5 次从 Option 1 按住再松开 Option 2，移开指针前后均选中 Option 2（`release.log`）。浅色建议框输入 `bri`，按 Down 高亮 British Longhair，再按住该行；按 150% 缩放采样指示条中心列，连续四次稳定的强调色像素由 24 行缩到 14 行，中心保持在行内 25 px，符合 16 → 10 DIP 的目标（允许 1.5 px 光栅误差），松手后列表关闭并保留文字（`pill-stable.log`）。ComboBox 的常规探针另验拖出恢复、重新展开和弹窗边界。
 - **边界**：未测 macOS、其他 DPI、真实系统高对比度切换、触屏、IME 或讲述人语音。未迁移控件入口或菜单状态；私有模块及其导入可与探针修正分开撤回。
+
+<a id="C1b"></a>
+
+## 2026-12-20 · C1b 链接、行内开关、复选框和单选组
+
+基准 `5c890f7`。Windows 11 x64 26300、150% DPI、Segoe UI、NSH 0.9.0 Windows 渲染器、rustc 1.98.0、Python 3.14.7。工作树含此前未提交的独立样张、探针及其他组件改动，另导出仅含本次源码的暂存副本验证。日志路径相对 `target/c1b/`。未构建或启动 Gallery。
+
+- **调用方**：[原入口](../src/controls.rs)重导出八个函数和 `RadioOption`，`CheckboxState` 沿用原路径。对照 C1a 和 C1b 的 Rustdoc，`controls` 下 41 项公开声明（含 29 个函数）完全相同。对工作树和暂存副本分别核对迁移前后函数体，除内部路径和可见性外一致。无资源路径或宏迁移；公开用法未变，无需修改双语 README。
+- **单选组**：[内置布局](../src/controls/radio/group_layout.rs)连同方向键测试移入[单选模块](../src/controls/radio.rs)，选项字段保持私有。自定义组仍走 NSH；新增 `no_run` 示例从旧路径导入并将两个 `RadioOption` 作为子元素。隔离副本移除 `RadioOption` 重导出后，`cargo test -p fluent-nsh --doc fluent_radio_group` 如期以 `E0432` 失败（`mutation.log`）。该示例验证编译，不证明自定义组在桌面的漫游行为。
+- **工程检查**：按[工作区矩阵](code-standards.md#验证矩阵)执行格式、Clippy、测试（库 80、样张 1、文档 2）、构建、文档和依赖审计，另跑全目标 `cargo check`，均通过。使用锁文件和离线模式，Rustdoc 用 rustup 同版工具、`-D rustdoc::broken_intra_doc_links` 和 `--target-dir target/c1b/rustdoc`。离线公告库 `9af89d8`（2026-12-11），重复依赖、未命中例外及 `pin-project-lite`、`serde`、`serde_core`、`serde_derive` 撤回警告仍在，未联网核对。暂存副本限定 `-p fluent-nsh -p fluent-nsh-showcase`，格式、全目标 Clippy 和测试（库 76、样张 1、文档 1）通过（`isolated-b.log`、`isolated-clippy.log`）。
+- **原生验证**：串行执行 `python scripts/windows/smoke_<名称>.py --out target/c1b/<名称>`，9 组通过（`windows.log`）。Hyperlink 验证松键激活、指针与 UIA；CheckBox 验证三态、禁用、换行和动效；RadioButton 验证内置组键盘操作、禁用选择与标记几何。Hyperlink、RepeatButton、ToggleButton、SplitButton、ToggleSplitButton、DropDownButton 覆盖全部六个[行内开关](../src/controls/switch.rs)使用样张；另跑独立 ToggleSwitch，未合并两种开关。
+- **截图对照与限制**：与 C1a 的同名浅色、深色、高对比度预览、减少动效截图按实际存在的组合比较，28 对中 22 对 RGB 完全相同，包括 Hyperlink、CheckBox、RadioButton 全部 12 对。其余 6 对差异均在 DropDownButton 的箭头、菜单背板或复选标记区域，以及 ToggleSwitch 的轨道和旋转指示器区域（`screens.log`）；两次未同步动画帧，不据此声称全图一致。未测 macOS、其他 DPI、真实系统高对比度切换、触控或讲述人语音。
