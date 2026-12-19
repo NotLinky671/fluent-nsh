@@ -1,7 +1,10 @@
 use nsh_base::dialog;
 use nsh_core::prelude::*;
 
-use crate::{FluentTheme, button};
+use crate::{
+    FluentTheme,
+    controls::{ButtonAppearance, fluent_button},
+};
 
 const DURATION_MS: f32 = 250.0;
 const ENTER: Easing = Easing::Bezier(0.0, 0.0, 0.0, 1.0);
@@ -20,7 +23,14 @@ pub fn fluent_dialog(
     fluent_dialog_with_focus_return(open, title, body, primary, trigger, on_confirm, || {})
 }
 
-/// Like [fluent_dialog], with a callback after the trigger regains focus.
+/// Like [fluent_dialog], with a callback after requesting focus on `trigger`.
+///
+/// The request runs after the dialog unmounts, not on confirmation or while
+/// the exit animation is playing. It is not a focus acknowledgement: the
+/// callback also runs for a hidden, disabled, or removed trigger. Observe
+/// [`ElementRef::on_focus_in`] for actual keyboard focus. To move focus to a
+/// different control after confirmation, request it in this callback rather
+/// than in `on_confirm`, while the dialog is still modal.
 pub fn fluent_dialog_with_focus_return(
     open: Signal<bool>,
     title: &'static str,
@@ -33,6 +43,18 @@ pub fn fluent_dialog_with_focus_return(
     let accessibility = FluentTheme::current();
     let palette = accessibility.palette;
     let mounted = signal(false);
+    let cancel_button = element_ref();
+    // Reopening during exit reuses the mounted dialog. Reset focus on each
+    // opening, not just on mount or when the motion preference changes.
+    effect(move || {
+        if open.get() {
+            after_answer(move || {
+                if open.get() {
+                    cancel_button.focus();
+                }
+            });
+        }
+    });
     let surface = animated_value(0.0);
     let scrim = animated_value(0.0);
     let scale = surface.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
@@ -81,8 +103,7 @@ pub fn fluent_dialog_with_focus_return(
     };
     view().child(when(mounted, move || {
         let confirm = confirm.clone();
-        let cancel_button = element_ref();
-        after_answer(move || cancel_button.focus());
+        let disabled = Prop::bind(move || !open.get());
         dialog()
             .label(title)
             .accessibility_elements_hidden(move || !open.get())
@@ -144,10 +165,20 @@ pub fn fluent_dialog_with_focus_return(
                                     .gap_2()
                                     .pt_2()
                                     .child(
-                                        button("Cancel", false, open, close)
-                                            .element_ref(&cancel_button),
+                                        fluent_button(
+                                            "Cancel",
+                                            ButtonAppearance::Default,
+                                            disabled,
+                                            close,
+                                        )
+                                        .element_ref(&cancel_button),
                                     )
-                                    .child(button(primary, true, open, confirm)),
+                                    .child(fluent_button(
+                                        primary,
+                                        ButtonAppearance::Accent,
+                                        disabled,
+                                        confirm,
+                                    )),
                             ),
                     ),
             )

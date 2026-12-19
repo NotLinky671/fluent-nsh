@@ -78,9 +78,9 @@ See the component table below for all available `--bin` targets.
 ### Navigation, Containers & Forms
 
 - **NavigationView** ([`src/navigation_view.rs`](src/navigation_view.rs)): Nested destination groups, responsive three-mode pane layout, search, back history, native accessibility, and `navigation_view_with_content_background` with `Palette::content_layer()` to reveal the window backdrop; floating panes use in-app Acrylic with solid accessibility fallbacks.
-- **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native NSH modal container with Fluent 250 ms scale/fade motion, in-app keyboard handling, focus restoration, and reduced-motion support.
+- **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native NSH modal container with 250 ms scale/fade motion, reduced motion and keyboard focus cycling. Each opening focuses the Default cancel button; the primary action uses Accent. After unmount, `on_focus_return` reports a focus attempt, not success. Observe `trigger.on_focus_in` for actual keyboard focus.
 - **TextInput** ([`src/text_input.rs`](src/text_input.rs)): Native single-line editor with controlled value, UTF-16 selection, submission, readonly/disabled states, and password masking (`F2` toggles masking while focused).
-- **Carousel** ([`src/carousel.rs`](src/carousel.rs)): Side previews, button and arrow-key wrapping, direction reversal, reduced motion, and UIA active-slide announcements.
+- **Carousel** ([`src/carousel.rs`](src/carousel.rs)): Side previews, arrow-key wrapping, direction reversal and reduced motion. Two or more slides show Default buttons and a counter. The UIA group names the current slide without exposing duplicate previews.
 - **Form & Single-Select Combobox** ([`src/form.rs`](src/form.rs), [`src/combobox.rs`](src/combobox.rs)): `Field`, `Label`, and `Textarea` validation building blocks, plus a searchable single-select Combobox (arrow keys skip disabled items, Enter commits, Escape dismisses).
 
 ### Theme, Windowing & Icons

@@ -78,9 +78,9 @@ cargo run -p fluent-nsh-showcase --bin slider --locked
 ### 导航、容器与表单
 
 - **NavigationView**（[`src/navigation_view.rs`](src/navigation_view.rs)）：支持嵌套分组、响应式三档侧栏、搜索、返回历史、无障碍语义，以及 `navigation_view_with_content_background` + `Palette::content_layer()` 透出窗口材质；浮动侧栏采用窗口内 Acrylic（高对比度或关闭透明效果时实色回退）。
-- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：基于 NSH 原生模态容器，提供 250 ms 缩放/淡入淡出、应用内按键处理、关闭回焦与 reduced motion 支持。
+- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：基于 NSH 原生模态容器，支持 250 ms 缩放与淡入淡出、减少动效和键盘循环。每次打开聚焦默认样式的取消按钮；主操作使用 Accent。关闭卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。
 - **TextInput**（[`src/text_input.rs`](src/text_input.rs)）：原生单行输入，支持受控值、UTF-16 选区、提交、只读、禁用及密码遮罩（聚焦时 `F2` 切换）。
-- **Carousel**（[`src/carousel.rs`](src/carousel.rs)）：支持两侧预览、按钮与方向键循环切换、反向重定向、reduced motion 及 UIA 当前页播报。
+- **Carousel**（[`src/carousel.rs`](src/carousel.rs)）：支持两侧预览、方向键循环切换、反向重定向与减少动效。两页起显示标准 Default 按钮和页码；UIA 组名描述当前页，预览不重复暴露。
 - **Form 与单选 Combobox**（[`src/form.rs`](src/form.rs)、[`src/combobox.rs`](src/combobox.rs)）：提供 `Field`、`Label`、`Textarea` 表单校验组合，以及可搜索单选 Combobox（支持方向键跳过禁用项、Enter 确认、Escape 收起）。
 
 ### 主题、窗口与图标

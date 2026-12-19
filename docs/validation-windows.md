@@ -859,3 +859,30 @@ Windows x64 10.0.26200，NSH 0.7.2，rustc 1.98.0，NSH 原生 Windows 窗口、
 
 - 同一 [Windows 探针](../scripts/windows/smoke_auto_suggest_box_specimen.py) 使用 `--out target/probe/auto-suggest-hover` 通过。探针对照悬停前后的截图，确认两种输入框的清空按钮与搜索框的查询按钮均有四边留白，并复验清空点击和查询提交。[基础清空按钮](../target/probe/auto-suggest-hover/clear-hover.png)、[搜索清空按钮](../target/probe/auto-suggest-hover/search-clear-hover.png)、[查询按钮](../target/probe/auto-suggest-hover/query-hover.png)。
 - 工作区格式、Clippy、测试和二进制构建通过。Rustdoc 此次仍超时。依赖审计仍报上述基准告警。
+
+<a id="B2"></a>
+
+## 2026-12-19 · B2 轮播与弹窗的标准按钮、重开和回焦
+
+基准 `3fa30f5bd0b85eee8c04bb7f4b3b660c30f0eed9` 加本地工作树变更，Windows 11 x64 26300、150% DPI、默认字体、NSH 0.9.0 Windows 渲染器、rustc 1.98.0、Python 3.14.7。公开签名不变。改动限于 [Carousel](../src/carousel.rs)、[Dialog](../src/dialog.rs) 的四个按钮及打开焦点，移除根模块私有按钮；不改导航标题栏、建议框辅助按钮或菜单。按钮状态与几何见 [Button](controls/button.md)。
+
+`cargo build --locked --offline -p fluent-nsh-showcase --bin carousel --bin dialog` 后，在仓库根目录依次运行以下探针。每条分别使用默认浅色、`--dark`、`--high-contrast-preview`、`--reduced-motion`，将 `<mode>` 换成对应目录名。保留各样张的产物路径与摘要、UIA JSON、截图和进程日志。
+
+```text
+python scripts/windows/smoke_carousel_specimen.py --exe target/debug/carousel.exe --out target/b2/release/carousel/<mode>
+python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --out target/b2/release/dialog/<mode>
+```
+
+| 项目 | 结果与边界 |
+| --- | --- |
+| [轮播探针](../scripts/windows/smoke_carousel_specimen.py) | 4 种页数 × 4 模式通过。0、1 页无按钮和计数；2、3 页核对方向键首尾循环、点击、UIA Invoke、Enter 和 Space 每次切一页、焦点与预览隔离。浅色检查轨道像素、回绕和中途反向；减少动效检查直接跳转。组获得焦点仍可能报告 `IsKeyboardFocusable=false`。 |
+| [弹窗探针](../scripts/windows/smoke_dialog_specimen.py) | 7 个场景 × 4 模式通过。Cancel 初焦、Tab 循环、Escape、取消、遮罩、UIA 确认、双击只提交一次、Enter 确认；调用方隐藏背景语义，点遮罩不触发背景操作。浅色完整动效截取主按钮退出灰态 `dialog/light/standard/exit.png`。 |
+| 重开反例 | 在确认关闭后的下一次 `after_answer` 重开，旧实现未重新挂载，10 次 UIA 采样焦点均留在 Publish。改为每次打开都请求 Cancel 初焦后，`--case reopen` 通过，最终退出只触发一次回焦通知。 |
+| 回焦与改焦 | `on_focus_return` 表示已尝试，不是成功信号。分别检查通知计数、触发器 `on_focus_in` 和 UIA 最终焦点。正常关闭回到触发器；隐藏、禁用、卸载均为 1 次请求、0 次返回。在 `on_confirm` 内请求 Edit draft，最终仍回触发器；改在回焦通知内请求则最终到 Edit draft，期间触发器可能短暂获焦。 |
+| 视觉 | 从 14 DIP 半粗体改为标准 14 DIP 常规字重，键盘焦点改用外环。150% 下按钮高仍为 48 px；Previous / Next 宽 122 / 86 → 116 / 80 px，Cancel / Publish 宽 102 / 109 → 97 / 103 px。轮播和弹窗间距仍为 12、8 DIP。工作树对照图 `target/b2/buttons-matched.png`。 |
+
+运行记录：旧探针只等焦点就读状态，曾读到上一帧的状态；现在一次轮询同时核对关闭通知和实际焦点。并行构建期间一次高对比度预览在首个 UIA `tree` 超时；隔离复验中还遇到一次重开前的第三次 Tab 等待超时，具体原因未确定。标准场景保留完整 Tab 循环，特殊场景在首次聚焦 Publish 后直接确认，失败时保存最近的控件树。双页反向前曾漏采中间帧，现按原尺寸连续取帧，保留双卡同屏断言及 2 秒上限。
+
+最终串行复验工作树 44 个窗口通过。另导出本批暂存代码，独立构建两样张并用暂存探针复验浅色 11 个窗口通过。最终日志在 `target/b2/release-*.log`，产物元数据和截图在 `target/b2/release/<组件>/<模式>/`，其中 `isolated` 为隔离复验。上述失败日志分别为 `target/b2/dialog-high-contrast-preview.log`、`target/b2/selected-dialog.log`、`target/b2/checkpoint-carousel.log`。
+
+工作树 `cargo fmt --all --check`、全目标 Clippy `-D warnings`、工作区测试（77 项库、1 项样张、1 项文档）、二进制构建、隔离目录 Rustdoc 断链检查和 9 项 Python 会话测试通过。`cargo deny --offline --locked check` 通过；本地公告库 `9af89d8`（2026-12-11），重复依赖、未命中例外和 `pin-project-lite`、`serde`、`serde_core`、`serde_derive` 撤回警告仍在，未联网复核。本批未验证 macOS、其他 DPI、真实系统高对比度切换或讲述人语音。

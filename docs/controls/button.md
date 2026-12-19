@@ -6,6 +6,8 @@
 
 ### `fluent_button`
 
+[Carousel](../../src/carousel.rs) 的 Previous、Next 与 [Dialog](../../src/dialog.rs) 的 Cancel 使用 `Default`，弹窗主操作使用 `Accent`。轮播不足两页时不构建按钮；弹窗在退出动画期间保留按钮，但响应式传入 `disabled = !open`。初始焦点和关闭回焦由弹窗管理，不属于按钮的激活回调。见 [Windows 验证](../validation-windows.md#B2)。
+
 ```rust
 fluent_button(
     label: impl Into<Prop<SharedString>>,

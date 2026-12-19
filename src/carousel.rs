@@ -1,6 +1,10 @@
 use nsh_core::prelude::*;
 
-use crate::{FluentTheme, button, theme::Palette};
+use crate::{
+    FluentTheme,
+    controls::{ButtonAppearance, fluent_button},
+    theme::Palette,
+};
 
 const MAX_VIEWPORT_WIDTH: f32 = 960.0;
 const SLIDE_WIDTH: f32 = 292.0;
@@ -207,13 +211,23 @@ pub fn carousel(slides: Vec<CarouselSlide>) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .gap_3()
-                    .child(button("Previous", false, true, move || move_by(-1)))
+                    .child(fluent_button(
+                        "Previous",
+                        ButtonAppearance::Default,
+                        false,
+                        move || move_by(-1),
+                    ))
                     .child(
                         text(move || format!("{} / {count}", selected.get() + 1))
                             .text_size(px(14.0))
                             .text_color(palette.ink),
                     )
-                    .child(button("Next", false, true, move || move_by(1)))
+                    .child(fluent_button(
+                        "Next",
+                        ButtonAppearance::Default,
+                        false,
+                        move || move_by(1),
+                    ))
             },
         ))
 }

@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 import subprocess
 import time
+from contextlib import contextmanager
 from PIL import Image, ImageChops
 
+import smoke_session
 import win32 as helpers
 
 HERE = Path(__file__).resolve().parent
@@ -84,6 +86,39 @@ class Automation:
                 self.process.kill()
                 self.process.wait(timeout=5)
             self.process.stdout.close()
+
+
+@contextmanager
+def probe_session(command, out, log, find, automation_type=smoke_session.Automation, *, stdout=None, timeout=15):
+    """Own the app before looking up the window and the helper before building Probe."""
+    app = subprocess.Popen(command, stdout=log if stdout is None else stdout, stderr=log)
+    hwnd = None
+    with smoke_session.cleanup(lambda: close_app(app, hwnd)):
+        def window():
+            if app.poll() is not None:
+                raise AssertionError(f'{command[0]} exited with {app.returncode}: {log.name}')
+            return find(app.pid)
+
+        hwnd = smoke_session.eventually(window, f'{command[0]} never showed a window', timeout=timeout)
+        automation = automation_type(hwnd, log)
+        with smoke_session.cleanup(automation.close):
+            yield Probe(hwnd, out, automation)
+    if app.returncode:
+        raise AssertionError(f'{command[0]} exited with {app.returncode}: {log.name}')
+
+
+@contextmanager
+def specimen(exe, flags, out, log):
+    def find(pid):
+        try:
+            return helpers.find_window(pid)
+        except RuntimeError:
+            return None
+
+    with probe_session([str(exe), *flags], out, log, find,
+                       stdout=subprocess.DEVNULL, timeout=10) as probe:
+        smoke_session.eventually(lambda: probe.automation.request('tree'), f'{exe} has no accessible content')
+        yield probe
 
 
 class Probe:
@@ -196,7 +231,10 @@ def close_app(app, hwnd):
     if app.poll() is not None:
         return
     try:
-        if hwnd is not None and u.IsWindow(hwnd):
+        owner = w.DWORD()
+        if hwnd is not None:
+            u.GetWindowThreadProcessId(hwnd, c.byref(owner))
+        if owner.value == app.pid:
             post(hwnd, 0x0010, 0, 0)
         else:
             app.terminate()
