@@ -347,6 +347,8 @@ def check_unchecked_ring(probe):
                                      'unchecked press did not show the 9.4% wash and 8 DIP dot')
             assert option_state(tree(probe), 'Option 1'), 'press selected the option before release'
         assert sum(pressed) < sum(hovered) < sum(resting), (resting, hovered, pressed)
+        # Keep the pointer on the row until Windows dispatches the release.
+        wait_options(probe, 'Option 2')
         clear_hover(probe.hwnd, origin)
     wait_options(probe, 'Option 2')
 

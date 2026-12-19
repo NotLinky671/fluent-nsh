@@ -147,7 +147,12 @@ while ($request = [Console]::ReadLine()) {
         }
         ConvertTo-Json -InputObject @{ result = $result } -Compress -Depth 4
     } catch {
-        ConvertTo-Json -InputObject @{ error = $_.Exception.Message } -Compress
+        $message = $_.Exception.Message
+        # The localized COM message may be empty or just "Unrecognized error."
+        if ($_.Exception.GetBaseException() -is [Windows.Automation.ElementNotEnabledException]) {
+            $message = "UIA element not enabled: $message"
+        }
+        ConvertTo-Json -InputObject @{ error = $message } -Compress
     }
 }
 if ($null -ne $events) { $events.Dispose() }

@@ -332,7 +332,8 @@ def check_contrast(probe):
             middle = y + size // 2
             edge = [frame.getpixel((x + i, middle)) for i in range(3)]
             fill = frame.getpixel((x + size // 2, y + size // 4))
-            dash = frame.getpixel((x + size // 2, middle - 1))
+            # At 150% the first painted row of the dash is the centre row.
+            dash = frame.getpixel((x + size // 2, middle))
             highlight = (255, 255, 0)
             return (distance(fill, (0, 0, 0)) <= 5
                     and any(distance(pixel, highlight) <= 8 for pixel in edge)

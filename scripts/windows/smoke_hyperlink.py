@@ -434,8 +434,12 @@ def screen_pixel(x, y):
     screen read costs microseconds.
     """
     dc = u.GetDC(0)
+    if not dc:
+        raise OSError('GetDC failed while sampling the hyperlink fill')
     try:
         value = g.GetPixel(dc, x, y)
+        if value == 0xFFFFFFFF:  # CLR_INVALID is not a white pixel.
+            raise OSError(f'GetPixel failed at ({x}, {y})')
     finally:
         u.ReleaseDC(0, dc)
     return (value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF)

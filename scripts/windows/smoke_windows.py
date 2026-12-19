@@ -20,6 +20,8 @@ helpers.enable_dpi_awareness()
 g = c.WinDLL('gdi32', use_last_error=True)
 for obj, name, args, restype in [
     (u, 'GetWindowDC', [w.HWND], w.HDC),
+    (u, 'GetDC', [w.HWND], w.HDC),
+    (g, 'GetPixel', [w.HDC, c.c_int, c.c_int], w.COLORREF),
     (u, 'ReleaseDC', [w.HWND, w.HDC], c.c_int),
     (u, 'PrintWindow', [w.HWND, w.HDC, w.UINT], w.BOOL),
     (g, 'CreateCompatibleDC', [w.HDC], w.HDC),

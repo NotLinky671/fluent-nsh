@@ -564,9 +564,7 @@ def check_disabled(probe):
             # Either the provider omits this disabled pattern, or the pattern
             # exists and its operation reports that the element is not enabled.
             detail = str(error).casefold()
-            # Windows PowerShell may omit the localized COM error message.
-            empty_com_error = f'exception calling "{action}" with "0" argument(s): ""'
-            assert detail == empty_com_error or any(
+            assert any(
                 text in detail for text in ('unsupported pattern', 'not supported', 'not enabled')
             ), f'disabled UIA {action} failed unexpectedly: {error}'
         else:
