@@ -2,7 +2,7 @@
 
 WinUI 的 `ToggleButton` 本质是「会保持选中状态的 Button」：未选中时套用 `DefaultButtonStyle`，选中时套用 `AccentButtonStyle`，尺寸、圆角、边框与填充动效都与 [`Button`](button.md) 同源。`fluent_toggle_button` 建立在 NSH 原生 `Toggle` 之上，指针、键盘和辅助技术都作用在同一个外壳上。
 
-取值依据见 [WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls.rs`](../../src/controls.rs)，回归在 [`scripts/windows/smoke_toggle_button_specimen.py`](../../scripts/windows/smoke_toggle_button_specimen.py)。
+取值依据见 [WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见 [Windows 验证记录](../validation-windows.md)。[外观与构造函数](../../src/controls/button/toggle.rs)复用按钮文字和内边距，与 ToggleSwitch 共用[松键提交逻辑](../../src/controls/toggle_input.rs)，回归在 [`scripts/windows/smoke_toggle_button_specimen.py`](../../scripts/windows/smoke_toggle_button_specimen.py)。
 
 ## 入口与参数
 

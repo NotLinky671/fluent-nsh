@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use nsh_core::{ClipInset, PanActivation};
 
 use super::interaction::focus;
-use super::toggle_keyboard;
+use super::toggle_input::toggle_keyboard;
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// `ToggleSwitchThemeMinWidth`.

@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use nsh_core::{KeyCapture, KeyEvent, keymap::Key, prelude::*};
 
+use super::CLEAR;
+use super::button::{BUTTON_RADIUS, FILL_TRANSITION_MS};
 use super::interaction::{activation_key, button_activation_keys, focus};
-use super::{BUTTON_RADIUS, CLEAR, FILL_TRANSITION_MS};
 use crate::theme::FluentTheme;
 
 const LINK_GROUP: &str = "fluent-link-fill";

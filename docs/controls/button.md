@@ -1,6 +1,6 @@
 # Button
 
-三套内置外观对应 WinUI 的 `DefaultButtonStyle`、`AccentButtonStyle`、`SubtleButtonStyle`。外观、状态、边框和动效的取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls.rs`](../../src/controls.rs)，回归在 [`scripts/windows/smoke_button_specimen.py`](../../scripts/windows/smoke_button_specimen.py)。
+三套内置外观对应 WinUI 的 `DefaultButtonStyle`、`AccentButtonStyle`、`SubtleButtonStyle`。外观、状态、边框和动效的取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。[公开入口](../../src/controls.rs)重导出[按钮构造函数与共享外壳](../../src/controls/button.rs)，回归在 [`scripts/windows/smoke_button_specimen.py`](../../scripts/windows/smoke_button_specimen.py)。
 
 ## 入口与参数
 

@@ -1,15 +1,52 @@
+//! Hold ownership, timing and cancellation for RepeatButton.
+
 use std::{rc::Rc, time::Duration};
 
 use nsh_core::{
-    KeyCapture, KeyEvent, PressEvent, TouchEvent, TouchPhase,
-    element::desktop::current_window,
-    keymap::{Key, Keystroke, Modifiers},
-    prelude::*,
-    time,
+    KeyCapture, KeyEvent, PressEvent, TouchEvent, TouchPhase, element::desktop::current_window,
+    prelude::*, time,
 };
 
+use super::super::interaction::button_activation_keys;
 use super::{ButtonAppearance, button_chrome, button_padding, button_text};
 use crate::theme::FluentTheme;
+
+/// WinUI's default `RepeatButton.Delay`: time between the initial activation and the first repeat.
+pub const REPEAT_DELAY_MS: u64 = 250;
+
+/// WinUI's default `RepeatButton.Interval`: the gap between repeated activations.
+pub const REPEAT_INTERVAL_MS: u64 = 250;
+
+/// A button that activates on pointer down or on Space/Enter key down and
+/// repeats while that input is held. Releasing, leaving the button with the
+/// pointer, losing keyboard focus during a key hold, or disabling stops it.
+/// An assistive-technology activation calls `press` once without repeating.
+pub fn fluent_repeat_button(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    fluent_repeat_button_with(label, disabled, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, press)
+}
+
+/// A repeat button with a custom delay and interval in milliseconds.
+/// A zero delay skips the initial wait and starts the interval after the
+/// immediate activation. The interval is at least one millisecond.
+pub fn fluent_repeat_button_with(
+    label: impl Into<Prop<SharedString>>,
+    disabled: impl Into<Prop<bool>>,
+    delay_ms: u64,
+    interval_ms: u64,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    repeat_button(
+        label.into(),
+        disabled.into(),
+        delay_ms,
+        interval_ms,
+        Rc::new(press),
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ActivationKey {
@@ -148,7 +185,7 @@ impl Repeat {
     }
 }
 
-pub(super) fn repeat_button(
+fn repeat_button(
     label: Prop<SharedString>,
     disabled: Prop<bool>,
     delay_ms: u64,
@@ -159,15 +196,6 @@ pub(super) fn repeat_button(
     let size = stored(None);
     let on_pointer = Rc::clone(&press);
     let on_key = Rc::clone(&press);
-    let capture = [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
-        [false, true].map(move |shift| Keystroke {
-            key,
-            modifiers: Modifiers {
-                shift,
-                ..Default::default()
-            },
-        })
-    });
     let held = Prop::bind(move || repeat.hold.get().is_some() && !disabled.get());
 
     // The native view owns the Tab stop, focus ring and accessibility role.
@@ -203,7 +231,7 @@ pub(super) fn repeat_button(
                 }
             }
         })
-        .capture_keys(KeyCapture::keys(capture))
+        .capture_keys(KeyCapture::keys(button_activation_keys()))
         .on_key_down(move |event: &KeyEvent| {
             if event.default_prevented
                 && !event.repeat

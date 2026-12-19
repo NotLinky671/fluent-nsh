@@ -2,7 +2,7 @@
 
 按下即生效、按住则按固定节奏重复的按钮。外观与 [`Button`](button.md) 的 `Default` 外观同源——共享内边距、边框与状态填充——指针操作时，普通 `Button` 在松开时激活一次，`RepeatButton` 在按下时激活并在按住期间重复。
 
-WinUI 里这是 `Microsoft.UI.Xaml.Controls.Primitives.RepeatButton`，本库对应 `fluent_repeat_button`。[公开入口](../../src/controls.rs)与[输入实现](../../src/controls/repeat_button.rs)独立于普通 Button 的事件接线，回归在 [`scripts/windows/smoke_repeat_button.py`](../../scripts/windows/smoke_repeat_button.py)，样例窗口是 [`showcase/src/bin/repeat_button.rs`](../../showcase/src/bin/repeat_button.rs)。
+WinUI 里这是 `Microsoft.UI.Xaml.Controls.Primitives.RepeatButton`，本库对应 `fluent_repeat_button`。[重复按钮](../../src/controls/button/repeat.rs)复用[按钮外壳](../../src/controls/button.rs)，但单独跟踪启动重复的指针或实体按键，回归在 [`scripts/windows/smoke_repeat_button.py`](../../scripts/windows/smoke_repeat_button.py)，样例窗口是 [`showcase/src/bin/repeat_button.rs`](../../showcase/src/bin/repeat_button.rs)。
 
 ## 上游出处
 

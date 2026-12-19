@@ -15,11 +15,9 @@ use nsh_core::{
     prelude::*,
 };
 
+use super::button::{BUTTON_RADIUS, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGLE_EDGE_TOP};
 use super::interaction::{activation_key, button_activation_keys, focus};
-use super::{
-    BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGLE_EDGE_TOP,
-    anchored_menu,
-};
+use super::{ChevronMotion, anchored_menu};
 use crate::theme::{FluentTheme, Palette, shade};
 
 const PRIMARY_MIN_WIDTH: f32 = 35.0;
