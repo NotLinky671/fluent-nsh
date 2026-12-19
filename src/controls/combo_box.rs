@@ -12,6 +12,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::*;
 use nsh_core::{ClipInset, KeyCapture, KeyEvent, MouseEvent};
 
+use super::drop_down_chevron::CHEVRON_DOWN_ICON;
 use super::selection_pill as pill;
 use crate::theme::{FluentTheme, Palette};
 
@@ -599,7 +600,7 @@ pub fn fluent_combo_box(
                         .items_center()
                         .justify_center()
                         .child(
-                            svg(ImageSrc::svg_markup(crate::controls::CHEVRON_DOWN_ICON))
+                            svg(ImageSrc::svg_markup(CHEVRON_DOWN_ICON))
                                 .size(px(CHEVRON_SIZE))
                                 .text_color(move || {
                                     if disabled.get() {

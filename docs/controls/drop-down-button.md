@@ -98,7 +98,7 @@ WinUI Gallery 3.0.4.0 浅色，Windows 150% 缩放。文字示例 `Email` 的 UI
 
 ### 落地方式
 
-触发器复用 [Default Button](button.md) 的原生外壳、激活、填充、抬升描边、文字状态、焦点环和禁用样式。UI Automation 暴露一个有名称的 Button，支持 Expand 和 Collapse。展开状态、`has_popup` 和关闭后的回焦由 Fluent 接入。文字内容、装饰图标和 chevron 不单独暴露。
+[下拉触发器](../../src/controls/drop_down_button.rs)复用 [Default Button](button.md) 的原生外壳、激活、填充、抬升描边、文字状态、焦点环和禁用样式。UI Automation 暴露一个有名称的 Button，支持 Expand 和 Collapse。触发器提供展开状态和 `has_popup`，[共享菜单](../../src/controls/menu.rs)负责定位、轻关闭和收起后的回焦。文字内容、装饰图标和 chevron 不单独暴露。
 
 鼠标、Enter、Space、方向键或 UI Automation 展开时，NSH 负责聚焦第一个可用菜单项。↑ 从关闭态展开时也选择首项。展开后箭头在菜单项之间移动。点击菜单外部只请求收起，关闭后可再次点击背景控件以激活它。受控调用方拒绝关闭时，菜单继续展开，并可再次请求关闭。
 

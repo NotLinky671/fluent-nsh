@@ -7,6 +7,8 @@ use nsh_core::prelude::*;
 
 use crate::FluentTheme;
 
+pub(super) const CHEVRON_DOWN_ICON: &str = include_str!("../../assets/drop-down-chevron.svg");
+
 const FRAME_MS: f32 = 1000.0 / 60.0;
 const PRESS_END: f32 = 9.05;
 const RELEASE_FRAMES: f32 = 18.0;

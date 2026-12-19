@@ -16,8 +16,9 @@ use nsh_core::{
 };
 
 use super::button::{BUTTON_RADIUS, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGLE_EDGE_TOP};
+use super::drop_down_chevron::{CHEVRON_DOWN_ICON, ChevronMotion};
 use super::interaction::{activation_key, button_activation_keys, focus};
-use super::{ChevronMotion, anchored_menu};
+use super::menu::anchored_menu;
 use crate::theme::{FluentTheme, Palette, shade};
 
 const PRIMARY_MIN_WIDTH: f32 = 35.0;
@@ -399,7 +400,7 @@ fn split_button(
                 None
             }
         })
-        .child(svg(ImageSrc::svg_markup(super::CHEVRON_DOWN_ICON)).size_full());
+        .child(svg(ImageSrc::svg_markup(CHEVRON_DOWN_ICON)).size_full());
 
     let motion = ChevronMotion::new(theme, disabled, secondary_down);
     let secondary = split_half(
