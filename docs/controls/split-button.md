@@ -89,7 +89,7 @@ WinUI 的 SplitButton 把一次操作和一个菜单拆成左右两半：左半�
 | `disabled` | `impl Into<Prop<bool>>` | 整体禁用：两半不响应指针、Tab 跳过、UIA 报 `IsEnabled=false`。 |
 | `open` | `impl Into<Prop<Option<bool>>>` | 受控开合。`None` 表示由组件自己维护。 |
 | `default_open` | `bool` | 非受控时的初始状态，只在首次渲染使用。 |
-| `on_open_change` | `impl Fn(bool) + 'static` | 每次开合请求都回调；受控时以属性为准，拒绝后再次操作会重新请求。 |
+| `on_open_change` | `impl Fn(bool) + 'static` | 沿用[菜单开合规则](drop-down-button.md#菜单开合)：重复目标不通知，受控拒绝后可重试，回调返回后再判断是否写回本地。 |
 | `press` | `impl Fn() + 'static` | 主半的激活回调。指针点击、Enter／Space 松键与 UIA Invoke 都走这里，菜单不会自动收起。 |
 | `items` | `impl IntoElement` | 菜单内容，可组合 `fluent_menu_item` 或 `fluent_menu_item_with_icon`。 |
 

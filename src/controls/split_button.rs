@@ -19,6 +19,7 @@ use super::button::{BUTTON_RADIUS, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGL
 use super::drop_down_chevron::{CHEVRON_DOWN_ICON, ChevronMotion};
 use super::interaction::{activation_key, button_activation_keys, focus};
 use super::menu::anchored_menu;
+use super::menu_state::menu_state;
 use crate::theme::{FluentTheme, Palette, shade};
 
 const PRIMARY_MIN_WIDTH: f32 = 35.0;
@@ -129,7 +130,8 @@ fn text_content(label: Prop<SharedString>) -> impl IntoElement {
 
 /// A WinUI `SplitButton`: a primary half that activates and a secondary half
 /// that opens a menu. See [`fluent_toggle_split_button`] for the variant with
-/// a checked state.
+/// a checked state. Both use the same `open`, `default_open` and `on_open_change`
+/// rules as [`fluent_drop_down_button`](super::fluent_drop_down_button).
 pub fn fluent_split_button(
     label: impl Into<Prop<SharedString>>,
     disabled: impl Into<Prop<bool>>,
@@ -239,18 +241,7 @@ fn split_button(
 ) -> impl IntoElement {
     let theme = FluentTheme::current();
     let palette = theme.palette;
-    let local_open = signal(default_open);
-    let is_open = computed(move || open.get().unwrap_or_else(|| local_open.get()));
-    let request_open = stored(Rc::clone(&on_open_change));
-    let change = move |next: bool| {
-        if next == is_open.get_untracked() || (next && disabled.get_untracked()) {
-            return;
-        }
-        request_open.get()(next);
-        if open.get_untracked().is_none() {
-            local_open.set(next);
-        }
-    };
+    let (is_open, change) = menu_state(open, default_open, disabled, on_open_change);
 
     let primary_down = signal(false);
     let secondary_down = signal(false);
@@ -418,7 +409,10 @@ fn split_button(
     .on_press_up(move || secondary_down.set(false))
     .on_press(move || {
         change(true);
-        motion.tap();
+        // The open callback may have removed this trigger.
+        if untracked(|| secondary_down.try_get()).is_some() {
+            motion.tap();
+        }
     })
     .child(view().bind_translate_y(&motion.offset).child(chevron));
 

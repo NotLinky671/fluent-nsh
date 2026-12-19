@@ -13,6 +13,7 @@ use super::button::{
 };
 use super::drop_down_chevron::{CHEVRON_DOWN_ICON, ChevronMotion};
 use super::menu::anchored_menu;
+use super::menu_state::menu_state;
 use crate::theme::FluentTheme;
 
 const CHEVRON_SIZE: f32 = 12.0;
@@ -164,18 +165,7 @@ fn drop_down(
     items: impl IntoElement,
 ) -> impl IntoElement {
     let theme = FluentTheme::current();
-    let local_open = signal(default_open);
-    let is_open = computed(move || open.get().unwrap_or_else(|| local_open.get()));
-    let request = stored(Rc::new(on_open_change));
-    let change = move |next| {
-        if next == is_open.get_untracked() || (next && disabled.get_untracked()) {
-            return;
-        }
-        request.get()(next);
-        if open.get_untracked().is_none() {
-            local_open.set(next);
-        }
-    };
+    let (is_open, change) = menu_state(open, default_open, disabled, Rc::new(on_open_change));
     let pressed = signal(false);
     let chevron = ChevronMotion::new(theme, disabled, pressed);
     let focus_ref = element_ref();
@@ -205,9 +195,10 @@ fn drop_down(
 /// A button that opens a menu flyout, WinUI's `DropDownButton` with a label.
 ///
 /// `label` is both the visible text and the accessible name. `open` is the
-/// controlled value: `None` lets the button keep its own state, while `Some`
-/// sends every request — a click, a key, a menu item, assistive technology —
-/// to `on_open_change` before anything becomes visible. `items` is the menu
+/// controlled value. Requests that differ from the current state call
+/// `on_open_change` first. If `open` is `None` when the callback returns,
+/// the button applies the request locally. Otherwise the caller decides.
+/// `default_open` initializes the local state only once. `items` is the menu
 /// content, usually a column of [`fluent_menu_item`](super::fluent_menu_item) rows.
 pub fn fluent_drop_down_button(
     label: impl Into<Prop<SharedString>>,

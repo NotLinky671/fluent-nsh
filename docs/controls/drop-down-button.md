@@ -86,7 +86,7 @@ WinUI Gallery 3.0.4.0 浅色，Windows 150% 缩放。文字示例 `Email` 的 UI
 | | `disabled: impl Into<Prop<bool>>` | 使用原生 Button 的禁用状态，停止触发器激活。已展开的菜单仍可请求关闭。 |
 | | `open: impl Into<Prop<Option<bool>>>` | 受控开合。`None` 表示交给组件自己维护。 |
 | | `default_open: bool` | 非受控时的初始状态，只在首次渲染使用。 |
-| | `on_open_change: impl Fn(bool) + 'static` | 每次开合请求都回调；受控时调用方以属性为准，拒绝后指针再按会重新请求。 |
+| | `on_open_change: impl Fn(bool) + 'static` | 请求改变当前开合状态，不表示已经改变。受控时拒绝后可重试。 |
 | | `items: impl IntoElement` | 菜单内容，可组合 `fluent_menu_item` 或 `fluent_menu_item_with_icon`。 |
 | `fluent_drop_down_icon_button` | `accessibility_label: impl Into<Prop<SharedString>>` | 图标触发器没有可见文字，名称必须显式给。 |
 | | `icon: impl Fn() -> AnyElement + 'static` | 提供装饰图标的工厂。示例使用 20 DIP 图标。 |
@@ -95,6 +95,12 @@ WinUI Gallery 3.0.4.0 浅色，Windows 150% 缩放。文字示例 `Email` 的 UI
 | | `disabled: impl Into<Prop<bool>>` | 禁用的行不响应指针，也不进入键盘导航。 |
 | | `select: impl Fn() + 'static` | 选择回调；菜单随后请求关闭。关闭后键盘回到可用的触发器，菜单命令仍可将焦点移到其他控件。 |
 | `fluent_menu_item_with_icon` | `icon: impl IntoElement` | 在相同菜单项上增加 16 DIP 前置图标槽。使用 `currentColor` 的 SVG 继承文字颜色；图标不单独参与命中和无障碍。其余参数同文字菜单项。 |
+
+### 菜单开合
+
+文字、图标下拉按钮和两种分裂按钮共用[开合规则](../../src/controls/menu_state.rs)，每个实例独立保存本地值。`default_open` 只初始化一次。`Some` 优先于本地值，外部直接改回 `None` 时恢复之前的本地值，不复制最后的受控值。
+
+请求与当前状态相同时不回调。禁用阻止新展开，不阻止已打开的菜单请求关闭。其余请求先通知 `on_open_change`，再读取回调后的 `open`：若回调改成 `None`，本次请求立即写入本地；若改成 `Some`，则由调用方决定。回调同步卸载组件时停止写回。可用[独立样张](../../showcase/src/bin/menu_state.rs)和[Windows 探针](../../scripts/windows/smoke_menu_state.py)核对三类触发器的回调顺序、命中与回焦。
 
 ### 落地方式
 

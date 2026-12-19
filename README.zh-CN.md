@@ -75,6 +75,8 @@ cargo run -p fluent-nsh-showcase --bin slider --locked
 | ComboBox | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 
+DropDownButton、SplitButton 与 ToggleSplitButton 的 `on_open_change` 表示请求。回调返回后，`Some(open)` 以调用方为准，`None` 则由组件在本地应用本次请求。详见[菜单开合](docs/controls/drop-down-button.md#菜单开合)。
+
 ### 导航、容器与表单
 
 - **NavigationView**（[`src/navigation_view.rs`](src/navigation_view.rs)）：支持嵌套分组、响应式三档侧栏、搜索、返回历史、无障碍语义，以及 `navigation_view_with_content_background` + `Palette::content_layer()` 透出窗口材质；浮动侧栏采用窗口内 Acrylic（高对比度或关闭透明效果时实色回退）。

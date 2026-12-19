@@ -75,6 +75,8 @@ See the component table below for all available `--bin` targets.
 | ComboBox | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 
+For DropDownButton, SplitButton and ToggleSplitButton, `on_open_change` is a request. After the callback, `Some(open)` leaves the decision to the caller; `None` applies the request locally. See [menu state](docs/controls/drop-down-button.md#菜单开合).
+
 ### Navigation, Containers & Forms
 
 - **NavigationView** ([`src/navigation_view.rs`](src/navigation_view.rs)): Nested destination groups, responsive three-mode pane layout, search, back history, native accessibility, and `navigation_view_with_content_background` with `Palette::content_layer()` to reveal the window backdrop; floating panes use in-app Acrylic with solid accessibility fallbacks.
