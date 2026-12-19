@@ -12,6 +12,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::*;
 use nsh_core::{ClipInset, KeyCapture, KeyEvent, MouseEvent};
 
+use super::selection_pill as pill;
 use crate::theme::{FluentTheme, Palette};
 
 /// `ComboBoxThemeMinWidth`.
@@ -25,12 +26,6 @@ const DROPDOWN_RADIUS: f32 = 8.0;
 /// The column the chevron sits in.
 const CHEVRON_COLUMN: f32 = 38.0;
 const CHEVRON_SIZE: f32 = 12.0;
-/// `ComboBoxItemPillWidth` and `ComboBoxItemPillHeight`.
-const PILL_WIDTH: f32 = 3.0;
-const PILL_HEIGHT: f32 = 16.0;
-/// `ComboBoxItemPillMinScale` and `ComboBoxItemScaleAnimationDuration`.
-pub(crate) const PRESSED_PILL_SCALE: f32 = 0.625;
-pub(crate) const PILL_PRESS_MS: f32 = 167.0;
 /// WinUI's `MaxDropDownHeight`, used as the limit for the scrollable rows only.
 const MAX_ROWS_HEIGHT: f32 = 504.0;
 /// The row's outer gap (`ComboBoxItem`'s `Margin="5,2,5,2"` top and bottom).
@@ -411,15 +406,15 @@ pub fn fluent_combo_box(
                 .child(
                     view()
                         .absolute()
-                        .left(px(1.0))
-                        .top(px(8.0))
-                        .w(px(PILL_WIDTH))
-                        .h(px(PILL_HEIGHT))
-                        .rounded(px(1.5))
+                        .left(px(pill::LEFT))
+                        .top(px(pill::TOP))
+                        .w(px(pill::WIDTH))
+                        .h(px(pill::HEIGHT))
+                        .rounded(px(pill::RADIUS))
                         .origin_center()
                         .scale_y(move || {
                             if selected.get() && pill_pressed.get() {
-                                PRESSED_PILL_SCALE
+                                pill::PRESSED_SCALE
                             } else {
                                 1.0
                             }
@@ -429,7 +424,7 @@ pub fn fluent_combo_box(
                             if theme.reduced_motion() {
                                 0.0
                             } else {
-                                PILL_PRESS_MS
+                                pill::PRESS_MS
                             }
                         })
                         .ease_bezier(0.0, 0.0, 0.0, 1.0)

@@ -18,7 +18,7 @@ use nsh_core::prelude::*;
 use crate::icons::{IconStyle, icon_variant};
 use crate::theme::{FluentTheme, Palette};
 
-use super::combo_box::{PILL_PRESS_MS, PRESSED_PILL_SCALE};
+use super::selection_pill as pill;
 
 /// `TextControlThemeMinWidth`.
 const MIN_WIDTH: f32 = 64.0;
@@ -174,7 +174,7 @@ pub fn fluent_auto_suggest_box(
     let pill_anim_ms = if theme.reduced_motion() {
         0.0
     } else {
-        PILL_PRESS_MS
+        pill::PRESS_MS
     };
     let suggestions = suggestions.into();
     let rows = computed(move || suggestions.with(|items| suggestion_rows(items)));
@@ -659,11 +659,11 @@ pub fn fluent_auto_suggest_box(
                                 .child(
                                     view()
                                         .absolute()
-                                        .left(px(1.0))
-                                        .top(px(8.0))
-                                        .w(px(3.0))
-                                        .h(px(16.0))
-                                        .rounded(px(1.5))
+                                        .left(px(pill::LEFT))
+                                        .top(px(pill::TOP))
+                                        .w(px(pill::WIDTH))
+                                        .h(px(pill::HEIGHT))
+                                        .rounded(px(pill::RADIUS))
                                         .bg(p.action)
                                         .origin_center()
                                         .scale_y(move || {
@@ -672,7 +672,7 @@ pub fn fluent_auto_suggest_box(
                                             } else if pressed_row
                                                 .with(|pressed| pressed.as_ref() == Some(&key))
                                             {
-                                                PRESSED_PILL_SCALE
+                                                pill::PRESSED_SCALE
                                             } else {
                                                 1.0_f32
                                             }

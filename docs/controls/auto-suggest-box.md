@@ -102,7 +102,7 @@ AutoSuggestItem::new("Birman")
 - 建议列表没有 WinUI `SplitOpenThemeAnimation` 式的展开动画：模板里的 `Popup` 直接出现，本实现同样即时显示与收起。
 - 字段边框、填充、文字和按钮颜色即时切换；行的悬停底色即时出现。
 - 选中 Pill 的纵向缩放有动画：高亮移入时从 0 长到 16 DIP，移出时缩回 0，时长 167 ms（`ControlFastAnimationDuration`），缓动 `ControlFastOutSlowInKeySpline` 的 `cubic-bezier(0,0,0,1)`。一直按住 Down/Up 时，每一步旧条缩回、新条长出，因此会看到连续的收缩。
-- 鼠标/触摸按住已高亮的行时，Pill 以同一时长从 16 DIP 纵向缩到 10 DIP（`ComboBoxItemPillMinScale=0.625`），宽度保持 3 DIP；松手后恢复并按选择处理。参数直接复用 ComboBox 的 `PRESSED_PILL_SCALE` 与 `PILL_PRESS_MS`。
+- 鼠标/触摸按住已高亮的行时，Pill 以同一时长从 16 DIP 纵向缩到 10 DIP（`ComboBoxItemPillMinScale=0.625`），宽度保持 3 DIP；松手后恢复并按选择处理。与 ComboBox 共用[选中条尺寸、按压比例和时长](../../src/controls/selection_pill.rs)，不共享高亮状态。
 - 建议列表的滚动是 NSH 的原生滚动，不额外做淡入或位移。
 - 减少动效时 Pill 的时长为 0，即时切换；系统滚动条的淡出由 NSH 处理。
 

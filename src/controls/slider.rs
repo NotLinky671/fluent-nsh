@@ -18,7 +18,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, KeyCapture, TouchEvent, TouchPhase};
 
-use super::focus;
+use super::interaction::focus;
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// `SliderTrackThemeHeight`: the rail's thickness.

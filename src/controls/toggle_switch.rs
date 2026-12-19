@@ -10,7 +10,8 @@ use nsh_core::keymap::Key;
 use nsh_core::prelude::*;
 use nsh_core::{ClipInset, PanActivation};
 
-use super::{focus, toggle_keyboard};
+use super::interaction::focus;
+use super::toggle_keyboard;
 use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// `ToggleSwitchThemeMinWidth`.

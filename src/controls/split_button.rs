@@ -15,9 +15,10 @@ use nsh_core::{
     prelude::*,
 };
 
+use super::interaction::{activation_key, button_activation_keys, focus};
 use super::{
     BUTTON_RADIUS, ChevronMotion, FILL_TRANSITION_MS, TOGGLE_EDGE_BOTTOM, TOGGLE_EDGE_TOP,
-    activation_key, anchored_menu, button_activation_keys, focus,
+    anchored_menu,
 };
 use crate::theme::{FluentTheme, Palette, shade};
 

@@ -10,7 +10,8 @@ use nsh_core::{
     prelude::*,
 };
 
-use super::{RadioOption, focus, radio, radio_label, radio_style};
+use super::interaction::focus;
+use super::{RadioOption, radio, radio_label, radio_style};
 
 struct Member {
     node: ElementRef,

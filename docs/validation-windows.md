@@ -897,3 +897,17 @@ python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --
 - **原因与修复**：[展开裁剪](../src/controls/combo_box.rs)阶段原本不设阴影，淡入时 NSH Windows 才把阴影算入绘制范围，导致重新定位和扩容。现从首帧使用[最终阴影几何](../src/theme.rs)，Windows 的 32 DIP 深度阴影保留最小非零 alpha，避免量化成零。高对比度仍无阴影。AutoSuggestBox、共享菜单与 Slider 提示使用固定阴影，不经过这次零透明度交接。公开 API、示例入口、动画时长未变，两个 README 无需修改。
 - **复验**：`cargo build --locked -p fluent-nsh-showcase --bin combo_box`，`python scripts/windows/smoke_combo_box_specimen.py --out target/combo-flash/verified`。7 个窗口通过，含浅色弹窗边界与阴影出现、深色、高对比度预览、减少动效、短窗口滚动和受控边界。浅色 Colors 从首次可见即为 `(8, 253, 422, 599)`。另对浅色和深色的 Colors、Font、Font Size 分别点击与按 Down 各两次，每次采样 630 ms，24 次均未见边界变化。工作区证据：`target/combo-flash/comparison.png`、`target/combo-flash/repeat.log`、`target/combo-flash/verified/`。未验证 macOS、其他 DPI 或系统高对比度切换。
 - **工作区检查**：格式、全目标 Clippy `-D warnings`、测试（库 78、样张 1、文档 1）、二进制构建通过。定制 Cargo 的文档任务无进展且忽略 `--target-dir`，已停止；单换 Cargo 遇到依赖元数据不兼容 `E0514`。统一使用 rustup 的 1.98.0 Cargo、rustc、rustdoc，在独立目录运行 `cargo doc --offline --locked --workspace --no-deps --target-dir target/combo-flash/official` 并拒绝断链，通过。离线 `cargo deny` 通过，公告库 `9af89d8`（2026-12-11），重复依赖、未命中例外和上述撤回警告仍在，未联网复核。日志位于 `target/combo-flash/`。
+
+<a id="C1a"></a>
+
+## 2026-12-20 · C1a 控件内部共享规则
+
+基准 `1aacb79` 加既有工作树和本次未提交的控件、探针、文档差异。Windows 11 x64 26300、150% DPI、Segoe UI、NSH 0.9.0 Windows 渲染器、rustc 1.98.0、Python 3.14.7。测试对象为 `target/debug/` 的独立 Showcase，未构建或运行 Gallery。以下日志路径相对 `target/c1a/`。
+
+- **兼容性**：[焦点和按键辅助函数](../src/controls/interaction.rs)与工作树拆分前的三个函数体逐字一致。Toggle 保留焦点作用域快捷键，链接与分裂按钮保留按键捕获、失焦取消和松键提交。两种列表改从[同一私有模块](../src/controls/selection_pill.rs)取值，不合并选中、高亮或关闭逻辑。对比前后 Rustdoc 的 `controls` 下 41 项声明（含 29 个函数）一致；重导出、资源路径和调用方不变，无需改中英文 README。
+- **回归对照**：两项新单测通过。在隔离副本中把焦点环偏移从 2 改成 1 DIP，并移除带 Shift 的捕获组合，两项测试均按预期失败（`focused.log`、`mutation.log`）。
+- **首次桌面检查**：13 组中 4 组失败（`windows.log`）。用拆分前源码构建对照样张，前后都复现了三项探针问题（`evidence.log`）：链接取色未声明 `GetPixel` 的指针宽度，改用 `HDC` 并拒绝无效像素；分裂按钮禁用时 Expand/Collapse 返回 `ElementNotEnabledException`（`0x80040200`），现在按异常类型标记，空错误不再算通过；复选框高对比度混合横线的中行是黄色，上一行是黑色，改采中行，未放宽色差。单选组松手后偶发未选中 Option 2，对照时两版均未再现；现在移开指针前等到 UIA 确认选中，移开后复查，保留按住不提交断言。
+- **工程检查**：按[工作区矩阵](code-standards.md#验证矩阵)执行格式、全目标 Clippy、工作区测试（库 80、样张 1、文档 1）、二进制构建和依赖审计，另跑全目标 `cargo check`。均通过。Cargo 使用锁文件与离线模式；Rustdoc 用 rustup 同版工具、独立目录 `target/c1a/rustdoc` 和 `-D rustdoc::broken_intra_doc_links` 通过。离线公告库 `9af89d8`（2026-12-11），仍有重复依赖、未命中例外与 `pin-project-lite`、`serde`、`serde_core`、`serde_derive` 撤回警告，未联网复核。
+- **最终复验**：`python -m unittest discover -s scripts/windows -p 'test_*.py'` 9 项通过。串行运行 `python scripts/windows/smoke_<名称>.py --out target/c1a/final/<名称>`，名称和退出码见 `final/windows.log`。Button、RepeatButton、ToggleButton、ToggleSwitch、Hyperlink、DropDownButton、SplitButton、ToggleSplitButton、CheckBox、RadioButton、Slider、ComboBox、AutoSuggestBox 共 13 组全部通过。按各探针覆盖浅色、深色、高对比度预览及减少动效，并非每组都跑了四种模式。
+- **补充抽查**：单选组同窗连续 5 次从 Option 1 按住再松开 Option 2，移开指针前后均选中 Option 2（`release.log`）。浅色建议框输入 `bri`，按 Down 高亮 British Longhair，再按住该行；按 150% 缩放采样指示条中心列，连续四次稳定的强调色像素由 24 行缩到 14 行，中心保持在行内 25 px，符合 16 → 10 DIP 的目标（允许 1.5 px 光栅误差），松手后列表关闭并保留文字（`pill-stable.log`）。ComboBox 的常规探针另验拖出恢复、重新展开和弹窗边界。
+- **边界**：未测 macOS、其他 DPI、真实系统高对比度切换、触屏、IME 或讲述人语音。未迁移控件入口或菜单状态；私有模块及其导入可与探针修正分开撤回。

@@ -8,7 +8,7 @@ use nsh_core::{
     element::{
         ElementRef, ImageSrc, KeyOptions, StyleRefinement, after_render, on_key_with, overlay, svg,
     },
-    keymap::{Key, Keystroke, Modifiers, When},
+    keymap::{Key, When},
     prelude::*,
 };
 
@@ -16,9 +16,11 @@ mod auto_suggest_box;
 mod checkbox;
 mod combo_box;
 mod drop_down_chevron;
+mod interaction;
 mod radio;
 mod radio_group_layout;
 mod repeat_button;
+mod selection_pill;
 mod slider;
 mod split_button;
 mod toggle_switch;
@@ -30,6 +32,7 @@ use self::checkbox::CheckboxMotion;
 pub use self::checkbox::CheckboxState;
 pub use self::combo_box::fluent_combo_box;
 use self::drop_down_chevron::ChevronMotion;
+use self::interaction::{activation_key, button_activation_keys, focus};
 pub use self::slider::{
     SliderOrientation, SliderSettings, SliderSnapTo, SliderTickPlacement, fluent_slider,
     fluent_slider_with_commit,
@@ -62,17 +65,6 @@ const BUTTON_RADIUS: f32 = 4.0;
 const BUTTON_FILL_GROUP: &str = "fluent-button-fill";
 const TOGGLE_GROUP: &str = "fluent-toggle-button";
 const LINK_GROUP: &str = "fluent-link-fill";
-
-fn focus(style: StyleRefinement, palette: Palette) -> StyleRefinement {
-    style
-        .outline(px(2.0))
-        .outline_offset(px(2.0))
-        .outline_color(if palette.high_contrast {
-            palette.focus
-        } else {
-            palette.ink
-        })
-}
 
 /// A text button with a constant or reactive label shared by its text and accessible name.
 /// Native NSH owns pointer and keyboard activation.
@@ -1777,26 +1769,6 @@ fn hyperlink_fill(theme: FluentTheme) -> impl IntoElement {
             }
         })
         .ease_linear()
-}
-
-fn activation_key(event: &KeyEvent) -> Option<Key> {
-    match event.key.as_str() {
-        "Enter" => Some(Key::Enter),
-        " " => Some(Key::Char(' ')),
-        _ => None,
-    }
-}
-
-fn button_activation_keys() -> impl Iterator<Item = Keystroke> {
-    [Key::Enter, Key::Char(' ')].into_iter().flat_map(|key| {
-        [false, true].map(move |shift| Keystroke {
-            key,
-            modifiers: Modifiers {
-                shift,
-                ..Default::default()
-            },
-        })
-    })
 }
 
 fn hyperlink_shell(
