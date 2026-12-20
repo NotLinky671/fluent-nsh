@@ -2,6 +2,21 @@
 
 通用要求见[工程规范](../code-standards.md)，公开能力与限制见[项目说明](../../README.zh-CN.md)。按任务选择入口并核对当前代码与测试。
 
+## 共享能力索引
+
+按行为查找，不按外观强行合并。先检查可见性、调用方及其测试；内部辅助不是新的公开 API。
+
+| 需求 | 优先检查 | 复用边界 |
+| --- | --- | --- |
+| 主题、减少动效、材质 | [主题](../../src/theme.rs)、[材质](../../src/material.rs) | 减少动效、关闭透明效果、高对比度分别处理，不互相代替 |
+| 按钮外壳与填充 | [按钮](../../src/controls/button.rs)、[重复按钮](../../src/controls/button/repeat.rs) | 复用外观不代表复用按下即重复的计时规则 |
+| 焦点与键盘 | [交互](../../src/controls/interaction.rs)、[切换输入](../../src/controls/toggle_input.rs) | 按键识别不决定提交时机；松键切换不适用于所有按钮 |
+| 箭头与选中条 | [箭头](../../src/controls/drop_down_chevron.rs)、[选中条](../../src/controls/selection_pill.rs) | 图标、轨迹和几何参数可分别复用，不接管调用方的选中状态 |
+| 菜单开合与定位 | [状态](../../src/controls/menu_state.rs)、[锚定菜单](../../src/controls/menu.rs) | 只用于菜单语义；不套用到 Dialog、只选下拉或建议框 |
+| 非对称动画与中断 | [复选框](../../src/controls/checkbox.rs)、[开关](../../src/controls/toggle_switch.rs) | 参考路径与拖动处理，不照搬时长或中断策略；先查[动效依据](../winui-style-guide.md#动效核对方法) |
+
+## 子系统与验证入口
+
 | 职责 | 源码与验证 |
 | --- | --- |
 | 应用启动、主题及窗口 | [根清单](../../Cargo.toml)固定 NSH 版本。[主题 API](../../src/theme.rs)绑定应用外观并提供配色。[窗口 API](../../src/window.rs)封装 Windows 和 AppKit 启动、标题栏、材质与回退。[Gallery 启动器](../../gallery/src/main.rs)和[独立示例](../../gallery/src/bin/fluent-nsh.rs)使用公开 API。 |
