@@ -1,6 +1,6 @@
 # NumberBox
 
-对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下贴在字段下方的两枚 36 DIP 按钮浮层；步进按钮静止透明，只在指针悬停或按下时显示很浅的 `subtle_fill_*` 填充，与官方一致。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，把 WinUI Gallery NumberBox 页的八个案例排成两列紧凑网格：每个字段只带一行实时输出，不放卡片标题或说明文字；`--probe` 页的十个命名字段留给探针。逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)，步进按钮底色过渡的逐像素采样在 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)。
+对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下贴在字段下方的两枚 36 DIP 按钮浮层；步进按钮静止透明、无描边、只显示箭头，仅在指针悬停或按下时显示很浅的 `subtle_fill_*` 填充，与官方一致。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，把 WinUI Gallery NumberBox 页的八个案例排成两列紧凑网格：每个字段只带一行实时输出，不放卡片标题或说明文字；`--probe` 页的十个命名字段留给探针。逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)，步进按钮底色过渡的逐像素采样在 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)。
 
 ## 入口与参数
 
@@ -58,10 +58,10 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 文本内边距 | 左 10，右 6；Compact 右 26；Inline 右 72 | `TextControlThemePadding` 的左右值；`SpinButtonsColumn` 在 `SpinButtonsVisible` 状态宽 72；`NumberBoxPopupIndicatorMargin` 右 8 加 12 DIP 图标。 |
 | 字号 / 字重 | 14 DIP，常规 | `ControlContentThemeFontSize` 与模板继承的 `ContentControlThemeFontFamily` / 字重。 |
 | 焦点底边 | 聚焦且可用时底边 2 DIP，其余边 1 DIP | `TextControlBorderThemeThicknessFocused="1,1,1,2"` 与 TextBox 的 `Focused` 视觉状态。 |
-| 内联按钮 | 32 × 24 DIP，上边距 4，右距 4，两枚间隔 4；圆角 4；1 DIP 描边；12 DIP 箭头 | `NumberBoxSpinButtonStyle`（`MinWidth=32`、`Padding=0`、`FontSize=12`）加模板 `Margin="4"` 与 `Margin="0,4,4,4"`；72 DIP 列表 = 4 + 32 + 4 + 32。 |
+| 内联按钮 | 32 × 24 DIP，上边距 4，右距 4，两枚间隔 4；圆角 4；无描边；12 DIP 箭头 | `NumberBoxSpinButtonStyle`（`MinWidth=32`、`Padding=0`、`FontSize=12`）加模板 `Margin="4"` 与 `Margin="0,4,4,4"`；72 DIP 列表 = 4 + 32 + 4 + 32。`BorderThickness="0,1,1,1"` 会把 `RepeatButtonBorderBrush` 重定向到透明的 `TextControlButtonBorderBrush`（见[状态矩阵](#状态矩阵)）。 |
 | 内联按钮字形 | `chevron_up` / `chevron_down`（Segoe Fluent Icons `E70E` / `E70D` 的 Fluent 等价图标） | 模板 `UpSpinButton` / `DownSpinButton` 的 `Content`，用内置 Fluent System Icons 的子集绘制。 |
 | Compact 指示 | 12 DIP 双向箭头，右距 8 DIP，字段内垂直居中；始终显示（包括未聚焦） | `NumberBoxPopupIndicatorMargin="0,0,8,0"` 与内层 TextBox 模板的 `PopupIndicator`（`E8EF` 的 Fluent 等价图标 `arrow_bidirectional_up_down`）。它不进无障碍树、不接收指针。 |
-| Compact 浮层内容 | 两枚 36 × 36 DIP 按钮纵向排列，间隔 4 DIP，内边距 6 DIP，圆角 8 DIP，1 DIP 描边 | `PopupContentRoot` 的 `Padding="6"`，`PopupUpSpinButton` / `PopupDownSpinButton` 为 36×36、`Margin="0,0,0,4"`，`OverlayCornerRadius`。 |
+| Compact 浮层内容 | 两枚 36 × 36 DIP 按钮纵向排列，间隔 4 DIP；浮层内边距 6 DIP、圆角 8 DIP、1 DIP 外框；按钮无描边 | `PopupContentRoot` 的 `Padding="6"` 与 `BorderThickness="1"`，`PopupUpSpinButton` / `PopupDownSpinButton` 为 36×36、`Margin="0,0,0,4"`，`OverlayCornerRadius`。 |
 | 浮层位置 | 锚定字段下方右侧，安全边距 8 DIP | 由 NSH `overlay()` 实现；模板用 `UpDownPopup` 的 `VerticalOffset=-27` / `HorizontalOffset=-21`（相对按钮列原点），两种坐标算法不逐像素相同。 |
 | 浮层阴影 | 海拔 Z = 16，主题 flyout 阴影配方 | `NumberBoxPopupShadowDepth=16` 与 `ApplyElevationEffect`；对应本库 `theme_shadow(style, 16)`。 |
 | 浮层配色 | 背景 `surface`，描边 `flyout_edge()` | `NumberBoxPopupBackground`（Acrylic 材质的实色回退）与 `NumberBoxPopupBorderBrush` / `SurfaceStrokeColorFlyoutBrush`。 |
@@ -69,7 +69,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 
 ## 状态矩阵
 
-下表给实现使用的 `Palette` 令牌。浅色 / 深色与高对比度由 `FluentTheme` 提供；高对比度时字段描边用 `ink`、底边仍用 `focus`，内联按钮描边用 `ink`，浮层按钮描边升至 2 DIP。
+下表给实现使用的 `Palette` 令牌。浅色 / 深色与高对比度由 `FluentTheme` 提供；高对比度时字段描边用 `ink`、底边仍用 `focus`，浮层外框仍用 `flyout_edge()`；步进按钮在所有主题下都不画描边。
 
 | 状态 | 静止 | 指针悬停 | 聚焦 | 按钮按下 | 禁用 |
 | --- | --- | --- | --- | --- | --- |
@@ -80,8 +80,11 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 光标 / 选区 | — | — | 光标 `ink`，选区 `focus` | — | 不显示光标 |
 | 步进按钮底 | 透明（露出字段面） | `subtle_fill_hover` | 透明（同静止） | `subtle_fill_pressed` | 透明（不响应） |
 | 步进按钮字形 | `muted` | `muted` | `muted` | `muted` | `muted` |
+| 步进按钮描边 | 无 | 无 | 无 | 无 | 无 |
 
-步进按钮的填充沿用上游 `TextControlButtonBackground*` 的层次：静止与禁用透明，露出字段表面；指针悬停时叠 `subtle_fill_hover`，按下时叠 `subtle_fill_pressed`（对应 WinUI 的 `SubtleFillColorSecondary` / `SubtleFillColorTertiary`），高对比度同样直接用字段同表的系统 `subtle_fill_*` 令牌，不另叠墨色。填充叠在字段当前的底色之上，所以悬停于按钮时字段也同时进入其 `control_fill_hover` 状态。内联按钮的圆角外框与高对比度描边由 `CONTROL_EDGE` / `ink` 提供。
+步进按钮的填充沿用上游 `TextControlButtonBackground*` 的层次：静止与禁用透明，露出字段表面；指针悬停时叠 `subtle_fill_hover`，按下时叠 `subtle_fill_pressed`（对应 WinUI 的 `SubtleFillColorSecondary` / `SubtleFillColorTertiary`），高对比度同样直接用字段同表的系统 `subtle_fill_*` 令牌，不另叠墨色。填充叠在字段当前的底色之上，所以悬停于按钮时字段也同时进入其 `control_fill_hover` 状态。
+
+步进按钮（内联与浮层）不画描边。上游模板虽给 `NumberBoxSpinButtonStyle` 设了 `BorderThickness="0,1,1,1"`、高对比度下给浮层按钮设了 2 DIP，但模板把 `RepeatButtonBorderBrush` 重定向到 `TextControlButtonBorderBrush`，而 `TextControlButtonBorderBrush` 在浅色、深色与高对比度字典里都是透明的 `SystemControlTransparentBrush`（`generic.xaml`）。所以按钮外观只有箭头与圆角 hover / pressed 填充，没有独立底板、方框或描边，与 WinUI Gallery 的 NumberBox 截图一致。
 
 可选性（`#` 为聚焦的字段）：底部 2 DIP 的 `focus` 下划线是字段的聚焦指示；步进按钮是 `focusable=false` 的可点区域，不占 Tab 停点，也不画独立焦点环。禁用时字段不能取得焦点，文本不可编辑。
 
@@ -91,8 +94,8 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 
 | 触发 · 起态 → 终态 | 层与属性、起止值 | 延迟、时长、曲线 | 中断策略 / 减少动效终态 | 上游依据 · 实测（浅色 150 % DPI） |
 | --- | --- | --- | --- | --- |
-| 步进按钮悬停进入 / 离开 | 按钮底 `background`：透明 ↔ `subtle_fill_hover`（高对比度同令牌，叠在字段的 `control_fill_hover` / `surface` 之上） | 触发即开始，83 ms，线性 | 中途反向从当前插值折返，不先跳到终态；`--reduced-motion` 时长 0，瞬切；卸载即丢弃 | RepeatButton 模板 `BrushTransition`。逐像素红通道：255 → 依次经 252、251、250、249、248、247、246、245、244 → 243（首变化 5.7 ms，稳定 97.6 ms）；离开 243 → … → 255（5.4 → 96.5 ms）；中途移开 252 →（在途一帧 251）→ 254 → 255（47.1 ms 回到 255），未到悬停终值 243。 |
-| 步进按钮按下 / 松开 | 同上：悬停值 ↔ `subtle_fill_pressed`（高对比度同令牌；浅色 `subtle_fill_pressed` 比 `subtle_fill_hover` 更浅，符合上游 `SubtleFillColorTertiary` 比 `…Secondary` 更淡的顺序） | 触发即开始，83 ms，线性 | 同左；减少动效瞬切 | 同上。按下 243 → 244 → 245 → 246（首变化 30.9 ms，92.5 ms 到 246）；松开 246 → 245 → 244 → 243（34.8 → 93.0 ms）。 |
+| 步进按钮悬停进入 / 离开 | 按钮底 `background`：透明 ↔ `subtle_fill_hover`（高对比度同令牌，叠在字段的 `control_fill_hover` / `surface` 之上） | 触发即开始，83 ms，线性 | 中途反向从当前插值折返，不先跳到终态；`--reduced-motion` 时长 0，瞬切；卸载即丢弃 | RepeatButton 模板 `BrushTransition`。逐像素红通道：255 → 依次经 252、251、250、249、248、247、246、245、244 → 243（首变化 5.1 ms，稳定 103.0 ms）；离开 243 → 246、247、… → 255（首变化 5.5 ms，回到 255 于 101.6 ms）；中途移开 252 → 255（4.6 ms 回到 255），未到悬停终值 243。 |
+| 步进按钮按下 / 松开 | 同上：悬停值 ↔ `subtle_fill_pressed`（高对比度同令牌；浅色 `subtle_fill_pressed` 比 `subtle_fill_hover` 更浅，符合上游 `SubtleFillColorTertiary` 比 `…Secondary` 更淡的顺序） | 触发即开始，83 ms，线性 | 同左；减少动效瞬切 | 同上。按下 243 → 244 → 245 → 246（首变化 31.6 ms，92.6 ms 到 246）；松开 246 → 245 → 244 → 243（首变化 30.2 ms，84.4 ms 到 243）。 |
 | 字段聚焦 / 失焦、指针悬停 | 底边 1 ↔ 2 DIP 与颜色，字段填充 `control_fill` ↔ `surface` / `control_fill_hover` | 立即 | 无过渡；减少动效相同 | TextBox 的 `Focused` / `PointerOver` 视觉状态，没有可插值属性。 |
 | Compact 浮层开 / 合 | 显隐（`when(popup_open)`），无透明度、位移或缩放 | 立即 | 无过渡；减少动效相同 | `OnNumberBoxGotFocus` / `LostFocus` 只设 `IsOpen`；模板无 `PopupThemeTransition`。Escape 不回退浮层（WinUI 只在失焦时关闭），只把草稿文本恢复为当前值。 |
 

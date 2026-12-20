@@ -28,10 +28,11 @@ from smoke_windows import (
     click,
     eventually,
     helpers,
-    key,
+    key as send_key,
     post,
     u,
 )
+from smoke_session import Automation
 
 SPINNER = 'ControlType.Spinner'
 EDIT = 'ControlType.Edit'
@@ -89,21 +90,52 @@ def lift(hwnd):
     set_window_pos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)
 
 
+# How often the desktop took the foreground away in the running case. A task
+# switch blurs the field under test (and closes the compact flyout, as WinUI
+# does); the case is then started again from a clean specimen.
+INTERRUPTED = {"count": 0}
+
+
+def regain(hwnd):
+    """Give the specimen the foreground; a lone Alt tap lifts the lock.
+
+    Windows delivers keyboard focus only to the active window. A task switch
+    (Task View, Alt+Tab) in the middle of a case blurs the field under test,
+    so the probe takes the foreground back and keeps its own precondition.
+    """
+    if u.GetForegroundWindow() == hwnd:
+        return
+    INTERRUPTED["count"] += 1
+    lift(hwnd)
+    if u.GetForegroundWindow() != hwnd:
+        # Windows only lets a background process raise its window after a
+        # real input event; a lone Alt tap is the usual unlock.
+        u.keybd_event(0x12, 0, 0, 0)
+        u.keybd_event(0x12, 0, 2, 0)
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+    ctypes.windll.user32.SetFocus(hwnd)
+
+
+def key(hwnd, code):
+    """Post a key press to the specimen, raising it first if it lost focus."""
+    regain(hwnd)
+    send_key(hwnd, code)
+
+
+def type_text(probe, text):
+    regain(probe.hwnd)
+    probe.type_text(text)
+
+
 @contextmanager
 def running_case(out, name, flags):
     log = out / f'{name}.log'
     with log.open('w', encoding='utf-8') as errors:
         with specimen(executable(), flags, out, errors) as probe:
             # A click that activates an inactive window can lose the first press.
-            lift(probe.hwnd)
-            if u.GetForegroundWindow() != probe.hwnd:
-                # Windows only lets a background process raise its window after a
-                # real input event; a lone Alt tap is the usual unlock.
-                u.keybd_event(0x12, 0, 0, 0)
-                u.keybd_event(0x12, 0, 2, 0)
-                ctypes.windll.user32.SetForegroundWindow(probe.hwnd)
-            ctypes.windll.user32.SetFocus(probe.hwnd)
+            regain(probe.hwnd)
             eventually(lambda: u.GetForegroundWindow() == probe.hwnd, 'NumberBox did not activate')
+            INTERRUPTED["count"] = 0
             try:
                 yield probe
             finally:
@@ -114,15 +146,54 @@ def running_case(out, name, flags):
 
 
 def tree(probe):
-    """The tree, retried while changing focus churns the UIA elements."""
+    """A fresh UIA tree, retried while focus changes churn the UIA elements.
+
+    A request that takes too long aborts its PowerShell helper. The helper is
+    replaced, and the error is passed on so that `poll` keeps trying; only a
+    wait decides whether the page ever reached the wanted state.
+    """
     last = None
-    for _ in range(10):
+    for _ in range(3):
         try:
-            return probe.automation.request('tree')
-        except (AssertionError, TimeoutError) as error:
+            return probe.automation.request('tree', timeout=5)
+        except AssertionError as error:
             last = error
-            time.sleep(0.1)
+            time.sleep(0.05)
+        except TimeoutError:
+            probe.automation = Automation(probe.hwnd, sys.stderr)
+            raise
+        except RuntimeError as error:
+            if 'session closed' not in str(error):
+                raise
+            probe.automation = Automation(probe.hwnd, sys.stderr)
+            raise
     raise last
+
+
+def poll(probe, predicate, description, timeout=10.0):
+    """Repeat a UIA query until it is true or the timeout passes.
+
+    Unlike `eventually`, a query that stalls or hits a transient UIA error
+    does not end the wait: the helper is reopened and the query runs again.
+    If the desktop took the foreground (a task switch, Task View), the
+    specimen is raised again before the query, at most twice a second.
+    """
+    deadline = time.monotonic() + timeout
+    last = None
+    next_regain = 0.0
+    while time.monotonic() < deadline:
+        if u.GetForegroundWindow() != probe.hwnd and time.monotonic() >= next_regain:
+            regain(probe.hwnd)
+            next_regain = time.monotonic() + 0.5
+        try:
+            result = predicate()
+        except (AssertionError, TimeoutError, RuntimeError) as error:
+            last = error
+        else:
+            if result:
+                return result
+        time.sleep(0.025)
+    raise AssertionError(description + (f' (last error: {last})' if last else ''))
 
 
 def matching(nodes, name, role):
@@ -162,8 +233,20 @@ def wait_readout(probe, name, value, calls):
         observed.update(entry=entry)
         return entry == (value, calls)
 
-    eventually(check, f'{name}: expected Value = {value}; change calls = {calls}; '
-                       f'observed {observed.get("entry")}')
+    try:
+        poll(probe, check, f'{name}: waiting for Value = {value}; change calls = {calls}')
+    except AssertionError:
+        # `eventually` bakes its description before the first poll, so report
+        # what the last poll actually saw here, when there is something to say.
+        try:
+            focused = [n['name'] for n in tree(probe)
+                       if n['role'] == EDIT and n['focused']]
+        except Exception as error:  # diagnostics must not mask the real failure
+            focused = [repr(error)]
+        raise AssertionError(
+            f'{name}: expected Value = {value}; change calls = {calls}; '
+            f'observed {observed.get("entry")!r}; focused edits {focused}; '
+            f'foreground {u.GetForegroundWindow() == probe.hwnd}') from None
     return value, calls
 
 
@@ -173,7 +256,7 @@ def wait_focus(probe, name):
                    if n['role'] == EDIT and n['focused']]
         return focused == [name]
 
-    eventually(check, f'{name} did not become the only focused edit box')
+    poll(probe, check, f'{name} did not become the only focused edit box')
 
 
 def wait_edit(probe, name, text):
@@ -184,7 +267,11 @@ def wait_edit(probe, name, text):
         observed[0] = edit['value']
         return edit['value'] == text
 
-    eventually(check, f'{name}: edit box expected {text!r}, observed {observed[0]!r}')
+    try:
+        poll(probe, check, f'{name}: edit box expected {text!r}')
+    except AssertionError:
+        raise AssertionError(
+            f'{name}: edit box expected {text!r}, observed {observed[0]!r}') from None
 
 
 def buttons(nodes):
@@ -214,15 +301,22 @@ def popup_buttons(nodes):
             if not any(center_inside(b, spinner) for spinner in spinners)]
 
 
+def wait_popup(probe, count, description):
+    """Wait for the flyout's buttons to appear (2) or be gone (0)."""
+    poll(probe, lambda: len(popup_buttons(tree(probe))) == count, description, timeout=15)
+
+
 def click_button(probe, button):
     x, y, w, h = button['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
+    regain(probe.hwnd)
     click(probe.hwnd, round(x - ox + w / 2), round(y - oy + h / 2))
 
 
 def click_field(probe, name, dip=60.0):
     x, y, w, h = node(probe, name, SPINNER)['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
+    regain(probe.hwnd)
     click(probe.hwnd, round(x - ox + dip * probe.scale), round(y - oy + h / 2))
 
 
@@ -230,6 +324,7 @@ def click_plain_area(probe):
     """Click the empty canvas below the fixture, outside every field."""
     x, y, w, h = node(probe, 'Plain', SPINNER)['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
+    regain(probe.hwnd)
     click(probe.hwnd, round(x - ox + 30), round(y - oy + h + 80))
 
 
@@ -243,6 +338,7 @@ def wheel(probe, name, notches):
     x, y, w, h = node(probe, name, SPINNER)['bounds']
     sx = round(x + 80 * probe.scale)
     sy = round(y + h / 2)
+    regain(probe.hwnd)
     u.SetCursorPos(sx, sy)
     wparam = ((120 if notches > 0 else -120) & 0xFFFF) << 16
     post(probe.hwnd, 0x020A, wparam, (sy << 16) | (sx & 0xFFFF))
@@ -250,20 +346,21 @@ def wheel(probe, name, notches):
 
 def replace_text(probe, name, text):
     """Replace the whole draft: Home, Delete across the old text, then type."""
+    regain(probe.hwnd)
     old = node(probe, name, EDIT)['value']
     key(probe.hwnd, HOME)
     for _ in range(len(old) + 2):
         key(probe.hwnd, DELETE)
-    eventually(lambda: node(probe, name, EDIT)['value'] == '',
-               f'{name}: the edit box did not clear')
+    poll(probe, lambda: node(probe, name, EDIT)['value'] == '',
+         f'{name}: the edit box did not clear')
     if text:
-        probe.type_text(text)
-        eventually(lambda: node(probe, name, EDIT)['value'] == text,
-                   f'{name}: typed text did not reach the edit box')
+        type_text(probe, text)
+        wait_edit(probe, name, text)
 
 
 def submit(probe, name, text, key_code=ENTER):
     replace_text(probe, name, text)
+    regain(probe.hwnd)
     key(probe.hwnd, key_code)
 
 
@@ -330,8 +427,7 @@ def assert_focus_order(probe):
         key(probe.hwnd, TAB)
         if name == 'Compact':
             # Stepping onto the compact field opens its flyout.
-            eventually(lambda: len(popup_buttons(tree(probe))) == 2,
-                       'Compact: flyout buttons did not appear on focus')
+            wait_popup(probe, 2, 'Compact: flyout buttons did not appear on focus')
         wait_focus(probe, name)
 
     # Wrap -> the disabled field is skipped -> Empty.
@@ -340,12 +436,10 @@ def assert_focus_order(probe):
     wait_focus(probe, 'Empty')
     # Stepping onto Compact opens the flyout, leaving closes it.
     focus_field(probe, 'Compact')
-    eventually(lambda: len(popup_buttons(tree(probe))) == 2,
-               'Compact: flyout buttons did not appear on focus')
+    wait_popup(probe, 2, 'Compact: flyout buttons did not appear on focus')
     key(probe.hwnd, TAB)
     wait_focus(probe, 'Wrap')
-    eventually(lambda: len(popup_buttons(tree(probe))) == 0,
-               'Compact: flyout buttons outlived the focus')
+    wait_popup(probe, 0, 'Compact: flyout buttons outlived the focus')
 
 
 def assert_inline_and_wheel(probe):
@@ -396,8 +490,7 @@ def assert_inline_and_wheel(probe):
 
     # Invalid text is overwritten with the current value: no change call.
     submit(probe, name, 'abc')
-    eventually(lambda: node(probe, name, EDIT)['value'] == '75',
-               'Inline: invalid text was not overwritten with the current value')
+    wait_edit(probe, name, '75')
     wait_readout(probe, name, '75', calls)
 
     # Escape drops the draft and restores the value's text.
@@ -435,7 +528,7 @@ def assert_expression(probe):
     name = 'Expression'
     focus_field(probe, name)
     # Entering a fresh field selects its text, so typing replaces the draft.
-    probe.type_text('2 + 3 * 4')
+    type_text(probe, '2 + 3 * 4')
     wait_edit(probe, name, '2 + 3 * 4')
     key(probe.hwnd, ENTER)
     wait_readout(probe, name, '14', 1)
@@ -447,8 +540,7 @@ def assert_expression(probe):
                                ('10 / 0', 'NaN', 5)):
         submit(probe, name, text)
         wait_readout(probe, name, shown, calls)
-    eventually(lambda: node(probe, name, EDIT)['value'] == '',
-               'Expression: a NaN value should leave the edit box empty')
+    wait_edit(probe, name, '')
     assert node(probe, name, SPINNER).get('range') is None
 
 
@@ -458,8 +550,7 @@ def assert_validation(probe):
     # ValidationMode::Disabled hands the number to the page; 150 is refused.
     submit(probe, name, '150')
     wait_readout(probe, name, '50', 1)
-    eventually(lambda: node(probe, name, EDIT)['value'] == '50',
-               'Validation: a refused proposal should revert to the current text')
+    wait_edit(probe, name, '50')
     found = field_buttons(tree(probe), name)
     assert all(b['enabled'] for b in found.values()), 'Validation: buttons should stay enabled'
     # 100 is accepted.
@@ -499,7 +590,7 @@ def assert_wrap(probe):
 def assert_empty(probe):
     name = 'Empty'
     focus_field(probe, name)
-    probe.type_text('8')
+    type_text(probe, '8')
     wait_edit(probe, name, '8')
     key(probe.hwnd, ENTER)
     wait_readout(probe, name, '8', 1)
@@ -556,8 +647,7 @@ def assert_rejected(probe):
     assert all(b['enabled'] for b in found.values())
     click_button(probe, found['Increase'])
     wait_readout(probe, name, '20', 1)
-    eventually(lambda: node(probe, name, EDIT)['value'] == '20',
-               'Rejected: the draft should return to the current value')
+    wait_edit(probe, name, '20')
     found = field_buttons(tree(probe), name)
     assert all(b['enabled'] for b in found.values()), 'Rejected: both buttons stay enabled'
     # Typed proposals follow the same path.
@@ -579,7 +669,7 @@ def assert_disabled(probe):
     assert readout_from(nodes, name) == ('5', 0)
     assert node_from(nodes, name, EDIT)['value'] == '5'
     # Typing at the disabled field changes nothing.
-    probe.type_text('99')
+    type_text(probe, '99')
     time.sleep(0.3)
     nodes = tree(probe)
     assert node_from(nodes, name, EDIT)['value'] == '5', 'Disabled: typing reached the field'
@@ -591,8 +681,7 @@ def assert_core(probe):
     assert_inline_and_wheel(probe)
     # Compact: focusing opens the flyout under the field's right edge.
     focus_field(probe, 'Compact')
-    eventually(lambda: len(popup_buttons(tree(probe))) == 2,
-               'Compact: flyout buttons did not appear on focus')
+    wait_popup(probe, 2, 'Compact: flyout buttons did not appear on focus')
     nodes = tree(probe)
     field = node_from(nodes, 'Compact', SPINNER)
     fx, fy, fw, fh = field['bounds']
@@ -639,12 +728,10 @@ def assert_core(probe):
     key(probe.hwnd, ESCAPE)
     wait_edit(probe, 'Compact', '50')
     wait_readout(probe, 'Compact', '50', 4)
-    eventually(lambda: len(popup_buttons(tree(probe))) == 2,
-               'Compact: Escape should not close the flyout')
+    wait_popup(probe, 2, 'Compact: Escape should not close the flyout')
     click_field(probe, 'Wrap')
     wait_focus(probe, 'Wrap')
-    eventually(lambda: len(popup_buttons(tree(probe))) == 0,
-               'Compact: pressing outside did not close the flyout')
+    wait_popup(probe, 0, 'Compact: pressing outside did not close the flyout')
     wait_readout(probe, 'Compact', '50', 4)
 
 
@@ -678,7 +765,15 @@ def main():
     arguments.out.mkdir(parents=True, exist_ok=True)
     for case in arguments.case or tuple(CASES):
         print(f'--- {case}', flush=True)
-        one_case(case, arguments.out)
+        for attempt in range(1, 4):
+            try:
+                one_case(case, arguments.out)
+                break
+            except AssertionError as error:
+                if not INTERRUPTED["count"] or attempt == 3:
+                    raise
+                print(f'{case}: the desktop took the foreground during the case; '
+                      f'starting it again ({error})', flush=True)
     print('number_box specimen: ok', flush=True)
 
 

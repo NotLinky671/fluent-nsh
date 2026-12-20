@@ -52,7 +52,7 @@ def run(case, flags, reduced):
                   if b["name"] == "Increase" and nb.center_inside(
                       b, nb.node_from(nodes, "Inline", nb.SPINNER))][0]
         bx, by, bw, bh = button["bounds"]
-        x, y = bx + 8, round(by + bh / 2)  # left inner part of the 48x36 px plate
+        x, y = bx + 8, round(by + bh / 2)  # inside the 48x36 px button, clear of the arrow
         hdc = u.GetDC(0)
         try:
             u.SetCursorPos(2, 2)

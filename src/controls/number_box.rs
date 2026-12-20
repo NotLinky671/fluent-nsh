@@ -963,9 +963,12 @@ fn up_enabled(value: f64, settings: NumberBoxSettings, up: bool) -> bool {
 }
 
 /// One spin button: a hit target over a group-styled underlay, with the glyph
-/// centred inside. The underlay rests transparent the way upstream's
-/// `TextControlButtonBackground` does and only gains the subtle fill under
-/// the pointer or while pressed.
+/// centred inside. The underlay has no outline: `NumberBoxSpinButtonStyle`
+/// sets `BorderThickness` to `0,1,1,1`, but the template's `RepeatButton`
+/// brushes redirect `RepeatButtonBorderBrush` to `TextControlButtonBorderBrush`,
+/// which is transparent in the light, dark and high-contrast dictionaries.
+/// It rests transparent the way upstream's `TextControlButtonBackground` does
+/// and only gains the subtle fill under the pointer or while pressed.
 fn spin_button(
     p: Palette,
     spec: SpinSpec,
@@ -980,35 +983,10 @@ fn spin_button(
     let disabled_state = enabled.clone();
     let press_enabled = enabled.clone();
 
-    let border_edges = if spec.inline { 1.0 } else { 0.0 };
-    let standard_border = if spec.inline {
-        1.0
-    } else if p.high_contrast {
-        2.0
-    } else {
-        0.0
-    };
     let underlay = view()
         .absolute()
         .inset_0()
         .rounded(px(FIELD_RADIUS))
-        .border(px(0.0))
-        .border_t(px(border_edges * standard_border))
-        .border_r(px(border_edges * standard_border))
-        .border_b(px(border_edges * standard_border))
-        .border_color(move || {
-            if spec.inline {
-                if p.high_contrast {
-                    p.ink
-                } else {
-                    Palette::CONTROL_EDGE
-                }
-            } else if p.high_contrast {
-                p.ink
-            } else {
-                AdaptiveColor::TRANSPARENT
-            }
-        })
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .group_hover_named(spec.group, move |style| {
