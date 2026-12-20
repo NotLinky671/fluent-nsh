@@ -1,10 +1,11 @@
-"""Sample the NumberBox spin-button plate while the pointer moves.
+"""Sample the NumberBox spin-button fill while the pointer moves.
 
-The fill is the only animated property of the control (the upstream
-DefaultRepeatButtonStyle's 83 ms BrushTransition).  This recorder reads the
-screen pixel inside the Inline up button while the pointer enters, leaves,
-presses, releases and interrupts a fade, then repeats the hover in
---reduced-motion.  Run the ordinary smoke_number_box.py first.
+The button rests transparent (the field surface shows through); the subtle
+fill under the pointer and while pressed is the only animated property of the
+control (the upstream DefaultRepeatButtonStyle's 83 ms BrushTransition).
+This recorder reads the screen pixel inside the Inline up button while the
+pointer enters, leaves, presses, releases and interrupts a fade, then repeats
+the hover in --reduced-motion.  Run the ordinary smoke_number_box.py first.
 """
 
 import sys
@@ -56,6 +57,7 @@ def run(case, flags, reduced):
         try:
             u.SetCursorPos(2, 2)
             time.sleep(0.35)
+            rest = g.GetPixel(hdc, x, y) & 0xFF
             report(f"{case} baseline {trace(80, x, y, hdc)}")
             u.SetCursorPos(x, y)
             report(f"{case} hover-in  {trace(260, x, y, hdc)}")
@@ -75,11 +77,11 @@ def run(case, flags, reduced):
             time.sleep(0.25)
             u.SetCursorPos(2, 2)
             time.sleep(0.35)
-            # Interrupt: start a hover, then leave the instant the plate changes.
+            # Interrupt: start a hover, then leave the instant the fill changes.
             u.SetCursorPos(x, y)
             start = time.perf_counter()
             while (time.perf_counter() - start) * 1000 < 40:
-                if g.GetPixel(hdc, x, y) & 0xFF != 232:
+                if g.GetPixel(hdc, x, y) & 0xFF != rest:
                     break
             u.SetCursorPos(2, 2)
             report(f"{case} interrupt {trace(260, x, y, hdc)}")
