@@ -27,6 +27,7 @@ The pinned Rust toolchain (`1.98.0`, MSRV `1.97`) is configured in [`rust-toolch
 cargo run -p fluent-nsh-showcase --bin button --locked
 cargo run -p fluent-nsh-showcase --bin auto_suggest_box --locked
 cargo run -p fluent-nsh-showcase --bin slider --locked
+cargo run -p fluent-nsh-showcase --bin number_box --locked
 ```
 
 All specimens accept theme-pinning flags for visual review and screenshots:
@@ -56,8 +57,11 @@ See the component table below for all available `--bin` targets.
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
+| NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
+
+NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing it back to `value` keeps it. Inline / Compact spin buttons, expression evaluation, both validation modes and the known deviations are covered in [number-box.md](docs/controls/number-box.md).
 
 DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 

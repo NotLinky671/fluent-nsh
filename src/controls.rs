@@ -12,6 +12,7 @@ mod hyperlink;
 mod interaction;
 mod menu;
 mod menu_state;
+mod number_box;
 mod radio;
 mod selection_pill;
 mod slider;
@@ -33,6 +34,9 @@ pub use self::combo_box::fluent_combo_box;
 pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_button};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
+pub use self::number_box::{
+    NumberBoxSettings, NumberBoxSpinButtonPlacement, NumberBoxValidationMode, fluent_number_box,
+};
 pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };

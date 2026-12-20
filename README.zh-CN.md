@@ -27,6 +27,7 @@
 cargo run -p fluent-nsh-showcase --bin button --locked
 cargo run -p fluent-nsh-showcase --bin auto_suggest_box --locked
 cargo run -p fluent-nsh-showcase --bin slider --locked
+cargo run -p fluent-nsh-showcase --bin number_box --locked
 ```
 
 所有样张均支持以下主题固定参数，便于视觉对比与截图：
@@ -56,8 +57,11 @@ cargo run -p fluent-nsh-showcase --bin slider --locked
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
+| NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
+
+NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
