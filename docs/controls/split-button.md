@@ -140,7 +140,7 @@ Chevron 由 `ChevronMotion` 驱动：次半按下时下移，松开时回弹；�
 
 定向破坏：把控件高度从 32 改成 36，探针在第一条断言失败，报 `the control is 36.0 DIP tall`；删掉 wrapper 上的 `.disabled(disabled)`，探针报 `the disabled split button reports enabled`。两条都已实测。
 
-环境为 Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。证据在 `target/windows-split-button/`：[浅色](../../target/windows-split-button/light.png)、[菜单展开](../../target/windows-split-button/menu.png)、[深色](../../target/windows-split-button/dark.png)、[高对比度预览](../../target/windows-split-button/contrast.png)。未复验 macOS、其它 DPI、真实系统高对比度主题和减少动效开关；未构建工程 Gallery。
+环境为 Windows x64 10.0.26200、150% DPI、NSH 0.7.2、rustc 1.98.0。证据在 `target/windows-split-button/`：[浅色](../../target/windows-split-button/light.png)、[菜单展开](../../target/windows-split-button/menu.png)、[深色](../../target/windows-split-button/dark.png)、[高对比度预览](../../target/windows-split-button/contrast.png)。未复验 macOS、其它 DPI、真实系统高对比度主题和减少动效开关。
 
 ### ToggleSplitButton 案例
 
@@ -157,7 +157,7 @@ Chevron 由 `ChevronMotion` 驱动：次半按下时下移，松开时回弹；�
 7. 深色与高对比度预览：深色强调色为 `(76, 194, 255)`；高对比度下，悬停任一半、或按住 Space 时图标仍清晰可见。
 8. 动画：取消勾选时采样同一帧的主填充与分隔线；主填充仍偏蓝时，分隔线不得提前变浅。
 
-环境同上。证据在 `target/windows-toggle-split-button/`：[浅色已应用罗马数字](../../target/windows-toggle-split-button/applied.png)、[菜单展开](../../target/windows-toggle-split-button/open.png)、[深色](../../target/windows-toggle-split-button/dark.png)、[高对比度预览](../../target/windows-toggle-split-button/contrast.png)。未复验真实系统高对比度主题、减少动效、触摸长按与其它 DPI；Gallery 的 Flyout 是两个并排按钮，本库复用共享锚定菜单，因此菜单内容呈现为两行菜单项。
+环境同上。证据在 `target/windows-toggle-split-button/`：[浅色已应用罗马数字](../../target/windows-toggle-split-button/applied.png)、[菜单展开](../../target/windows-toggle-split-button/open.png)、[深色](../../target/windows-toggle-split-button/dark.png)、[高对比度预览](../../target/windows-toggle-split-button/contrast.png)。未复验真实系统高对比度主题、减少动效、触摸长按与其它 DPI；WinUI Gallery 的 Flyout 是两个并排按钮，本库复用共享锚定菜单，因此菜单内容呈现为两行菜单项。
 
 ## 相关
 

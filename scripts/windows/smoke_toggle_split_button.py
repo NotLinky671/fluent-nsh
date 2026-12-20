@@ -11,7 +11,6 @@ the chosen list style.
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from ctypes import wintypes as w
@@ -19,11 +18,9 @@ from pathlib import Path
 
 from smoke_button_specimen import near
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
-    close_app,
     eventually,
     helpers,
     named,
@@ -55,24 +52,6 @@ ACCENT_DIVIDER_DARK = (60, 152, 200)
 
 def executable() -> Path:
     return ROOT / 'target' / 'debug' / 'toggle_split_button.exe'
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def tree(probe):
@@ -325,9 +304,10 @@ def check_layout(probe):
     left, top, width, height = box(probe, CONTROL, 'Button')
     assert abs(dip(probe, height) - HEIGHT) <= 0.5, f'the control is {dip(probe, height)} DIP tall'
     assert width >= px(probe, 70), 'the checked icon button lost its content width'
-    # The primary half is accent-filled while checked, at rest.
-    primary = fill(probe, left + px(probe, 5.0), top + height // 2)
-    assert near(primary, ACCENT, tolerance=4), f'the checked primary is {primary}, not accent'
+    # The last menu probe may have left the pointer over this trigger.
+    clear_hover(probe.hwnd)
+    eventually(lambda: near(fill(probe, left + px(probe, 5.0), top + height // 2),
+                            ACCENT, tolerance=4), 'the checked primary did not rest on accent')
     checked_divider(probe, ACCENT_DIVIDER)
     divider_within_fill(probe)
     node = control(probe)
@@ -417,7 +397,7 @@ def check_menu(probe):
     eventually(lambda: near(fill(probe, *primary_fill), ACCENT_PRESSED, tolerance=4)
                and near(fill(probe, *chevron_fill), ACCENT_PRESSED, tolerance=4),
                'the open flyout did not press both checked halves')
-    probe.capture('open')
+    probe.capture('open', composed=True)
     row_left, row_top, row_width, row_height = box(probe, 'Roman numerals list', 'MenuItem')
     click_once(probe, row_left + row_width // 2, row_top + row_height // 2)
 
@@ -625,18 +605,8 @@ def exercise(probe):
 def render(flags, out, name, exercise):
     log = out / f'{name}-stderr.txt'
     with log.open('wb') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            probe = Probe(hwnd, out, automation)
+        with specimen(executable(), flags, out, errors) as probe:
             exercise(probe)
-        finally:
-            try:
-                if automation is not None:
-                    automation.close()
-            finally:
-                close_app(app, hwnd)
 
 
 def main():

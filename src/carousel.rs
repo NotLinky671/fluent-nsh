@@ -22,7 +22,7 @@ pub struct CarouselSlide {
 }
 
 impl CarouselSlide {
-    /// Creates a passive slide for the prototype carousel.
+    /// Creates a passive slide for the carousel.
     pub const fn new(title: &'static str, description: &'static str, background: u32) -> Self {
         Self {
             title,

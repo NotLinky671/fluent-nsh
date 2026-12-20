@@ -15,29 +15,11 @@
 | Crate / 目录 | 说明 |
 | --- | --- |
 | [`fluent-nsh`](Cargo.toml) | 核心组件库，导出主题、窗口、导航、图标与全部 Fluent 控件 API |
-| [`fluent-nsh-gallery`](gallery/Cargo.toml) | 综合组件画廊应用，通过公开 API 演示导航、设置、图标浏览器与交互示例 |
 | [`fluent-nsh-showcase`](showcase/Cargo.toml) | 独立单控件样张（无侧栏与外壳），用于逐项对照 WinUI Gallery 页面评审与截图 |
 
 ## 快速开始
 
 仓库通过 [`rust-toolchain.toml`](rust-toolchain.toml) 固定 Rust 工具链（`1.98.0`，MSRV `1.97`）。在 Windows 或 macOS 的仓库根目录运行：
-
-### 运行 Gallery
-
-```sh
-cargo run -p fluent-nsh-gallery --locked
-```
-
-Gallery 包含自定义标题栏、响应式三档侧栏导航（`>= 1008 DIP` 停靠、`641–1007 DIP` 紧凑图标栏、`< 641 DIP` 隐藏浮层）、`Ctrl+K` 搜索、页面状态保持、Fluent 图标浏览器，以及 **Settings** 中的主题与窗口材质切换：
-
-- **App theme**：支持 Light / Dark 实时切换（Windows 开启对比度主题时自动遵循系统色并禁用选择器）。
-- **Window backdrop**：Windows 11 22H2+ 支持 Mica（默认）、Mica Alt、Desktop Acrylic 与 Solid；macOS 支持 System material（默认）与 Solid，系统开启「降低透明度」时自动回退为实色。
-
-Windows 上也可单独启动精简示例窗口（Dialog、TextInput、Carousel）：
-
-```powershell
-cargo run -p fluent-nsh-gallery --bin fluent-nsh --locked
-```
 
 ### 运行单控件样张（Showcase）
 
@@ -72,18 +54,24 @@ cargo run -p fluent-nsh-showcase --bin slider --locked
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
-| ComboBox | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
+| ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
+
+Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
+
+DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 的 `on_open_change` 表示请求。回调返回后，`Some(open)` 以调用方为准，`None` 则由组件在本地应用本次请求。详见[菜单开合](docs/controls/drop-down-button.md#菜单开合)。
 
 ### 导航、容器与表单
 
+独立样张：`dialog`、`text_input` 和 `carousel`。
+
 - **NavigationView**（[`src/navigation_view.rs`](src/navigation_view.rs)）：支持嵌套分组、响应式三档侧栏、搜索、返回历史、无障碍语义，以及 `navigation_view_with_content_background` + `Palette::content_layer()` 透出窗口材质；浮动侧栏采用窗口内 Acrylic（高对比度或关闭透明效果时实色回退）。
 - **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：基于 NSH 原生模态容器，支持 250 ms 缩放与淡入淡出、减少动效和键盘循环。每次打开聚焦默认样式的取消按钮；主操作使用 Accent。关闭卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。
-- **TextInput**（[`src/text_input.rs`](src/text_input.rs)）：原生单行输入，支持受控值、UTF-16 选区、提交、只读、禁用及密码遮罩（聚焦时 `F2` 切换）。
+- **TextInput**（[`src/text_input.rs`](src/text_input.rs)）：原生单行输入，支持受控值、UTF-16 选区、提交、只读、禁用及密码遮罩（样张提供聚焦时 `F2` 切换）。
 - **Carousel**（[`src/carousel.rs`](src/carousel.rs)）：支持两侧预览、方向键循环切换、反向重定向与减少动效。两页起显示标准 Default 按钮和页码；UIA 组名描述当前页，预览不重复暴露。
-- **Form 与单选 Combobox**（[`src/form.rs`](src/form.rs)、[`src/combobox.rs`](src/combobox.rs)）：提供 `Field`、`Label`、`Textarea` 表单校验组合，以及可搜索单选 Combobox（支持方向键跳过禁用项、Enter 确认、Escape 收起）。
+- **Form**（[`src/form.rs`](src/form.rs)）：提供 `Field`、`Label`、`Textarea` 表单校验组合。
 
 ### 主题、窗口与图标
 
@@ -107,27 +95,26 @@ cargo deny --locked check
 
 ### Windows 自动化探针与手动复验
 
+在装有 Pillow 的 Windows 环境中运行 `python -m unittest discover -s scripts/windows -p test_smoke_session.py -v`，可用本地子进程验证助手通信与异常清理，无需打开窗口或构建 Rust 程序。单条 UIA 命令默认限时 5 秒，嵌套等待共用最早的截止时间。超时会终止该助手并报告命令，进程清理另有限时。此限制不涵盖同步的系统截图等操作。
+
 [`scripts/windows/`](scripts/windows) 下的 Python 探针需要交互式 Windows 桌面、Pillow 与 Windows PowerShell（UI Automation）。探针会启动目标进程、校验 UIA 树与像素断言并输出截图：
 
 ```powershell
-# Gallery 综合、控件、表单与导航探针
-python scripts/windows/smoke_windows.py
-python scripts/windows/smoke_windows.py --mode reduced-motion --out target/windows-smoke-reduced-motion
-python scripts/windows/smoke_windows.py --mode high-contrast --out target/windows-smoke-high-contrast
-python scripts/windows/smoke_button_windows.py
-python scripts/windows/smoke_controls_windows.py
-python scripts/windows/smoke_unified_windows.py
-python scripts/windows/smoke_form_windows.py
-python scripts/windows/smoke_navigation_windows.py
-
 # 单控件样张探针示例（更多脚本见 scripts/windows/）
 python scripts/windows/smoke_button_specimen.py
 python scripts/windows/smoke_auto_suggest_box_specimen.py
 python scripts/windows/smoke_slider_specimen.py
 ```
 
-- 默认通过启动参数预览高对比度与减少动效（不修改系统设置）；在 Windows「辅助功能」中开启对应选项后，可附加 `--system-settings` 按真实系统配置校验。
-- 详细验证证据、讲述人（Narrator）与中文 IME（微软拼音）复验记录见 [Windows 验证记录](docs/validation-windows.md)。
+这三个探针默认用 Cargo 构建指定样张并读取实际产物路径；可用 `--exe` 指定已构建的文件。`--out` 目录下的 `artifact.json` 记录路径、哈希、工作区基准和本次构建命令（外部产物无构建命令）。
+
+```powershell
+python scripts/windows/smoke_dialog_specimen.py
+python scripts/windows/smoke_text_input_specimen.py
+python scripts/windows/smoke_carousel_specimen.py
+```
+
+验证记录见 [Windows 验证记录](docs/validation-windows.md)。
 
 ## 文档导航
 

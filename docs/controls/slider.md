@@ -39,7 +39,7 @@ fluent_slider_with_commit(
 | `step` | `impl Into<Prop<f64>>` | `1.0` | `StepFrequency`。`0` 表示不吸附、任意值都可取；`max` 本身总是可达，最后一格可以比 `step` 短，与 WinUI 一致。 |
 | `small_change` | `impl Into<Prop<f64>>` | `1.0` | `SmallChange`：方向键每按一次移动的量。 |
 | `tick_marks` | `(frequency, placement)` | `(0.0, None)` | `TickFrequency` 与 `TickPlacement`。频率为 `0` 时不画刻度。 |
-| `snaps_to` | `impl Into<Prop<SliderSnapTo>>` | `StepValues` | `SnapsTo`。`Ticks` 时以 `TickFrequency` 为步长，频率非正时回退到 `step`，避免 WinUI 里除零的边角。 |
+| `snaps_to` | `impl Into<Prop<SliderSnapTo>>` | `StepValues` | `SnapsTo`。有效 `Ticks` 从较小端点开始，每隔 `TickFrequency` 一格；非正或非有限的频率回退到 `StepValues`。 |
 | `vertical` | — | 水平 | `Orientation="Vertical"`：填充从底部向上增长，最小值在底部，只在创建时读取一次（与 NSH 的 `axis` 一致）。 |
 | `disabled` | `impl Into<Prop<bool>>` | `false` | `IsEnabled=false` 的配色与交互。 |
 
@@ -97,11 +97,16 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 
 ## 交互
 
+[WinUI SnapsTo](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.slider.snapsto) 区分步长与刻度，[TickFrequency](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.slider.tickfrequency) 定义刻度间隔。公开文档没有明确非零起点、平局和不足一格的尾段。以下是本库为使刻度与交互一致而选择的规则，并非声称这些边界与 WinUI 逐项相同：
+
+- 默认 `StepValues` 保留零基点和独立键盘间隔。`Ticks` 以归一化后的最小值为基点，不受刻度是否显示影响。指针取最近落点，正中间取较小值。末段不足一格时最大值仍可达，但不额外绘制一个整格刻度。
+- 例如 `3..26`、频率 `10` 的落点为 `3、13、23、26`，从 `26` 后退一步到 `23`。外部值不在格点时不自动回写；按键先到该方向的相邻格点，翻页从当前位置数格，不再对齐第二套翻页网格。辅助技术的增减复用方向键逻辑。依赖旧零基点或旧翻页结果的 `Ticks` 调用方收到的提案可能变化。
+
 - 按下轨道：值直接跳到指针位置，换算与 `MoveThumbToPoint` 相同——指针距离轨道起点的长度减去半个滑块，除以「轨长减滑块长」，再按 `SnapsTo` 吸附。滑块由此**跳值**，而不是先把指针追到滑块上。
 - 按下滑块：从当前值开始拖动，位移除以「轨长减滑块长」再乘以范围，同样按 `SnapsTo` 吸附。
 - 松手：先读取释放位置，再对有变更的操作发一次 `commit`。拖动期间每次吸附到新值发一次 `change`，不会连续重复发相同值。手势被取消或拖动中禁用时，不再拖动或提交；此前已由调用方接受的值不回滚。
 - 键盘：方向键使用 `SmallChange`，`PageUp` / `PageDown` 使用范围的十分之一，键盘按各自的间隔吸附到最近的步点，不使用指针的 `StepFrequency`。`SnapsTo=Ticks` 时方向键用刻度频率，翻页取最接近的整数倍（至少一个刻度）；`Home` / `End` 直达两端。键盘或辅助技术步进改值后立即提交。
-- 拖动期间滑块上方显示数值气泡（垂直滑块在左侧 20 DIP 处），内容随指针与数值实时更新；键盘调整后同样显示，焦点离开时收起。气泡文本按 `StepFrequency` 的小数位格式化（最多 4 位），与 `DefaultDisambiguationUIConverter` 一致——即使 `SnapsTo=Ticks` 也用步长精度。
+- 拖动期间滑块上方显示数值气泡（垂直滑块在左侧 20 DIP 处），内容随指针与数值实时更新；键盘调整后同样显示，焦点离开时收起。气泡和无障碍文本最多显示 4 位小数；默认按步长格式化，有效 `Ticks` 同时考虑刻度频率与两个端点的精度。
 - 指针离开滑块：内点回到静止大小；拖动中内点保持按下尺寸。
 - 禁用：不响应指针、键盘和辅助技术动作，配色切到禁用令牌。
 
@@ -115,14 +120,14 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 - 本库的 `Value` 映射始终为线性，不提供对数刻度。
 - 垂直滑块在容器比 32 DIP 宽时把轨道居中；WinUI 的垂直模板固定「14 / Auto / 14」三列，轨道靠左。居中是为了在不定宽的容器里保持视觉平衡，属于本库的取舍。
 - 不支持 `IsDirectionReversed`（RTL 镜像）；NSH 的布局方向仍会把整个滑块镜像，但不会反转数值方向。
-- `SnapsTo=Ticks` 且 `TickFrequency` 非正时回退到 `StepFrequency`；WinUI 在这种情况下没有可吸附的刻度。
+- `SnapsTo=Ticks` 且 `TickFrequency` 非正或非有限时回退到 `StepFrequency`；WinUI 在这种情况下没有可吸附的刻度。
 - 刻度超过 512 个时只画前 512 个，其余由拖动的吸附逻辑保证仍然可达。
 
 ## 验证
 
 [`smoke_slider_specimen.py`](../../scripts/windows/smoke_slider_specimen.py) 在真实窗口里覆盖：
 
-- 几何：九个滑块的 UIA 边界分别等于 200×32、200×56、290×32、100×100、200×32、4 个 120×32 DIP（带标题的一例多出 4 DIP 间距与一行标题）。
+- 几何：九个滑块的 UIA 边界分别等于 200×32、200×（36 + 标题行高）、290×32、100×100、200×32、4 个 120×32 DIP（带标题的一例多出 4 DIP 间距与一行标题）。
 - 状态：禁用滑块 `IsEnabled=false`，其余为 true；悬停时内点从 0.86 长到 1.167（像素扫描宽度）。
 - 交互：轨道跳值、滑块拖动、缺少末次 Move 的释放坐标、一次手势只提交一次；实时修改范围与步长、反序范围的端点、键盘和指针使用不同吸附间隔、切换 `StepValues` / `Ticks`、垂直最小值在底部、禁用不响应。
 - 生命周期：拖动中禁用后不再变更或提交；提交回调移除滑块后不访问已销毁的状态。
@@ -130,7 +135,7 @@ view().w(px(200.0)).child(fluent_slider(header, value, settings, change))
 - 配色：浅色、深色、高对比度预览下的轨道、强调填充、禁用轨道、刻度和圆盘。
 - 数值气泡：用帧差与像素计数验证水平跟随、垂直在 −30 与 30 的位置、松手后消失，以及键盘调整与失焦后的显示状态。
 
-默认将三种外观、气泡和生命周期的截图或 UIA 快照写入 `target/probe/slider/`，也可用 `--out` 指定目录。
+`--case ticks` 单独运行水平、垂直偏移刻度和拒绝提案样张，核对 UIA RangeValue、滑块与刻度像素、回调次数和捕获取消。默认将三种外观、气泡、偏移刻度和生命周期的截图或 UIA 快照写入 `target/probe/slider/`，也可用 `--out` 指定目录。
 
 Rust 侧 `cargo test -p fluent-nsh --lib` 覆盖取值换算、吸附、刻度序数、步长小数位、`TickPlacement` 的可见性与高对比度配色。
 

@@ -14,16 +14,16 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageGrab
+
+from specimen_cli import read_tree
 
 from smoke_button_specimen import fill_samples, glyph_point, near, topmost
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
     click,
-    close_app,
     eventually,
     helpers,
     key,
@@ -54,34 +54,14 @@ def executable() -> Path:
     return ROOT / 'target' / 'debug' / 'drop_down_button.exe'
 
 
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
-
-
 def tree(probe):
-    # UI Automation occasionally fails a walk while a popup is being built or
-    # torn down ("Unrecognized error"), so a walk is worth another try.
-    for attempt in range(5):
-        try:
-            return probe.automation.request('tree')
-        except AssertionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.1)
+    # A popup can disappear mid-walk, leaving a stale node with no role.
+    # Never treat an incomplete walk as proof that the menu closed.
+    def complete():
+        nodes = read_tree(probe)
+        return nodes if nodes and all(node['role'] for node in nodes) else None
+
+    return eventually(complete, 'incomplete UI Automation tree during menu transition')
 
 
 def one(probe, name, role=None):
@@ -160,11 +140,19 @@ def settled_menu_rows(probe, panel, *, border=1):
     _, top, _, height = panel['bounds']
     edge = (ROW_EDGE + border - 1) * probe.scale
 
+    previous = None
+
     def arrived():
+        nonlocal previous
         items = rows(probe)
-        if len(items) != len(ROWS):
+        # A UIA walk can span two animation frames. The final row alone
+        # can reach its rounded destination before the others do.
+        bounds = [row['bounds'] for row in items]
+        stable = bounds == previous
+        previous = bounds
+        if len(items) != len(ROWS) or not stable:
             return None
-        _, y, _, h = items[-1]['bounds']
+        _, y, _, h = bounds[-1]
         return items if abs(top + height - y - h - edge) <= 2 else None
 
     return eventually(arrived, 'menu rows did not settle inside the panel')
@@ -324,7 +312,7 @@ def check_icon_trigger(probe, *, dark=False, contrast=False):
 
     def sample(panel, suffix):
         items = settled_menu_rows(probe, panel, border=border)
-        frame = capture(probe.hwnd, output_size=None)
+        frame = capture(probe.hwnd, composed=True)
         x, y, w, h = panel['bounds']
         frame.crop((x - origin_x, y - origin_y, x + w - origin_x,
                     y + h - origin_y)).save(probe.out / f'{theme}-{suffix}-flyout.png')
@@ -609,7 +597,7 @@ def check_menu_motion(probe, *, reduced=False):
 
     def read_stripe(frame=None):
         if frame is None:
-            frame = capture(probe.hwnd, output_size=None)
+            frame = capture(probe.hwnd, composed=True)
         return [frame.getpixel((column, row))[0] for row in stripe]
 
     def ink_mask(image):
@@ -633,7 +621,7 @@ def check_menu_motion(probe, *, reduced=False):
 
     def steady_frame():
         nonlocal previous, stable_count
-        frame = capture(probe.hwnd, output_size=None)
+        frame = capture(probe.hwnd, composed=True)
         image = frame.crop(box)
         if all(value >= 246 for value in read_stripe(frame)):
             stable_count = stable_count + 1 if previous == image.tobytes() else 1
@@ -671,7 +659,7 @@ def check_menu_motion(probe, *, reduced=False):
     eventually(lambda: all(value == 243 for value in read_stripe()),
                'menu did not return to the page background')
     tx, ty = client_point(probe, TEXT)
-    closed_frame = capture(probe.hwnd, output_size=None)
+    closed_frame = capture(probe.hwnd, composed=True)
 
     snapshots = []
     opening_shadow = []
@@ -682,7 +670,7 @@ def check_menu_motion(probe, *, reduced=False):
         action()
         frames = []
         while time.perf_counter() - start < seconds:
-            frame = capture(probe.hwnd, output_size=None)
+            frame = capture(probe.hwnd, composed=True)
             stripe_pixels = read_stripe(frame)
             frames.append((round((time.perf_counter() - start) * 1000, 1),
                            stripe_pixels[0], stripe_pixels[-1],
@@ -758,7 +746,7 @@ def check_reduced_motion(probe):
 
 def check_menu_border(probe, *, dark=False, contrast=False):
     ensure_closed(probe)
-    closed_frame = capture(probe.hwnd, output_size=None)
+    closed_frame = capture(probe.hwnd, composed=True)
     panel = open_menu(probe)
     x, y, width, height = panel['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
@@ -771,12 +759,19 @@ def check_menu_border(probe, *, dark=False, contrast=False):
     stable = 0
     def settled_frame():
         nonlocal previous, stable
-        frame = capture(probe.hwnd, output_size=None)
+        frame = capture(probe.hwnd, composed=True)
         pixels = frame.crop((left, top, left + width, top + height)).tobytes()
         stable = stable + 1 if pixels == previous else 1
         previous = pixels
         return frame if stable >= 3 else None
     frame = eventually(settled_frame, 'menu border never stopped moving')
+    # The page's output text crosses the blank padding before the first
+    # command. Its sharp strokes must not remain legible through the acrylic.
+    padding = (left + round(5 * probe.scale), top + round(8 * probe.scale),
+               left + round(13 * probe.scale), top + round(31 * probe.scale))
+    low, high = frame.crop(padding).convert('L').getextrema()
+    assert high - low <= 8, f'page text visible through the menu: {low}..{high}'
+
     # Include any partially covered stroke pixel at fractional DPI. The
     # specimen's left edge crosses page text with colored ClearType fringes.
     stroke_pixels = border * probe.scale
@@ -888,7 +883,7 @@ def check_material_preview(probe, *, dark=False, contrast=False, enabled=True):
     ox, oy = helpers.client_origin(probe.hwnd)
     left, top = x - ox, y - oy
     first, second, _ = settled_menu_rows(probe, panel, border=2 if contrast else 1)
-    after = capture(probe.hwnd, output_size=None)
+    after = capture(probe.hwnd, composed=True)
     # Sample the strip between menu rows. It spans blue and purple backing,
     # well away from the labels, borders and rounded corners.
     _, first_top, _, first_height = first['bounds']
@@ -909,7 +904,9 @@ def check_material_preview(probe, *, dark=False, contrast=False, enabled=True):
         assert distance(filtered[0], filtered[-1]) < distance(raw[0], raw[-1]), filtered
         assert all(max(pixel) - min(pixel) < max(original) - min(original)
                    for pixel, original in zip(filtered, raw)), filtered
-        assert max(distance(a, b) for a, b in zip(filtered, filtered[1:])) < 40, filtered
+        # A translucent tint alone retains a sharp step at the seam.
+        step = max(distance(a, b) for a, b in zip(filtered, filtered[1:]))
+        assert step < 40 and step < 0.7 * distance(filtered[0], filtered[-1]), filtered
         assert all((max(pixel) < 150 if dark else min(pixel) > 190)
                    for pixel in filtered), filtered
     name = 'contrast' if contrast else ('dark' if dark else 'light')
@@ -920,6 +917,27 @@ def check_material_preview(probe, *, dark=False, contrast=False, enabled=True):
     (probe.out / f'material-{name}.json').write_text(json.dumps({
         'transparency_enabled': enabled, 'background': raw, 'menu': filtered,
     }, indent=2))
+    ensure_closed(probe)
+
+
+def check_overflow_material(probe, *, dark):
+    # Put the lower rows outside the host while keeping the first row over
+    # the colored backing. Both parts must use the same opaque fallback.
+    _, y, _, height = one(probe, TEXT)['bounds']
+    _, oy = helpers.client_origin(probe.hwnd)
+    width, _ = helpers.client_size(probe.hwnd)
+    assert u.SetWindowPos(probe.hwnd, None, 0, 0, width, y + height - oy + round(85 * probe.scale),
+                          0x0002 | 0x0004 | 0x0010), 'could not shrink the specimen'
+    panel = open_menu(probe)
+    settled_menu_rows(probe, panel)
+    x, y, w, h = panel['bounds']
+    edge = helpers.client_origin(probe.hwnd)[1] + helpers.client_size(probe.hwnd)[1] - y
+    inset = round(10 * probe.scale)
+    assert inset < edge < h - inset, f'menu did not cross the host edge: {edge} of {h}'
+    frame = ImageGrab.grab((x, y, x + w, y + h), all_screens=True)
+    column = frame.crop((w - inset, inset, w - inset + 1, h - inset))
+    expected = 44 if dark else 249
+    assert column.getextrema() == ((expected, expected),) * 3, column.getextrema()
     ensure_closed(probe)
 
 
@@ -951,23 +969,14 @@ def check_theme_switch(probe, *, material=False, enabled=True):
 def render(flags, out, name, exercise_case, *, capture_open=True):
     log = out / f'{name}-stderr.txt'
     with log.open('wb') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            probe = Probe(hwnd, out, automation)
+        with specimen(executable(), flags, out, errors) as probe:
             exercise_case(probe)
             probe.capture(name)
             if capture_open:
                 ensure_closed(probe)
-                open_menu(probe)
-                probe.capture(f'{name}-open')
-        finally:
-            try:
-                if automation is not None:
-                    automation.close()
-            finally:
-                close_app(app, hwnd)
+                panel = open_menu(probe)
+                settled_menu_rows(probe, panel, border=2 if '--high-contrast-preview' in flags else 1)
+                probe.capture(f'{name}-open', composed=True)
 
 
 def main():
@@ -991,6 +1000,10 @@ def main():
                f'material-{name}',
                lambda probe: check_material_preview(probe, dark=dark,
                                                     contrast=contrast, enabled=enabled))
+    for theme in ('light', 'dark'):
+        render([f'--{theme}', '--reduced-motion', '--material-preview'], arguments.out,
+               f'overflow-{theme}', lambda probe: check_overflow_material(probe, dark=theme == 'dark'),
+               capture_open=False)
     render(['--light', '--reduced-motion'], arguments.out, 'theme-switch', check_theme_switch)
     render(['--light', '--reduced-motion', '--material-preview'], arguments.out,
            'theme-switch-material', lambda probe: check_theme_switch(

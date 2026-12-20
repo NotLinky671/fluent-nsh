@@ -15,29 +15,11 @@
 | Crate / Path | Description |
 | --- | --- |
 | [`fluent-nsh`](Cargo.toml) | Core library exporting theming, windowing, navigation, icons, and Fluent controls |
-| [`fluent-nsh-gallery`](gallery/Cargo.toml) | Full desktop Gallery app exercising public APIs (navigation, settings, icon browser, interactive demos) |
 | [`fluent-nsh-showcase`](showcase/Cargo.toml) | Standalone single-control specimens (no sidebar or chrome) for case-by-case WinUI comparison |
 
 ## Quick Start
 
 The pinned Rust toolchain (`1.98.0`, MSRV `1.97`) is configured in [`rust-toolchain.toml`](rust-toolchain.toml). Run from the repository root on Windows or macOS:
-
-### Run the Gallery
-
-```sh
-cargo run -p fluent-nsh-gallery --locked
-```
-
-The Gallery includes a custom title bar, responsive three-mode sidebar navigation (`>= 1008 DIP` docked, `641–1007 DIP` compact icon rail, `< 641 DIP` hidden overlay), `Ctrl+K` search, session state persistence, the Fluent System Icons browser, and **Settings** for theme and backdrop switching:
-
-- **App theme**: Live Light / Dark switching (follows system colors and disables the selector when a Windows contrast theme is active).
-- **Window backdrop**: Mica (default), Mica Alt, Desktop Acrylic, and Solid on Windows 11 22H2+; System material (default) and Solid on macOS, falling back to Solid when Reduce Transparency is enabled.
-
-On Windows, you can also launch the minimal standalone demo (Dialog, TextInput, Carousel):
-
-```powershell
-cargo run -p fluent-nsh-gallery --bin fluent-nsh --locked
-```
 
 ### Run Standalone Control Specimens (Showcase)
 
@@ -72,18 +54,24 @@ See the component table below for all available `--bin` targets.
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
-| ComboBox | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
+| ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
+
+Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
+
+DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 
 For DropDownButton, SplitButton and ToggleSplitButton, `on_open_change` is a request. After the callback, `Some(open)` leaves the decision to the caller; `None` applies the request locally. See [menu state](docs/controls/drop-down-button.md#菜单开合).
 
 ### Navigation, Containers & Forms
 
+Standalone targets: `dialog`, `text_input` and `carousel`.
+
 - **NavigationView** ([`src/navigation_view.rs`](src/navigation_view.rs)): Nested destination groups, responsive three-mode pane layout, search, back history, native accessibility, and `navigation_view_with_content_background` with `Palette::content_layer()` to reveal the window backdrop; floating panes use in-app Acrylic with solid accessibility fallbacks.
 - **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native NSH modal container with 250 ms scale/fade motion, reduced motion and keyboard focus cycling. Each opening focuses the Default cancel button; the primary action uses Accent. After unmount, `on_focus_return` reports a focus attempt, not success. Observe `trigger.on_focus_in` for actual keyboard focus.
-- **TextInput** ([`src/text_input.rs`](src/text_input.rs)): Native single-line editor with controlled value, UTF-16 selection, submission, readonly/disabled states, and password masking (`F2` toggles masking while focused).
+- **TextInput** ([`src/text_input.rs`](src/text_input.rs)): Native single-line editor with controlled value, UTF-16 selection, submission, readonly/disabled states, and password masking (the specimen binds `F2` while focused).
 - **Carousel** ([`src/carousel.rs`](src/carousel.rs)): Side previews, arrow-key wrapping, direction reversal and reduced motion. Two or more slides show Default buttons and a counter. The UIA group names the current slide without exposing duplicate previews.
-- **Form & Single-Select Combobox** ([`src/form.rs`](src/form.rs), [`src/combobox.rs`](src/combobox.rs)): `Field`, `Label`, and `Textarea` validation building blocks, plus a searchable single-select Combobox (arrow keys skip disabled items, Enter commits, Escape dismisses).
+- **Form** ([`src/form.rs`](src/form.rs)): `Field`, `Label`, and `Textarea` validation building blocks.
 
 ### Theme, Windowing & Icons
 
@@ -107,27 +95,26 @@ cargo deny --locked check
 
 ### Windows Automation Probes & Manual Checks
 
+On Windows with Pillow installed, run `python -m unittest discover -s scripts/windows -p test_smoke_session.py -v` to test helper communication and failure cleanup using local subprocesses. No desktop window or Rust build is needed. Each UIA command defaults to a five-second timeout and inherits the earliest enclosing deadline. A timeout identifies the command and terminates the helper. Process cleanup has separate time limits. Synchronous operations such as window capture are outside the UIA timeout.
+
 The Python probes under [`scripts/windows/`](scripts/windows) require an interactive Windows desktop, Pillow, and Windows PowerShell (UI Automation). Each probe launches the target binary, asserts UIA trees and pixel expectations, and saves screenshots:
 
 ```powershell
-# Gallery, controls, form, and navigation probes
-python scripts/windows/smoke_windows.py
-python scripts/windows/smoke_windows.py --mode reduced-motion --out target/windows-smoke-reduced-motion
-python scripts/windows/smoke_windows.py --mode high-contrast --out target/windows-smoke-high-contrast
-python scripts/windows/smoke_button_windows.py
-python scripts/windows/smoke_controls_windows.py
-python scripts/windows/smoke_unified_windows.py
-python scripts/windows/smoke_form_windows.py
-python scripts/windows/smoke_navigation_windows.py
-
 # Specimen probes (see scripts/windows/ for the full list)
 python scripts/windows/smoke_button_specimen.py
 python scripts/windows/smoke_auto_suggest_box_specimen.py
 python scripts/windows/smoke_slider_specimen.py
 ```
 
-- Accessibility modes default to launch-flag previews without modifying Windows settings. Pass `--system-settings` when verifying against live Windows Contrast Themes or Animation Effects settings.
-- See the [Windows verification record](docs/validation-windows.md) for recorded evidence, Narrator checks, and Chinese IME verification notes.
+The three probes below build their target with Cargo and read its artifact path unless `--exe` selects a prebuilt file. `artifact.json` in `--out` records the path, hash, workspace revision and build command (null for prebuilt files).
+
+```powershell
+python scripts/windows/smoke_dialog_specimen.py
+python scripts/windows/smoke_text_input_specimen.py
+python scripts/windows/smoke_carousel_specimen.py
+```
+
+See the [Windows verification record](docs/validation-windows.md).
 
 ## Documentation
 

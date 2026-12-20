@@ -39,7 +39,36 @@ fn options(values: impl IntoIterator<Item = (String, String)>) -> Vec<SelectItem
 
 /// The gallery's first case: the swatch takes the chosen color.
 fn color_sample(palette: Palette) -> impl IntoElement {
-    let chosen = signal(Some(SharedString::from("Blue")));
+    let edge_cases = std::env::args().any(|arg| arg == "--edge-cases");
+    let chosen = signal((!edge_cases).then(|| SharedString::from("Blue")));
+    let disabled = signal(false);
+    let proposals = signal(0_u32);
+    if edge_cases {
+        effect(move || {
+            on_key_with(
+                "f2",
+                KeyOptions {
+                    when: nsh_core::keymap::When::Always,
+                    repeat: false,
+                    ..Default::default()
+                },
+                move |_| disabled.set(!disabled.get_untracked()),
+            );
+        });
+    }
+    let items = if edge_cases {
+        vec![
+            SelectItem::new("Blue", "Blue").group("Cool"),
+            SelectItem::new("Green", "Green").group("Cool"),
+            SelectItem::new("Red", "Red").group("Warm"),
+        ]
+    } else {
+        options(
+            COLORS
+                .iter()
+                .map(|(value, title, _)| (value.to_string(), title.to_string())),
+        )
+    };
     let swatch = computed(move || {
         let value = chosen.get()?;
         COLORS
@@ -49,20 +78,38 @@ fn color_sample(palette: Palette) -> impl IntoElement {
     });
     view()
         .gap_3()
-        .child(
-            view().w(px(200.0)).child(fluent_combo_box(
-                "Colors",
-                "Pick a color",
-                options(
-                    COLORS
-                        .iter()
-                        .map(|(value, title, _)| (value.to_string(), title.to_string())),
-                ),
-                computed(move || chosen.get()),
+        .child(view().w(px(200.0)).child(fluent_combo_box(
+            "Colors",
+            "Pick a color",
+            items,
+            computed(move || chosen.get()),
+            disabled,
+            move |value| {
+                if edge_cases {
+                    proposals.update(|n| *n += 1);
+                    if value == "Green" {
+                        return;
+                    }
+                }
+                chosen.set(Some(value));
+            },
+        )))
+        .when(edge_cases, |v| {
+            v.child(text(move || {
+                format!(
+                    "F2: disable / Green rejected / proposals: {}",
+                    proposals.get()
+                )
+            }))
+            .child(view().w(px(200.0)).child(fluent_combo_box(
+                "Empty",
+                "No colors",
+                Vec::<SelectItem>::new(),
+                None::<SharedString>,
                 false,
-                move |value| chosen.set(Some(value)),
-            )),
-        )
+                move |_| proposals.update(|n| *n += 1),
+            )))
+        })
         .child(
             view()
                 .w(px(100.0))

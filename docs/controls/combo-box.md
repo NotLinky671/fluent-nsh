@@ -2,7 +2,9 @@
 
 对应 WinUI 的 `ComboBox`（`ComboBox_themeresources.xaml`）。一个 32 DIP 的字段显示所选条目，点开后列表以所选行为中心、与字段重叠展开（与 WinUI 的 `GetNonPannablePopupLayout` 一致）；收起时只显示一个值。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/combo_box.rs`](../../src/controls/combo_box.rs)，示例在 [`showcase/src/bin/combo_box.rs`](../../showcase/src/bin/combo_box.rs)，回归在 [`scripts/windows/smoke_combo_box_specimen.py`](../../scripts/windows/smoke_combo_box_specimen.py)。
 
-这是**只选不可编辑**的 ComboBox。可搜索的表单选择仍是 [`src/combobox.rs`](../../src/combobox.rs) 的 `fluent_combobox`；两者名字相近，用途不同：前者复刻 WinUI 的下拉框，后者是带输入过滤的表单字段。
+这是**只选不可编辑**的 ComboBox。[只选样张](../../showcase/src/bin/combo_box.rs)使用 `fluent_nsh::controls::fluent_combo_box`，键入字符用于定位，不显示搜索文本。
+
+若允许输入并提交自由文本，使用 [AutoSuggestBox](auto-suggest-box.md)。
 
 ## 入口与参数
 

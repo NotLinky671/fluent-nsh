@@ -209,6 +209,62 @@ fn range_example(palette: Palette) -> impl IntoElement {
 }
 
 /// Opt-in native regressions without adding fixtures to the visible examples.
+fn tick_fixtures(palette: Palette) -> impl IntoElement {
+    let sample = |name: &'static str, min: f64, max: f64, vertical: bool, accept: bool| {
+        let value = signal(min);
+        let changes = signal(0_u32);
+        let commits = signal(0_u32);
+        let settings = SliderSettings::new()
+            .range(min, max)
+            .step(4.0) // Deliberately distinct from the visible tick interval.
+            .tick_marks(10.0, SliderTickPlacement::Outside)
+            .snaps_to(SliderSnapTo::Ticks);
+        // Ten DIP per unit of travel, plus the 18 DIP thumb box.
+        let (width, height, settings) = if vertical {
+            (100.0, Some(218.0), settings.vertical())
+        } else {
+            (248.0, None, settings)
+        };
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(4.0))
+            .child(framed(
+                width,
+                height,
+                fluent_slider_with_commit(
+                    None::<SharedString>,
+                    value,
+                    settings,
+                    move |next| {
+                        if accept {
+                            value.set(next);
+                        }
+                        changes.set(changes.get() + 1);
+                    },
+                    move |_| commits.set(commits.get() + 1),
+                )
+                .optional_label(Prop::bind(named(name))),
+            ))
+            .child(output(palette, move || {
+                format!(
+                    "{name}.Value = {} changes={} commits={}",
+                    shown(value.get()),
+                    changes.get(),
+                    commits.get()
+                )
+            }))
+    };
+    specimen(
+        view()
+            .items_start()
+            .gap(px(16.0))
+            .child(sample("Horizontal ticks", 3.0, 26.0, false, true))
+            .child(sample("Vertical ticks", -3.0, 17.0, true, true))
+            .child(sample("Rejected ticks", 3.0, 26.0, false, false)),
+    )
+}
+
 fn lifecycle_fixtures(palette: Palette) -> impl IntoElement {
     let disabled = signal(false);
     let visible = signal(true);
@@ -283,6 +339,9 @@ fn SliderSpecimen() -> impl IntoElement {
             let palette = FluentTheme::current().palette();
             if std::env::args().any(|arg| arg == "--probe-lifecycle") {
                 return lifecycle_fixtures(palette).into_element();
+            }
+            if std::env::args().any(|arg| arg == "--probe-ticks") {
+                return tick_fixtures(palette).into_element();
             }
             let simple = signal(0.0_f64);
             let changes = signal(0_u32);

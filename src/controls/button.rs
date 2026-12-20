@@ -224,30 +224,14 @@ fn button_chrome<T: ButtonSurface>(
     // band, `ControlStrokeColorDefault` (6%) everywhere else. The light theme
     // dictionary flips that brush with `ScaleTransform ScaleY="-1"`, so in the
     // light theme the band lands on the bottom edge; the dark dictionary leaves
-    // it alone, so there it stays on top. The accent brush carries the flip in
-    // both dictionaries, so an accent button always has its 40% edge below.
-    // NSH borders take one colour per side, so the strong end gets its own side
-    // and the other three take the soft end; the three-pixel fade is not drawn.
-    let soft = if palette.high_contrast {
-        if accent { palette.action } else { CLEAR }
-    } else {
-        match appearance {
-            Accent => Palette::ACCENT_EDGE,
-            Default => Palette::CONTROL_EDGE,
-            Subtle => CLEAR,
-        }
+    // it alone, so there it stays on top. Accent keeps the strong edge below
+    // in both themes. NSH approximates the gradient with one colour per side.
+    let accent_overlay = accent && !palette.high_contrast;
+    let soft = match appearance {
+        Accent if palette.high_contrast => palette.action,
+        Default if !palette.high_contrast => Palette::CONTROL_EDGE,
+        _ => CLEAR,
     };
-    let elevated = !palette.high_contrast && !subtle;
-    // Light first: the standard button has the soft end up and the strong end
-    // down, the accent one keeps its strong end down either way.
-    let (top_edge, bottom_edge) = if accent {
-        (Palette::ACCENT_EDGE, Palette::ACCENT_EDGE_STRONG)
-    } else if elevated {
-        (Palette::CONTROL_EDGE, Palette::CONTROL_EDGE_STRONG)
-    } else {
-        (soft, soft)
-    };
-    let flipped = elevated && !accent;
     // `ControlFillColorSecondary` / `…Tertiary`, `SubtleFillColorSecondary` /
     // `…Tertiary`, or the accent at 90% / 80% — one layer each, over the page.
     let hover = match appearance {
@@ -297,18 +281,27 @@ fn button_chrome<T: ButtonSurface>(
         palette.disabled_text
     };
 
-    // WinUI fills from the inner border edge and animates only its background.
-    // The absolute child follows the native button state and takes no input.
-    let disabled_background = format!(
+    // Absolute children start inside the shell's reserved 1 DIP border. Accent
+    // needs its fill under the translucent stroke, not next to it on the page.
+    let mut disabled_background = format!(
         "group-disabled/{BUTTON_FILL_GROUP}:bg-[{}]! dark:group-disabled/{BUTTON_FILL_GROUP}:bg-[{}]!",
         disabled_fill.light.to_hex(),
         disabled_fill.dark.to_hex(),
     );
+    if accent_overlay {
+        disabled_background.push_str(&format!(
+            " group-disabled/{BUTTON_FILL_GROUP}:inset-0! group-disabled/{BUTTON_FILL_GROUP}:rounded-[3px]!"
+        ));
+    }
     let is_held = move || held.is_some_and(|held| held.get());
     let mut fill = view()
         .absolute()
-        .inset_0()
-        .rounded(px(BUTTON_RADIUS - 1.0))
+        .inset(px(if accent_overlay { -1.0 } else { 0.0 }))
+        .rounded(px(if accent_overlay {
+            BUTTON_RADIUS
+        } else {
+            BUTTON_RADIUS - 1.0
+        }))
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .bg(resting)
@@ -393,44 +386,35 @@ fn button_chrome<T: ButtonSurface>(
             },
         )
         .child(fill);
-    if elevated {
-        let disabled_edges = disabled;
+    if accent_overlay {
+        // Paint after the fill so only its background animates. The stroke
+        // disappears immediately on press or disable, as on a checked toggle.
+        shell = shell.child(
+            view()
+                .absolute()
+                .inset(px(-1.0))
+                .rounded(px(BUTTON_RADIUS))
+                .border_1()
+                .border_color(Palette::ACCENT_EDGE)
+                .border_b_color(Palette::ACCENT_EDGE_STRONG)
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .group_active_named(BUTTON_FILL_GROUP, |style| style.opacity(0.0))
+                .app_class(Some(
+                    format!("group-disabled/{BUTTON_FILL_GROUP}:opacity-0!").into(),
+                )),
+        );
+    } else if appearance == Default && !palette.high_contrast {
+        let strong = move || {
+            if disabled.get() || is_held() {
+                soft
+            } else {
+                Palette::CONTROL_EDGE_STRONG
+            }
+        };
         shell = shell
-            .border_t_color(move || {
-                if disabled.get() || is_held() {
-                    soft
-                } else {
-                    top_edge
-                }
-            })
-            .border_b_color(move || {
-                if disabled.get() || is_held() {
-                    soft
-                } else {
-                    bottom_edge
-                }
-            });
-        if flipped {
-            // The dark dictionary leaves the gradient unflipped, so the band
-            // climbs back to the top there.
-            shell = shell.dark(move |style| {
-                style
-                    .border_t_color(move || {
-                        if disabled_edges.get() || is_held() {
-                            soft
-                        } else {
-                            bottom_edge
-                        }
-                    })
-                    .border_b_color(move || {
-                        if disabled_edges.get() || is_held() {
-                            soft
-                        } else {
-                            top_edge
-                        }
-                    })
-            });
-        }
+            .border_b_color(strong)
+            .dark(move |style| style.border_t_color(strong).border_b_color(soft));
     }
     if held.is_some() {
         shell.style_when(is_held, pressed_style)

@@ -12,7 +12,6 @@ opening a browser. The link that does have one is measured, never released on.
 """
 
 import argparse
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -21,12 +20,10 @@ from PIL import Image
 
 from smoke_button_specimen import near, topmost
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
     click,
-    close_app,
     eventually,
     g,
     helpers,
@@ -74,24 +71,6 @@ CONTRAST_TEXT = (0, 255, 255)
 CONTRAST_TEXT_HOVER = (255, 255, 255)
 CONTRAST_TEXT_PRESSED = (255, 255, 0)
 CONTRAST_TEXT_DISABLED = (192, 192, 192)
-
-
-def launch(exe, flags, log):
-    app = subprocess.Popen([str(exe), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def tree(probe):
@@ -572,19 +551,9 @@ def exercise_contrast(probe):
 def render(exe, flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
     with log.open('wb') as errors:
-        app, hwnd = launch(exe, flags, errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            probe = Probe(hwnd, out, automation)
+        with specimen(exe, flags, out, errors) as probe:
             exercise_case(probe)
             probe.capture(name)
-        finally:
-            try:
-                if automation is not None:
-                    automation.close()
-            finally:
-                close_app(app, hwnd)
 
 
 def main():

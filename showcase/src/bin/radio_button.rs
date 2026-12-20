@@ -10,7 +10,7 @@ use fluent_nsh_showcase::{specimen, specimen_theme};
 use nsh_core::prelude::*;
 
 #[path = "../../../examples/shared/radio_button.rs"]
-mod gallery_examples;
+mod radio_examples;
 
 fn disabled(palette: Palette) -> impl IntoElement {
     let last_enabled = signal(false);
@@ -80,8 +80,8 @@ fn RadioButtonSpecimen() -> impl IntoElement {
             specimen(
                 view()
                     .gap(px(24.0))
-                    .child(gallery_examples::options(palette))
-                    .child(gallery_examples::colours())
+                    .child(radio_examples::options(palette))
+                    .child(radio_examples::colours())
                     .child(disabled(palette))
                     .child(wrapping(palette)),
             )

@@ -105,7 +105,7 @@ fluent_icon_button(
 
 ## 边框
 
-默认与强调外观用"上软下强"的描边表示抬升，浅色与深色的强边方向相反。边框在按下、禁用与高对比度下另有规则。
+Default 的强边在浅色主题下位于底部，深色主题下位于顶部。Accent 的强边始终在底部：常规主题下，启用的强调色填充铺到外沿，再把半透明描边叠在填充上，避免底部露出灰线。按下时立即隐藏描边，禁用时填充收回到边框内沿。独立描边不参与命中或无障碍导航。
 
 | 状态 | `Default` | `Accent` | `Subtle` | 高对比度 |
 | --- | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ fluent_icon_button(
 
 ## 验证
 
-[独立 Button 探针](../../scripts/windows/smoke_button_specimen.py)覆盖文字与图标的键盘和指针激活、禁用、换行、动态标签与 UI Automation 名称同步、Subtle 边框和背景、减少动效，以及高对比度预览中的三种外观。环境和结果见[Windows 验证记录](../validation-windows.md)。
+[独立 Button 探针](../../scripts/windows/smoke_button_specimen.py)覆盖文字与图标的键盘和指针激活、禁用、换行、动态标签与 UI Automation 名称同步、Accent 底边与填充的像素连续性（含 `--disable-accent`）、Subtle 边框和背景、减少动效，以及高对比度预览中的三种外观。环境和结果见[Windows 验证记录](../validation-windows.md)。
 
 ## 用法
 

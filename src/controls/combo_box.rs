@@ -1,8 +1,7 @@
 //! The WinUI ComboBox: one chosen item of a closed list, shown in a field
 //! that opens the list around the selected item.
 //!
-//! This is the pick-only ComboBox. `crate::combobox` is the searchable form
-//! field over NSH's Combobox; this one follows the WinUI template: a 32 DIP
+//! This pick-only ComboBox follows the WinUI template: a 32 DIP
 //! field with the chosen item's text, the chevron in its 38 DIP column, and a
 //! flyout of rows with the accent pill on the chosen one.
 
@@ -240,6 +239,20 @@ impl RowLook {
 /// A single-choice ComboBox: `header` names the choice, `placeholder` shows
 /// while nothing is chosen, and `items` are the choices by their stable
 /// values. The caller owns the value and follows `on_change`.
+/// Typing locates a row; it does not edit a query. For free text with suggestions,
+/// see [`crate::controls::fluent_auto_suggest_box`].
+///
+/// ```no_run
+/// use fluent_nsh::controls::fluent_combo_box;
+/// use nsh_base::SelectItem;
+/// use nsh_core::prelude::*;
+/// # fn picker() -> impl IntoElement {
+/// let selected = signal(None::<SharedString>);
+/// let items = vec![SelectItem::new("navy", "Navy blue")];
+/// fluent_combo_box("Color", "Pick a color", items, selected,
+///     false, move |value| selected.set(Some(value)))
+/// # }
+/// ```
 pub fn fluent_combo_box(
     header: &'static str,
     placeholder: &'static str,

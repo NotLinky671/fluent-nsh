@@ -102,7 +102,7 @@ fn styles_case() -> impl IntoElement {
         .child(fluent_button(
             "Accent style button",
             ButtonAppearance::Accent,
-            false,
+            std::env::args_os().any(|arg| arg == "--disable-accent"),
             || {},
         ))
         .child(fluent_button(

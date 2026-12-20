@@ -107,7 +107,7 @@ WinUI `RadioButtons` 容器的单列与单行排布：`header` 渲染成 14 DIP 
 
 ## 验证
 
-[Gallery 与样张共用的示例](../../examples/shared/radio_button.rs)按[官方 RadioButton 页](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml#L21-L74)排列：`Options:` 初始不选中，选中后显示结果；Background / Border 两个横排组驱动同一块 50 DIP 高、10 DIP 边框的预览。样张另有禁用和 260 DIP 长标签用例。[Windows 探针](../../scripts/windows/smoke_radio_button_specimen.py)覆盖 Tab 与方向键、禁用和 UIA 激活、预览的像素与选中状态、悬停到按下的收缩过程，以及浅色、深色、高对比度预览和减少动效。环境、截图及未验证项见[Windows 验证记录](../validation-windows.md#2026-12-06-radiobutton)。
+[独立样张](../../showcase/src/bin/radio_button.rs)按[官方 RadioButton 页](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/RadioButton/RadioButtonPage.xaml#L21-L74)排列：`Options:` 初始不选中，选中后显示结果；Background / Border 两个横排组驱动同一块 50 DIP 高、10 DIP 边框的预览。样张另有禁用和 260 DIP 长标签用例。[Windows 探针](../../scripts/windows/smoke_radio_button_specimen.py)覆盖 Tab 与方向键、禁用和 UIA 激活、预览的像素与选中状态、悬停到按下的收缩过程，以及浅色、深色、高对比度预览和减少动效。环境、截图及未验证项见[Windows 验证记录](../validation-windows.md#2026-12-06-radiobutton)。
 
 ## 用法
 

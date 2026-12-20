@@ -7,22 +7,21 @@ submission, focus changes, live suggestion updates and reactive disabling.
 """
 
 import argparse
-import subprocess
+import ctypes as c
+from ctypes import wintypes as w
 import sys
 import time
 from pathlib import Path
 
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
     capture,
     click,
-    close_app,
     eventually,
     helpers,
     named,
-    post,
+    specimen,
+    u,
 )
 
 BASIC = 'Type a cat breed'
@@ -36,36 +35,10 @@ def executable() -> Path:
     return ROOT / 'target' / 'debug' / name
 
 
-def launch(errors, args):
-    app = subprocess.Popen([str(executable()), *args], stdout=subprocess.DEVNULL, stderr=errors)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.8)
-    return app, hwnd
-
-
 def session(out: Path, name: str, body, *args):
     with (out / f'{name}-stderr.txt').open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(errors, args)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
-            body(probe, hwnd)
-        finally:
-            try:
-                automation.close()
-            finally:
-                close_app(app, hwnd)
+        with specimen(executable(), args, out, errors) as probe:
+            body(probe, probe.hwnd)
     if (out / f'{name}-stderr.txt').stat().st_size:
         raise AssertionError(f'the specimen wrote to stderr: {out / name}-stderr.txt')
 
@@ -157,8 +130,19 @@ def center(hwnd, element):
 
 
 def helper_button_hover(probe, hwnd):
+    original = w.POINT()
+    assert u.GetCursorPos(c.byref(original)), 'could not read cursor position'
+    try:
+        check_hover_faces(probe, hwnd)
+    finally:
+        u.SetCursorPos(original.x, original.y)
+
+
+def check_hover_faces(probe, hwnd):
+    # Posting WM_MOUSEMOVE alone leaves the system pointer outside the button.
     def move(x, y):
-        post(hwnd, 0x0200, 0, (x & 0xFFFF) | ((y & 0xFFFF) << 16))
+        ox, oy = helpers.client_origin(hwnd)
+        assert u.SetCursorPos(ox + x, oy + y), 'could not move cursor'
 
     for field in (BASIC, SEARCH):
         focus(probe, field)

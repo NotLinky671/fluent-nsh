@@ -8,7 +8,6 @@ Escape, dark, high contrast and reduced motion.
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from ctypes import wintypes
@@ -17,12 +16,9 @@ from pathlib import Path
 from PIL import ImageGrab
 
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
-    capture,
+    specimen,
     click,
-    close_app,
     eventually,
     helpers,
     key,
@@ -41,36 +37,10 @@ def executable() -> Path:
     return ROOT / 'target' / 'debug' / name
 
 
-def launch(flags, errors):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=errors)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.8)
-    return app, hwnd
-
-
 def render(flags, out, name, exercise_case):
     with (out / f'{name}-stderr.txt').open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
+        with specimen(executable(), flags, out, errors) as probe:
             exercise_case(probe)
-        finally:
-            try:
-                automation.close()
-            finally:
-                close_app(app, hwnd)
 
 
 def client_frame(probe):
@@ -185,7 +155,7 @@ def size_list_fits(probe):
     bottom = exactly(probe, '72', 'ListItem')['bounds'][1]
     wheel_down(probe, *client_point(probe, combo(probe, SIZE)['bounds']))
     time.sleep(0.14)
-    capture(probe.hwnd, output_size=None).save(probe.out / 'size-after-wheel.png')
+    client_frame(probe).save(probe.out / 'size-after-wheel.png')
     assert exactly(probe, '8', 'ListItem')['bounds'][1] == top, 'font sizes scrolled'
     assert exactly(probe, '72', 'ListItem')['bounds'][1] == bottom, 'font sizes scrolled'
 
@@ -196,24 +166,34 @@ def compact_sizes(probe):
     assert u.SetWindowPos(probe.hwnd, None, 0, 0, width, round(455 * probe.scale),
                           0x0002 | 0x0004 | 0x0010), c.WinError()
     press(probe, SIZE)
-    shows(probe, '72')
-    time.sleep(0.45)
-    before = exactly(probe, '72', 'ListItem')['bounds'][1]
+    # A virtualized list need not expose its last row before the first scroll.
+    chosen_row_overlaps(probe, SIZE, '11')
+    before = exactly(probe, '11', 'ListItem')['bounds'][1]
     x, y = client_point(probe, combo(probe, SIZE)['bounds'])
     for _ in range(10):
         wheel_down(probe, x, y)
         time.sleep(0.06)
-    last = exactly(probe, '72', 'ListItem')['bounds']
-    _, oy = helpers.client_origin(probe.hwnd)
-    _, height = helpers.client_size(probe.hwnd)
-    assert last[1] < before and 0 <= last[1] - oy <= height - last[3], (before, last, height)
-    capture(probe.hwnd, output_size=None).save(probe.out / 'size-short-window.png')
+    # The popup can extend beyond the owner. Test clipping against its own viewport.
+    def visible_last():
+        nodes = tree(probe)
+        lists = named(nodes, '', 'List')
+        rows = named(nodes, '72', 'ListItem')
+        if len(lists) != 1 or len(rows) != 1:
+            return None
+        left, top, width, height = lists[0]['bounds']
+        x, y, w, h = rows[0]['bounds']
+        if left <= x and x + w <= left + width and top <= y and y + h <= top + height:
+            return (left, top, left + width, top + height)
+        return None
+
+    bounds = eventually(visible_last, '72 clipped after scrolling')
+    assert exactly(probe, '11', 'ListItem')['bounds'][1] < before, 'list did not scroll'
+    ImageGrab.grab(bounds, all_screens=True).save(probe.out / 'size-short-window.png')
     picks(probe, '72')
     wait_value(probe, SIZE, '72')
     press(probe, SIZE)
     shows(probe, '72')
-    last = exactly(probe, '72', 'ListItem')['bounds']
-    assert 0 <= last[1] - oy <= height - last[3], (last, height)
+    eventually(visible_last, '72 clipped after reopening')
 
 
 def alt_down(hwnd):
@@ -258,12 +238,12 @@ def popup_border(probe, stroke):
     edges = (
         [(i, y) for i in range(x0, x0 + radius)],
         [(i, y) for i in range(x1 - radius, x1)],
-        [(x, i) for i in range(y0, y0 + radius + 1)],
+        [(x, i) for i in range(y0 - 1, y0 + radius + 1)],
         [(x, i) for i in range(y1 - radius, y1 + radius)],
     )
 
     def outlined_frame():
-        image = capture(probe.hwnd, output_size=None)
+        image = client_frame(probe)
         return image if all(
             any(distance(image.getpixel(point), stroke) <= 2 for point in edge)
             for edge in edges
@@ -282,7 +262,7 @@ def pointer_and_keyboard_highlights(probe, baseline):
 
     def move(point):
         x, y = point
-        post(probe.hwnd, 0x0200, 0, (x & 0xffff) | ((y & 0xffff) << 16))
+        assert u.SetCursorPos(ox + x, oy + y), 'Cannot move over the popup'
 
     green, red, blue = [row_point(name) for name in ('Green', 'Red', 'Blue')]
     outside = (green[0] + round(100 * probe.scale), green[1])
@@ -291,7 +271,7 @@ def pointer_and_keyboard_highlights(probe, baseline):
 
     def expect(point, highlighted, description):
         def has_expected_color():
-            image = capture(probe.hwnd, output_size=None)
+            image = client_frame(probe)
             changed = distance(image.getpixel(point), normal) > 3
             return image if changed == highlighted else None
         return eventually(has_expected_color, description)
@@ -333,7 +313,7 @@ def selected_pill_press(probe, appearance='light'):
 
     def frame_at_height(height, description):
         def matches():
-            frame = capture(probe.hwnd, output_size=None)
+            frame = client_frame(probe)
             pixels, centre = measure(frame)
             return frame if abs(pixels - height * probe.scale) <= 1.5 and abs(centre - y) <= 1.5 else None
         return eventually(matches, description)
@@ -419,10 +399,15 @@ def light(probe):
     assert any(node['name'] == 'Yellow' for node in tree(probe))
     image = popup_border(probe, (229, 229, 229))
     image.save(probe.out / 'light-open.png')
-    pointer_and_keyboard_highlights(probe, image)
+    previous = wintypes.POINT()
+    assert u.GetCursorPos(c.byref(previous))
+    try:
+        pointer_and_keyboard_highlights(probe, image)
+    finally:
+        u.SetCursorPos(previous.x, previous.y)
     picks(probe, 'Green')
     wait_value(probe, COLORS, 'Green')
-    pixel = capture(probe.hwnd, output_size=None).getpixel(swatch(probe))[:3]
+    pixel = client_frame(probe).getpixel(swatch(probe))[:3]
     assert distance(pixel, (0, 128, 0)) <= 6, pixel
 
     # The keyboard: Down opens on the chosen row, Down moves, Enter takes it.
@@ -451,7 +436,7 @@ def light(probe):
         'Escape left the list open',
     )
     wait_value(probe, COLORS, 'Red')
-    capture(probe.hwnd, output_size=None).save(probe.out / 'light.png')
+    client_frame(probe).save(probe.out / 'light.png')
 
 
 def high_contrast(probe):
@@ -466,7 +451,7 @@ def high_contrast(probe):
     key(probe.hwnd, 0x28)
 
     def highlighted_frame():
-        image = capture(probe.hwnd, output_size=None)
+        image = client_frame(probe)
         return image if distance(image.getpixel(point), before) > 64 else None
 
     after = eventually(highlighted_frame, 'High contrast did not visibly highlight Green after Down')
@@ -493,12 +478,46 @@ def appearance(name, stroke, press_appearance=None):
     return check
 
 
+def edge_cases(probe):
+    def proposals(count):
+        shows(probe, f'F2: disable / Green rejected / proposals: {count}')
+
+    wait_value(probe, 'Empty', 'No colors')
+    press(probe, 'Empty')
+    probe.key(0x28)
+    probe.key(0x0D)
+    probe.key(0x1B)
+    wait_value(probe, 'Empty', 'No colors')
+    proposals(0)
+    wait_value(probe, COLORS, 'Pick a color')
+    press(probe, COLORS)
+    shows(probe, 'Cool')
+    shows(probe, 'Warm')
+    probe.key(0x52)  # R locates Red without editing the trigger.
+    probe.key(0x0D)
+    wait_value(probe, COLORS, 'Red')
+    proposals(1)
+    press(probe, COLORS)
+    picks(probe, 'Green')
+    proposals(2)
+    wait_value(probe, COLORS, 'Red')
+    press(probe, COLORS)
+    shows(probe, 'Warm')
+    probe.key(0x71)
+    eventually(lambda: not combo(probe, COLORS)['enabled']
+               and combo(probe, COLORS)['expanded'] == 'Collapsed'
+               and not named(tree(probe), 'Green', 'ListItem'), 'disable closes list')
+    wait_value(probe, COLORS, 'Red')
+    proposals(2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=ROOT / 'target' / 'windows-combo-box-specimen')
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
 
+    render(['--light', '--edge-cases'], arguments.out, 'edge-cases', edge_cases)
     render(['--light'], arguments.out, 'light', light)
     render(['--dark'], arguments.out, 'dark', appearance('dark', (26, 26, 26)))
     render(['--high-contrast-preview'], arguments.out, 'high-contrast', high_contrast)

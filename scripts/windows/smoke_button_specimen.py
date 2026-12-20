@@ -1,6 +1,6 @@
 """Exercise the standalone Button specimen.
 
-The specimen is the Button component on its own: no gallery, no navigation, no
+The specimen is the Button component on its own: no navigation, no
 copy. This probe checks the cases WinUI's Button page shows — a text button and
 its disable switch, a 50 DIP graphic button, the built-in styles, and the two
 wrapping layouts — plus the keyboard path, and captures the light, dark and
@@ -9,14 +9,11 @@ high-contrast renders.
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
     capture,
     click,
@@ -24,6 +21,7 @@ from smoke_windows import (
     helpers,
     key,
     named,
+    specimen,
     u,
 )
 
@@ -55,24 +53,6 @@ WIDE = 240.0
 def executable() -> Path:
     name = 'button.exe' if sys.platform.startswith('win') else 'button'
     return ROOT / 'target' / 'debug' / name
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def exactly(probe, name, role=None):
@@ -495,6 +475,54 @@ def check_reactive_label(probe):
     assert label_ink(probe, 'Saved') > before, 'The updated name did not reach the painted label'
 
 
+def check_accent_edge(probe, *, dark=False, disabled=False):
+    """The translucent bottom stroke must darken the fill, not the page."""
+    x, y, width, height = exactly(probe, STYLES[1], 'Button')['bounds']
+    ox, oy = helpers.client_origin(probe.hwnd)
+    rest, hover, pressed = ((76, 194, 255), (72, 178, 233), (67, 162, 210)) if dark else (
+        (0, 103, 192), (24, 117, 197), (49, 131, 202))
+    page = (32,) * 3 if dark else (243,) * 3
+    last = y - oy + height
+
+    def check(expected, *, raised):
+        def settled():
+            image = capture(probe.hwnd, output_size=None)
+            return image if near(image.getpixel((x - ox + 5, y - oy + height // 2)), expected) else None
+
+        image = eventually(settled, f'Accent fill did not settle to {expected}')
+        opacity = (35 if dark else 102) / 255 if raised else 0
+        edge = tuple(round(c * (1 - opacity)) for c in expected)
+        for quarter in (1, 2, 3):
+            # UIA bounds can differ from the painted edge by two physical pixels.
+            column = x - ox + width * quarter // 4
+            pixels = [image.getpixel((column, row)) for row in range(last - 6, last + 4)]
+            while pixels and near(pixels[-1], page):
+                pixels.pop()
+            assert pixels and near(pixels[-1], edge) and all(
+                all(lo - 2 <= value <= hi + 2 for lo, value, hi in zip(edge, pixel, expected))
+                for pixel in pixels
+            ), f'Accent bottom should meet {expected} and end at {edge}, got {pixels}'
+
+    topmost(probe.hwnd, True)
+    try:
+        clear_hover(probe.hwnd)
+        if disabled:
+            check((67,) * 3 if dark else (191,) * 3, raised=False)
+            return
+        check(rest, raised=True)
+        u.SetCursorPos(x + width // 2, y + height // 2)
+        check(hover, raised=True)
+        u.mouse_event(0x0002, 0, 0, 0, None)
+        try:
+            check(pressed, raised=False)
+        finally:
+            u.mouse_event(0x0004, 0, 0, 0, None)
+        check(hover, raised=True)
+    finally:
+        u.SetCursorPos(2, 2)
+        topmost(probe.hwnd, False)
+
+
 def check_subtle_edge(probe, *, dark=False, reduced=False):
     name = STYLES[2]
     x, y, width, height = exactly(probe, name, 'Button')['bounds']
@@ -550,6 +578,11 @@ def check_subtle_edge(probe, *, dark=False, reduced=False):
         topmost(probe.hwnd, False)
 
 
+def check_edges(probe, *, dark=False, reduced=False):
+    check_accent_edge(probe, dark=dark)
+    check_subtle_edge(probe, dark=dark, reduced=reduced)
+
+
 def check_contrast_buttons(probe):
     ox, oy = helpers.client_origin(probe.hwnd)
     black, white, yellow = (0, 0, 0), (255, 255, 255), (255, 255, 0)
@@ -586,18 +619,10 @@ def check_contrast_buttons(probe):
 def render(flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
     with log.open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
+        with specimen(executable(), flags, out, errors) as probe:
             exercise_case(probe)
-            clear_hover(hwnd)
-            capture(hwnd, output_size=None).save(out / f'{name}.png')
-        finally:
-            automation.close()
-            subprocess.run(['taskkill', '/PID', str(app.pid), '/T', '/F'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            app.wait(timeout=10) if app.poll() is not None else None
+            clear_hover(probe.hwnd)
+            capture(probe.hwnd, output_size=None).save(out / f'{name}.png')
 
 
 def main():
@@ -607,11 +632,15 @@ def main():
     arguments.out.mkdir(parents=True, exist_ok=True)
 
     render(['--light'], arguments.out, 'light', exercise)
-    render(['--light'], arguments.out, 'light-edge', check_subtle_edge)
-    render(['--dark'], arguments.out, 'dark', lambda probe: check_subtle_edge(probe, dark=True))
+    for theme in ('light', 'dark'):
+        dark = theme == 'dark'
+        render([f'--{theme}'], arguments.out, 'dark' if dark else 'light-edge',
+               lambda probe: check_edges(probe, dark=dark))
+        render([f'--{theme}', '--disable-accent'], arguments.out, f'{theme}-disabled',
+               lambda probe: check_accent_edge(probe, dark=dark, disabled=True))
     render(['--high-contrast-preview'], arguments.out, 'contrast', check_contrast_buttons)
     render(['--light', '--reduced-motion'], arguments.out, 'reduced-motion',
-           lambda probe: check_subtle_edge(probe, reduced=True))
+           lambda probe: check_edges(probe, reduced=True))
     render(['--light', '--verify-reactive-label'], arguments.out, 'reactive-label', check_reactive_label)
     print('Button specimen: interactions, naming, contrast, edge states and motion passed')
 

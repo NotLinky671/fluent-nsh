@@ -1,7 +1,6 @@
 //! Fluent components, theming, and native window APIs for Native Shell.
 
 mod carousel;
-pub mod combobox;
 pub mod controls;
 mod dialog;
 pub mod form;

@@ -114,7 +114,9 @@ Chevron 的填充轮廓取自 WinUI `AnimatedChevronDownSmallVisualSource`，置
 
 独立案例仅为图标触发器的菜单添加 Fluent System Icons：Send 用纸飞机，Reply 用回复箭头，Reply all 用双回复箭头。图标槽 16 DIP，加 12 DIP 间距，标签共后移 28 DIP，行高不变。文字触发器保留纯文字菜单。[WinUI 图标槽和文本偏移](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/CommonStyles/MenuFlyout_themeresources.xaml#L336-L386)
 
-WinUI 的菜单背景是 `DesktopAcrylicBackdrop`（`AcrylicBackgroundFillColorDefaultBackdrop`），而 NSH 的锚定弹层在现有窗口内部绘制。本库使用 [共享 In-app Acrylic](../../src/material.rs)：30 DIP 背景模糊、主题着色、2% 噪点，与侧栏共用材质参数。材质覆盖菜单外圆角，在描边下方平滑页面文字的彩色字缘。开启菜单时核对系统透明效果；关闭透明效果时回退浅色 #F9F9F9／深色 #2C2C2C，高对比度使用系统 Window 色且不模糊。未创建独立系统窗口，不能模糊窗外桌面或其他应用。[官方菜单模板](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/CommonStyles/MenuFlyout_themeresources.xaml#L259-L288) · [官方材质字典](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml)
+WinUI 在 [MenuFlyoutPresenter 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/CommonStyles/MenuFlyout_themeresources.xaml#L259-L268) 中同时指定 `SystemBackdrop` 和 `Background`。常规主题下，前者经 `MenuFlyoutSystemBackdrop` 引用 `AcrylicBackgroundFillColorDefaultBackdrop`，即 `DesktopAcrylicBackdrop`；后者是透明的 `DesktopAcrylicTransparentBrush`。透明前景不等于没有磨砂背板。[深色资源](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml#L43-L54) · [浅色资源](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml#L95-L106)
+
+NSH 0.9 的桌面锚定弹窗使用独立绘制表面。弹窗内的滤镜采不到页面，直接着色会透出清晰文字。[共享菜单实现](../../src/controls/menu.rs)在宿主的轻关闭覆盖层上用 [In-app Acrylic](../../src/material.rs) 近似系统背板（30 DIP 模糊、主题着色、2% 噪点）。背板按菜单最终边界裁剪，与弹窗内的前景共用位移和退场时长；阴影另留空间。每次首次定位时检查系统透明效果，并用宿主布局和菜单边界判断覆盖范围。无法确认完整覆盖、菜单越界或关闭透明效果时，弹窗自身整块填充浅色 `#F9F9F9`／深色 `#2C2C2C`；高对比度优先使用系统 Window 色。不采样其他窗口或桌面。
 
 | 项 | 本库取值 | 与上游 |
 | --- | --- | --- |
@@ -122,7 +124,7 @@ WinUI 的菜单背景是 `DesktopAcrylicBackdrop`（`AcrylicBackgroundFillColorD
 | 内边距 | 11／5／11／6 DIP | 一致 |
 | chevron | 12 DIP 布局盒，距内容 8 DIP | 采用官方轮廓与按下／松开关键帧 |
 | 菜单圆角 | 8 DIP | 一致 |
-| 菜单背景 | In-app Acrylic，透明效果关闭及高对比度时实色 | 近似 Desktop Acrylic。模糊和投影在应用窗口内绘制 |
+| 菜单背景 | In-app Acrylic，越过宿主边界、透明效果关闭及高对比度时实色 | 近似 Desktop Acrylic。模糊和投影在宿主窗口内绘制 |
 | 菜单边框 | 1 DIP `SurfaceStrokeColorFlyout`；高对比度 2 DIP WindowText | 官方令牌与厚度，背景从内缘填充 |
 | 菜单阴影 | `Translation.Z = 32 DIP`，NSH 向下偏移 9 DIP、模糊半径 12 DIP、扩展 −2 DIP，浅色 14% 黑、深色 26% 黑 | 保留 WinUI ThemeShadow 的深浅色不透明度，依据 Windows 实测调整 NSH 模糊衰减。高对比度关闭投影。[官方阴影计算](https://github.com/microsoft/microsoft-ui-xaml/blob/4c6485cd706a43ede492deb3a544ae6c39f74b5a/dxaml/xcp/components/graphics/inc/DropShadowRecipe.h#L109-L162) |
 | 菜单最小宽 | 96 DIP 内容 + 两侧各 1 DIP 描边 = 98 DIP（高对比度 100 DIP） | 对齐鼠标、键盘默认规格 |
@@ -141,7 +143,7 @@ Fluent 负责逻辑开合和窗口内轻关闭。NSH 负责锚定定位、菜单
 
 独立案例（`cargo run -p fluent-nsh-showcase --bin drop_down_button -- --light`；追加 `--material-preview` 可查看彩色背景）提供 `Dark theme` 开关，原地切换浅色和深色，不重置组件状态；高对比度优先，开关禁用。
 
-[Windows 探针](../../scripts/windows/smoke_drop_down_button.py)启动独立案例，覆盖浅色、深色、高对比度预览、应用减少动效及同窗口主题切换，断言以下行为。
+[Windows 探针](../../scripts/windows/smoke_drop_down_button.py)启动独立案例，覆盖浅色、深色、高对比度预览、应用减少动效及同窗口主题切换。请在可交互桌面保持样张可见且不被遮挡。`PrintWindow` 不含独立弹窗，菜单断言改读屏幕合成后的客户区；越界测试只取菜单矩形。除下述检查外，探针还检查首行左侧留白不透出页面字形、蓝紫色交界不残留锐利色带，并缩短宿主窗口验证越界后整块实色回退。
 
 1. 关闭态：触发器报告 `Collapsed`、可用、32 DIP 高；屏幕上没有菜单；输出行存在。
 2. 指针打开：菜单在触发器正下方 4 DIP、左沿对齐、短内容案例外宽约 98 DIP；核对三行名称、27 DIP 行高、4 DIP 行间距与稳定展开后的面板高度（允许 DPI 舍入）；触发器报告 `Expanded`，首个菜单项获得焦点，案例程序看到开合请求。

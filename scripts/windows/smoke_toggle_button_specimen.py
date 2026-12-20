@@ -9,16 +9,14 @@ It captures the light, dark and high-contrast renders.
 """
 
 import argparse
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 from smoke_button_specimen import near, topmost
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
     click,
     eventually,
@@ -86,24 +84,6 @@ CONTRAST = {
 def executable() -> Path:
     name = 'toggle_button.exe' if sys.platform.startswith('win') else 'toggle_button'
     return ROOT / 'target' / 'debug' / name
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def exactly(probe, name, role=None):
@@ -664,18 +644,10 @@ def exercise(probe):
 def render(flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
     with log.open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
+        with specimen(executable(), flags, out, errors) as probe:
             exercise_case(probe)
-            clear_hover(hwnd)
-            capture(hwnd, output_size=None).save(out / f'{name}.png')
-        finally:
-            automation.close()
-            subprocess.run(['taskkill', '/PID', str(app.pid), '/T', '/F'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            app.wait(timeout=10) if app.poll() is not None else None
+            clear_hover(probe.hwnd)
+            capture(probe.hwnd, output_size=None).save(out / f'{name}.png')
 
 
 def main():

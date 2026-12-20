@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from ctypes import wintypes as w
@@ -26,12 +25,11 @@ from pathlib import Path
 from smoke_button_specimen import clear_hover, near, topmost
 from smoke_windows import (
     ROOT,
-    Automation,
+    specimen,
     BitmapInfo,
     Probe,
     capture,
     click,
-    close_app,
     eventually,
     g,
     helpers,
@@ -86,32 +84,6 @@ CASES = {
 
 def executable() -> Path:
     return ROOT / 'target' / 'debug' / 'toggle_switch.exe'
-
-
-def launch(flags: list[str], errors) -> tuple[subprocess.Popen, int]:
-    exe = executable()
-    if not exe.exists():
-        raise AssertionError(f'missing specimen executable: {exe}')
-    app = subprocess.Popen([str(exe), *flags], stdout=subprocess.DEVNULL, stderr=errors)
-    hwnd = None
-
-    def found():
-        nonlocal hwnd
-        try:
-            hwnd = helpers.find_window(app.pid)
-        except RuntimeError:
-            hwnd = None
-        return hwnd
-
-    try:
-        hwnd = eventually(found, 'the ToggleSwitch specimen never showed a window')
-        time.sleep(0.6)
-        activate(hwnd)
-    except Exception:
-        app.kill()
-        app.wait(timeout=5)
-        raise
-    return app, hwnd
 
 
 def activate(hwnd: int, timeout: float = 2.0):
@@ -700,10 +672,8 @@ def run(name: str, out: Path, reduce_motion: bool):
         flags.append('--reduced-motion')
     log = out / (name + suffix + '-stderr.txt')
     with log.open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
+        with specimen(executable(), flags, out, errors) as probe:
+            activate(probe.hwnd)
             probe.capture(name + suffix)
             if reduce_motion:
                 check_drag(probe, palette)
@@ -712,20 +682,16 @@ def run(name: str, out: Path, reduce_motion: bool):
                 exercise(probe, palette)
             probe.capture(name + suffix + '-after')
             print(f'{name}: ok', flush=True)
-        finally:
-            automation.close()
-            close_app(app, hwnd)
 
 
 def run_touch(out: Path):
     from smoke_split_button import TouchInjector
 
     with (out / 'touch-stderr.txt').open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(['--light', '--touch-scroll-fixture'], errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            probe = Probe(hwnd, out, automation)
+        flags = ['--light', '--touch-scroll-fixture']
+        with specimen(executable(), flags, out, errors) as probe:
+            hwnd = probe.hwnd
+            activate(hwnd)
             touch = TouchInjector()
             topmost(hwnd, True)
 
@@ -765,10 +731,6 @@ def run_touch(out: Path):
             assert toggle_state(probe, custom) == 'On', 'scroll release must not toggle'
             probe.capture('touch-scrolled')
             print('touch: horizontal toggles, vertical scrolls', flush=True)
-        finally:
-            if automation is not None:
-                automation.close()
-            close_app(app, hwnd)
 
 
 def main():

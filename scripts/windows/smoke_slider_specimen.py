@@ -1,29 +1,26 @@
 """Exercise the standalone Slider specimen.
 
-The specimen is the Slider component on its own: no gallery, no navigation, no
+The specimen is the Slider component on its own: no navigation, no
 copy. This probe checks the shapes WinUI Gallery's Slider page shows — a bare
 slider, a ranged one with a step, one with outside tick marks, a vertical one —
 plus live range settings, a disabled slider, one slider per tick placement,
 keyboard and pointer gestures, tooltip placement, and the three appearances.
-A separate fixture exercises disable and removal during drag callbacks.
+Separate fixtures exercise offset tick grids and lifecycle changes in drag callbacks.
 """
 
 import argparse
 import ctypes
 import re
-import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
     click,
-    close_app,
     eventually,
     helpers,
     key,
@@ -78,8 +75,8 @@ CASES = {
 # name, width in DIPs, height in DIPs
 SHAPES = [
     ('Slider1', 200.0, 32.0),
-    # Slider2 carries a header, so its box adds the header row to the track.
-    ('Slider2', 200.0, 56.0),
+    # Slider2 adds a 4 DIP gap and one measured line of header text.
+    ('Slider2', 200.0, 36.0),
     ('Slider3', 290.0, 32.0),
     # The vertical sample is the Gallery's 100 x 100 DIP box; the track sits in it.
     ('Slider4', 100.0, 100.0),
@@ -94,30 +91,6 @@ SHAPES = [
 def executable() -> Path:
     name = 'slider.exe' if sys.platform.startswith('win') else 'slider'
     return ROOT / 'target' / 'debug' / name
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    # An inactive window eats the click that activates it, which reads as a
-    # lost press; the harness window covers the desktop, so lift it too.
-    lift(hwnd)
-    ctypes.windll.user32.SetForegroundWindow(hwnd)
-    ctypes.windll.user32.SetFocus(hwnd)
-    time.sleep(0.2)
-    return app, hwnd
 
 
 def tree(probe):
@@ -195,7 +168,7 @@ def bounds(probe, name, role=SLIDER):
 
 
 def vertical(name):
-    return name.startswith('Slider4')
+    return name in ('Slider4', 'Vertical ticks')
 
 
 def point(probe, name, fraction):
@@ -377,8 +350,14 @@ def assert_geometry(probe):
         observed_height = node(probe, name)['bounds'][3]
         assert abs(observed_width - width * scale) <= 2, \
             f'{name} is {observed_width} px wide, not {width} DIP'
-        assert abs(observed_height - height * scale) <= 2, \
-            f'{name} is {observed_height} px tall, not {height} DIP'
+        expected = height * scale
+        if name == 'Slider2':
+            # The header and the output use the same 14 DIP body font. Line
+            # height varies with the system font and is not a fixed 20 DIP.
+            line, = [n for n in tree(probe) if n['name'].startswith('Slider2.Value = ')]
+            expected += line['bounds'][3]
+        assert abs(observed_height - expected) <= 2, \
+            f'{name} is {observed_height} px tall, expected {expected} px'
 
 
 def assert_enabled(probe):
@@ -768,22 +747,120 @@ def assert_thumb_hover(probe):
 def running_case(out, name, flags):
     log = out / f'{name}.log'
     with log.open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            yield Probe(hwnd, out, automation)
-        finally:
+        with specimen(executable(), flags, out, errors) as probe:
+            # A click that activates an inactive window can lose the first press.
+            lift(probe.hwnd)
+            ctypes.windll.user32.SetForegroundWindow(probe.hwnd)
+            ctypes.windll.user32.SetFocus(probe.hwnd)
+            eventually(lambda: u.GetForegroundWindow() == probe.hwnd, 'Slider did not activate')
             try:
-                if automation is not None:
-                    automation.close()
+                yield probe
             finally:
                 u.SetCursorPos(2, 2)
-                close_app(app, hwnd)
-    assert app.returncode == 0, f'{name} exited with {app.returncode}: {log}'
     diagnostics = log.read_text(encoding='utf-8', errors='replace')
     assert 'a signal read or written after its owner was disposed' not in diagnostics, log
     assert 'panicked at' not in diagnostics, log
+
+
+def assert_tick_grid(probe, name, minimum, maximum):
+    """Compare the controlled readout, native RangeValue and painted tick axis."""
+    span = maximum - minimum
+    first, second = minimum + 10, minimum + 20
+    previous = first if second == maximum else second
+    forward, backward = (0x26, 0x28) if vertical(name) else (0x27, 0x25)
+    case = CASES['light']
+
+    def check(expected, changes, commits):
+        def matches(nodes):
+            sliders = matching(nodes, name, SLIDER)
+            return (len(sliders) == 1 and sliders[0]['enabled'] and sliders[0]['focusable']
+                    and (not changes or sliders[0]['focused'])
+                    and sliders[0]['range'] == {'minimum': minimum, 'maximum': maximum,
+                                                'value': expected})
+
+        wait_for(probe, name, expected, callbacks=(changes, commits), state=matches)
+
+    def painted(thumb):
+        # A filled rail can match the accent dot. Require the outer white ring
+        # as well, and check both marks on every tick not hidden by that ring.
+        image = frame(probe)
+        fraction = (thumb - minimum) / span
+        if not near(image.getpixel(point(probe, name, fraction)), case['accent']):
+            return False
+        for side in (-8, 8):
+            ring, = ticks_at(probe, image, name, fraction, side, reach=0)
+            if not near(ring, case['ring']):
+                return False
+            for tick in (minimum, first, second):
+                if tick == thumb:
+                    continue
+                pixels = ticks_at(probe, image, name, (tick - minimum) / span, side)
+                if not has_tick(pixels, case['tick_canvas'], case['canvas']):
+                    return False
+        return image
+
+    visible_bounds(probe, name)
+    check(minimum, 0, 0)
+    eventually(lambda: painted(minimum), f'{name}: missing outside marks at {first} or {second}')
+    press(probe, name, 10 / span)
+    check(first, 1, 1)
+    post(probe.hwnd, 0x0200, 0, 2 | (2 << 16))  # Clear the injected hover.
+    image = eventually(lambda: painted(first), f'{name}: thumb did not cover tick {first}')
+    image.save(probe.out / f'{name}-clicked.png')
+    probe.snapshot(f'{name}-clicked')
+
+    # Drag from the snapped thumb to just shy of the second full tick. The
+    # final release alone traverses the horizontal slider's short last interval.
+    hold(probe, name, 10 / span)
+    drag_to(probe, name, 18 / span)
+    check(second, 2, 1)
+    release(probe, name, 1.0)
+    changes = 2 if second == maximum else 3
+    check(maximum, changes, 2)
+    post(probe.hwnd, 0x0200, 0, 2 | (2 << 16))
+    eventually(lambda: painted(maximum), f'{name}: thumb did not reach {maximum}')
+
+    # A page is at least one tick on these short ranges. Going back from 26
+    # must land on 23, not 16 or a zero-based multiple of ten.
+    for index, (vk, expected) in enumerate((
+        (backward, previous),
+        (0x24, minimum),  # Home
+        (0x21, first),    # PageUp
+        (0x22, minimum),  # PageDown
+        (forward, first),
+        (0x23, maximum),  # End
+        (0x22, previous),
+        (forward, maximum),
+    ), start=1):
+        key(probe.hwnd, vk)
+        check(expected, changes + index, 2 + index)
+
+
+def assert_ticks(out):
+    with running_case(out, 'ticks', ['--light', '--reduced-motion', '--probe-ticks']) as probe:
+        away()
+        assert_tick_grid(probe, 'Horizontal ticks', 3, 26)
+        assert_tick_grid(probe, 'Vertical ticks', -3, 17)
+        # A rejected proposal moves the pending thumb only until release or cancel.
+        name = 'Rejected ticks'
+
+        def check(displayed, changes, commits):
+            wait_for(probe, name, 3, callbacks=(changes, commits),
+                     state=lambda nodes: matching(nodes, name, SLIDER)[0]['range']['value'] == displayed)
+
+        hold(probe, name, 10 / 23)
+        check(13, 1, 0)
+        release(probe, name, 10 / 23)
+        check(3, 1, 1)
+        hold(probe, name, 10 / 23)
+        check(13, 2, 1)
+        post(probe.hwnd, 0x0215, 0, 0)  # WM_CAPTURECHANGED cancels the pending gesture.
+        check(3, 2, 1)
+        release(probe, name, 1.0)
+        key(probe.hwnd, 0x27)  # Barrier: only this key may propose and commit again.
+        check(3, 3, 2)
+        probe.snapshot('ticks-end')
+        probe.capture('ticks-end')
 
 
 def assert_lifecycle(out):
@@ -854,13 +931,16 @@ def one_case(case_name, out):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, default=ROOT / 'target' / 'probe' / 'slider')
-    parser.add_argument('--case', action='append', choices=(*CASES, 'lifecycle'),
+    cases = (*CASES, 'lifecycle', 'ticks')
+    parser.add_argument('--case', action='append', choices=cases,
                         help='run only this case (repeat to select multiple; default: all)')
     arguments = parser.parse_args()
     arguments.out.mkdir(parents=True, exist_ok=True)
-    for case in arguments.case or (*CASES, 'lifecycle'):
+    for case in arguments.case or cases:
         print(f'--- {case}', flush=True)
-        if case == 'lifecycle':
+        if case == 'ticks':
+            assert_ticks(arguments.out)
+        elif case == 'lifecycle':
             assert_lifecycle(arguments.out)
         else:
             one_case(case, arguments.out)

@@ -1,6 +1,6 @@
 # WinUI 样式规范
 
-这份文档是 Fluent NSH 的 Windows 样式对照基准，供组件库、Gallery 和样式审核共同使用。尺寸以 DIP（WinUI 文档中的 epx）为单位。设计指南给出通用层级，控件默认值和交互状态以对应 WinUI 模板为准，WinUI Gallery 展示具体页面的编排。调整已公开的默认值时，按工程规范核对调用方和兼容性。[工程规范](code-standards.md)
+这份文档是 Fluent NSH 的 Windows 样式对照基准，供组件库、独立样张和样式审核共同使用。尺寸以 DIP（WinUI 文档中的 epx）为单位。设计指南给出通用层级，控件默认值和交互状态以对应 WinUI 模板为准，WinUI Gallery 展示具体页面的编排。调整已公开的默认值时，按工程规范核对调用方和兼容性。[工程规范](code-standards.md)
 
 ## 上游依据
 
@@ -8,7 +8,7 @@
 - **Design** 涵盖 Color、Geometry、Iconography、Spacing、Typography。**Accessibility** 涵盖屏幕阅读器、键盘和颜色对比度。示例页自己指定的值用于对应场景。[Gallery 导航目录](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/MainWindow.xaml#L235-L318)
 - 文档的引用分别固定到 WinUI Gallery `6da9e3a` 和 WinUI 框架 `144a053`。两者是独立的源码参照。复查时记录实际使用的模板、资源名、主题和状态，便于定位上游变化。[Gallery 页面模板](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Pages/ItemPage.xaml) · [WinUI 通用资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/Common_themeresources_any.xaml)
 
-可复用的主题和控件默认样式由库提供，Gallery 负责页面标题、示例布局和内容。复核颜色先找对应语义角色，复核尺寸先确认其属于控件、页面还是示例内容。[主题 API](../src/theme.rs) · [子系统导航](subsystems/README.md) · [Fluent 2 token 快照](../design/fluent-tokens.json)
+可复用的主题和控件默认样式由库提供，Showcase 负责样张布局和内容。复核颜色先找对应语义角色，复核尺寸先确认其属于控件、页面还是示例内容。[主题 API](../src/theme.rs) · [子系统导航](subsystems/README.md) · [Fluent 2 token 快照](../design/fluent-tokens.json)
 
 ## 字体与排版
 
@@ -69,7 +69,7 @@ Fluent NSH 在独立背景层上做 83 ms 线性过渡。边框、文字和焦�
 
 MenuFlyout 使用 250 ms、`cubic-bezier(0,0,0,1)` 的入场揭示和 83 ms 线性退场淡出。Fluent NSH 保持弹层定位不变，内部面板以实际高度的 50% 为初始偏移，连同文字滑入固定裁剪边界；退场使用 NSH Menu 的透明度过渡。未单独复现 WinUI 的独立边框缩放。详见 [DropDownButton 菜单动效](controls/drop-down-button.md#菜单动效)。
 
-WinUI MenuFlyout 默认使用 Desktop Acrylic 系统背景；本库的同窗口弹层与浮动导航共用 [In-app Acrylic](../src/material.rs)，以背景滤镜、着色和噪点近似，关闭透明效果时回退到实色。
+WinUI MenuFlyout 默认使用 Desktop Acrylic 系统背景。NSH 0.9 的独立弹窗不能直接模糊宿主页面，本库把 [In-app Acrylic](../src/material.rs) 放在宿主的轻关闭覆盖层，用与浮动导航相同的背景滤镜、着色和噪点近似。菜单越过宿主边界、关闭透明效果或启用高对比度时，弹窗使用整块实色。
 
 ### 动效核对方法
 
@@ -107,7 +107,7 @@ WinUI MenuFlyout 默认使用 Desktop Acrylic 系统背景；本库的同窗口�
 | ContentDialog | 标题 20 Semibold，正文 14，分区内边距 24。模板的宽度范围 320–548，高度范围 184–756。 | [尺寸资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L12-L18) · [内容模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L223-L249) |
 | TextBox | 正文 14，默认 Header 字重 Normal。表单自定义标签按实际语义选择排版角色。 | [字体默认值](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/TextBox_themeresources.xaml#L181-L188) · [Header 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/TextBox_themeresources.xaml#L335) |
 
-## Gallery 页面约定
+## WinUI Gallery 页面约定
 
 控件示例页使用 Title（28 Semibold）。窗口宽度达到 641 DIP 时，页标题左右边距为 36、上边距为 24。窄版分别为 16 和 12。示例标题及 Settings 分组标题使用 Body Strong（14 Semibold）。官方 `ControlExample` 的预览区内边距为 12，选项区为 16，窗口窄于 740 DIP 时选项移到预览下方。[ItemPage](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Pages/ItemPage.xaml#L45-L99) · [641 DIP 资源](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/App.xaml#L58-L61) · [PageHeader](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Controls/PageHeader.xaml#L32-L40) · [Settings](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Pages/SettingsPage.xaml#L12-L19) · [ControlExample](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Controls/ControlExample.xaml)
 

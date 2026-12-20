@@ -2,7 +2,7 @@
 
 对应 WinUI 的 `AutoSuggestBox`（`AutoSuggestBox_themeresources.xaml`）。一个 32 DIP 的可编辑字段，用户输入时在字段下方列出建议；选中建议、按 Enter 或点查询按钮时报告结果。字段外观沿用 TextBox 的 Fluent 样式，建议列表沿用 flyout 的圆角、边框与阴影。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/auto_suggest_box.rs`](../../src/controls/auto_suggest_box.rs)，示例在 [`showcase/src/bin/auto_suggest_box.rs`](../../showcase/src/bin/auto_suggest_box.rs)。
 
-这是一个**可编辑**的自动建议字段：文本由调用方持有，过滤也由调用方完成。只选不可编辑的下拉见 [`src/controls/combo_box.rs`](../../src/controls/combo_box.rs) 的 `fluent_combo_box`；带输入过滤但不提交自由文本的表单字段见 [`src/combobox.rs`](../../src/combobox.rs) 的 `fluent_combobox`。
+这是一个**可编辑**的自动建议字段：文本由调用方持有，过滤也由调用方完成。只选不可编辑的下拉见 [`src/controls/combo_box.rs`](../../src/controls/combo_box.rs) 的 `fluent_combo_box`。
 
 ## 入口与参数
 

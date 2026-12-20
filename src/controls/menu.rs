@@ -106,7 +106,7 @@ fn menu_surface(
     theme: FluentTheme,
     offset: &impl Animated,
     visible: impl Fn() -> bool + 'static,
-    acrylic: Signal<bool>,
+    acrylic: impl Fn() -> bool + 'static,
     items: impl IntoElement,
 ) -> nsh_core::element::View {
     let palette = theme.palette;
@@ -118,9 +118,9 @@ fn menu_surface(
         .rounded(px(MENU_RADIUS))
         .border(px(border))
         .border_color(palette.flyout_edge())
-        // WinUI supplies a separate system backdrop underneath the stroke.
-        // In the in-window popup, cover the border box with our material so
-        // the translucent stroke composites over blur instead of page text.
+        // Like WinUI's transparent presenter, let the host backdrop show
+        // through. Keep solid fallbacks in the popup itself: a menu may
+        // extend beyond the window that owns the backdrop.
         .child(
             view()
                 .absolute()
@@ -132,26 +132,14 @@ fn menu_surface(
                 .bg(move || {
                     if palette.high_contrast {
                         palette.surface
-                    } else if acrylic.get() {
+                    } else if acrylic() {
                         CLEAR
                     } else {
                         ACRYLIC_FALLBACK
                     }
                 })
-                .style_when(move || acrylic.get(), acrylic_style)
-                .overflow_hidden()
                 .pointer_events(PointerEvents::None)
-                .accessibility_elements_hidden(true)
-                .child(when(
-                    move || acrylic.get(),
-                    || {
-                        image(acrylic_texture())
-                            .size_full()
-                            .object_fit(ResizeMode::Stretch)
-                            .pointer_events(PointerEvents::None)
-                            .accessibility_elements_hidden(true)
-                    },
-                )),
+                .accessibility_elements_hidden(true),
         )
         // MenuFlyoutPresenterThemePadding: 0,2,0,2.
         .py(px(2.0))
@@ -170,13 +158,33 @@ fn menu_exit(style: StyleRefinement) -> StyleRefinement {
         .ease_linear()
 }
 
-fn menu_shadow(
+// NSH 0.9 draws anchored menus into separate native windows. A backdrop
+// filter there samples transparent pixels, not the page. Paint it alongside
+// the shadow in the owner's unanchored overlay, below the native menu.
+fn menu_backdrop(
     theme: FluentTheme,
     placement: Signal<Option<(Placement, Bounds<Points>)>>,
     offset: &impl Animated,
     open: impl Fn() -> bool + 'static,
+    acrylic: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::element::View {
     let pad = MENU_SHADOW_BLEED;
+    let panel = move |style: StyleRefinement| {
+        let Some((side, bounds)) = placement.get() else {
+            return style.size_0();
+        };
+        let top = if side == Placement::Top {
+            pad
+        } else {
+            MENU_GAP
+        };
+        style
+            .left(px(pad))
+            .top(px(top))
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .rounded(px(MENU_RADIUS))
+    };
     // Clip the moving shadow on the trigger side. The other three sides
     // leave room for the blur outside the popup's clip.
     view()
@@ -210,28 +218,29 @@ fn menu_shadow(
         .child(
             view()
                 .absolute()
-                .left(px(pad))
-                .style_with(move |style| {
-                    let Some((side, bounds)) = placement.get() else {
-                        return style.size_0();
-                    };
-                    let top = if side == Placement::Top {
-                        pad
-                    } else {
-                        MENU_GAP
-                    };
-                    style
-                        .top(px(top))
-                        .w(bounds.size.width)
-                        .h(bounds.size.height)
-                })
+                .style_with(panel)
                 .style_when(true, move |style| {
-                    theme
-                        .palette
-                        .theme_shadow(style.rounded(px(MENU_RADIUS)), MENU_SHADOW_DEPTH)
+                    theme.palette.theme_shadow(style, MENU_SHADOW_DEPTH)
                 })
                 .pointer_events(PointerEvents::None)
                 .bind_translate_y(offset),
+        )
+        // The popup clips its sliding content to the final rounded bounds.
+        // Match that clip here without cutting off the shadow's bleed.
+        .child(
+            view().absolute().style_with(panel).overflow_hidden().child(
+                view()
+                    .size_full()
+                    .rounded(px(MENU_RADIUS))
+                    .overflow_hidden()
+                    .bind_translate_y(offset)
+                    .style_when(acrylic, acrylic_style)
+                    .child(when(acrylic, || {
+                        image(acrylic_texture())
+                            .size_full()
+                            .object_fit(ResizeMode::Stretch)
+                    })),
+            ),
         )
 }
 
@@ -258,9 +267,20 @@ pub(super) fn anchored_menu(
         }
     });
     let offset = animated_value(0.0);
-    let placement = signal(None);
+    let placement = signal(None::<(Placement, Bounds<Points>)>);
     let positioned = move || placement.get().is_some();
-    let acrylic = signal(!theme.palette.high_contrast && transparency_enabled());
+    let effects = signal(false);
+    let host = signal(None::<Bounds<Points>>);
+    let acrylic = move || {
+        let (Some((_, menu)), Some(area)) = (placement.get(), host.get()) else {
+            return false;
+        };
+        effects.get()
+            && menu.origin.x >= area.origin.x
+            && menu.origin.y >= area.origin.y
+            && menu.right() <= area.right()
+            && menu.bottom() <= area.bottom()
+    };
     let generation = stored(0_u64);
     effect(move || {
         if theme.reduced_motion() {
@@ -282,7 +302,7 @@ pub(super) fn anchored_menu(
             if let ContextMenuEvents::Position(side, bounds, _) = event {
                 let first_position = placement.get_untracked().is_none();
                 if first_position {
-                    acrylic.set(!theme.palette.high_contrast && transparency_enabled());
+                    effects.set(!theme.palette.high_contrast && transparency_enabled());
                 }
                 if first_position && !theme.reduced_motion() {
                     // Measure the actual placed viewport, including a possible
@@ -303,6 +323,7 @@ pub(super) fn anchored_menu(
             generation.replace(generation.get().wrapping_add(1));
             offset.set(0.0);
             placement.set(None);
+            host.set(None);
         })
         .open(move || Some(is_open()))
         .offset(px(MENU_GAP))
@@ -342,7 +363,9 @@ pub(super) fn anchored_menu(
                     .on_context_menu(|_: &ContextMenuEvent| {})
                     .on_press(|| {})
                     .when(!theme.palette.high_contrast, move |shield| {
-                        shield.child(menu_shadow(theme, placement, &offset, is_open))
+                        shield
+                            .on_layout(move |area: &Bounds<Points>| host.set(Some(*area)))
+                            .child(menu_backdrop(theme, placement, &offset, is_open, acrylic))
                     })
             },
         ))

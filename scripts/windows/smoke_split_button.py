@@ -10,7 +10,6 @@ keyboard contract — plus the menu the flyout hosts.
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from ctypes import wintypes as w
@@ -18,11 +17,9 @@ from pathlib import Path
 
 from smoke_button_specimen import near
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
-    close_app,
     eventually,
     helpers,
     named,
@@ -56,24 +53,6 @@ PRESSED = 245
 
 def executable() -> Path:
     return ROOT / 'target' / 'debug' / 'split_button.exe'
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def tree(probe):
@@ -345,7 +324,7 @@ def check_halves(probe):
     eventually(lambda: fill(probe, *primary_fill)[0] == PRESSED
                and fill(probe, *chevron_fill)[0] == PRESSED,
                'the open flyout did not press both halves')
-    probe.capture('open')
+    probe.capture('open', composed=True)
     close_menu(probe)
     eventually(lambda: fill(probe, *primary_fill)[0] == REST,
                'the control stayed pressed after closing')
@@ -419,7 +398,7 @@ def check_menu(probe, expected_colour, *, measure=False):
         assert abs(dip(probe, gap) - (MENU_GAP + ROW_EDGE)) <= 1, (
             f'the menu sits {dip(probe, gap)} DIP below the trigger')
         print('  menu gap:', dip(probe, gap), 'DIP')
-        probe.capture('menu')
+        probe.capture('menu', composed=True)
 
     # Move focus explicitly inside the flyout, so the next assertion proves
     # restoration rather than merely observing focus that never left the trigger.
@@ -606,18 +585,8 @@ def check_contrast(probe):
 def render(flags, out, name, exercise):
     log = out / f'{name}-stderr.txt'
     with log.open('wb') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = None
-        try:
-            automation = Automation(hwnd, errors)
-            probe = Probe(hwnd, out, automation)
+        with specimen(executable(), flags, out, errors) as probe:
             exercise(probe)
-        finally:
-            try:
-                if automation is not None:
-                    automation.close()
-            finally:
-                close_app(app, hwnd)
 
 
 class PointerInfo(c.Structure):

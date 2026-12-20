@@ -1,6 +1,6 @@
 """Exercise the standalone CheckBox specimen.
 
-The specimen is the CheckBox component on its own: no gallery, no navigation,
+The specimen is the CheckBox component on its own: no navigation,
 no copy. This probe checks the states WinUI's CheckBox page shows — the two
 states, the mixed state, the disabled marks, the wrapping label — plus the
 twelve-state look (hover and press fills), the check's draw and erase motion,
@@ -9,18 +9,15 @@ the reduced-motion shortcut, and the light, dark and high-contrast renders.
 
 import argparse
 import ctypes as c
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 from smoke_windows import (
-    Automation,
-    Probe,
     ROOT,
+    specimen,
     capture,
     click,
-    close_app,
     eventually,
     helpers,
     key,
@@ -44,24 +41,6 @@ MARK = 20  # `CheckBoxSize`, in DIP
 def executable() -> Path:
     name = 'checkbox.exe' if sys.platform.startswith('win') else 'checkbox'
     return ROOT / 'target' / 'debug' / name
-
-
-def launch(flags, log):
-    app = subprocess.Popen([str(executable()), *flags], stdout=subprocess.DEVNULL, stderr=log)
-    hwnd = None
-    for _ in range(200):
-        if app.poll() is not None:
-            raise AssertionError(f'the specimen exited with {app.returncode}: {log}')
-        try:
-            hwnd = helpers.find_window(app.pid)
-            break
-        except RuntimeError:
-            time.sleep(0.05)
-    if hwnd is None:
-        app.kill()
-        raise AssertionError('the specimen never showed a window')
-    time.sleep(0.6)
-    return app, hwnd
 
 
 def exactly(probe, name, role=None):
@@ -348,18 +327,10 @@ def check_contrast(probe):
 def render(flags, out, name, exercise_case):
     log = out / f'{name}-stderr.txt'
     with log.open('w', encoding='utf-8') as errors:
-        app, hwnd = launch(flags, errors)
-        automation = Automation(hwnd, errors)
-        probe = Probe(hwnd, out, automation)
-        try:
+        with specimen(executable(), flags, out, errors) as probe:
             exercise_case(probe)
-            clear_hover(hwnd)
-            capture(hwnd, output_size=None).save(out / f'{name}.png')
-        finally:
-            try:
-                automation.close()
-            finally:
-                close_app(app, hwnd)
+            clear_hover(probe.hwnd)
+            capture(probe.hwnd, output_size=None).save(out / f'{name}.png')
 
 
 def main():

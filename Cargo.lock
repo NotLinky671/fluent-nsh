@@ -478,15 +478,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluent-nsh-gallery"
-version = "0.1.0"
-dependencies = [
- "fluent-nsh",
- "nsh-base",
- "nsh-core",
-]
-
-[[package]]
 name = "fluent-nsh-showcase"
 version = "0.1.0"
 dependencies = [

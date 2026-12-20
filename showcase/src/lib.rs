@@ -1,8 +1,6 @@
 //! Standalone specimens: one window, one component, nothing else around it.
 //!
-//! The gallery is the product tour. A specimen is the review surface: a window
-//! that holds a single component and the cases its platform gallery shows for
-//! it — no navigation, no page copy, no neighbouring controls.
+//! Each window isolates the cases under review, without navigation or page copy.
 
 use fluent_nsh::theme::{Appearance, FluentTheme};
 use nsh_core::prelude::*;

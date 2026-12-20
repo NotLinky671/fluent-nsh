@@ -2,7 +2,8 @@
 //! from the rail's start to the thumb, the optional tick bars and the 18 DIP
 //! thumb whose 12 DIP dot grows while the pointer is on it. The sizes and the
 //! state colours come from `Slider_themeresources.xaml`; the travel, the
-//! clicking and stepping maths follow `Slider_Partial.cpp`.
+//! clicking and stepping maths are based on `Slider_Partial.cpp`. Tick snapping
+//! is explicitly anchored to the ordered minimum, just like our tick bars.
 //!
 //! WinUI keeps three things a plain range input does not: the thumb travels
 //! `track - thumb` so it stays inside the track at both ends, a press on the
@@ -132,7 +133,10 @@ pub enum SliderTickPlacement {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SliderSnapTo {
     #[default]
+    /// Snap pointer input to multiples of the step measured from zero.
     StepValues,
+    /// Snap from the ordered minimum, keeping a short final interval reachable.
+    /// Invalid tick frequencies fall back to `StepValues`.
     Ticks,
 }
 
@@ -397,18 +401,129 @@ fn closest_step(step: f64, from: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-/// `SnapsTo=Ticks` makes `TickFrequency` the step; otherwise `StepFrequency`
-/// is. Without a frequency to space the marks there is nothing to land on, so
-/// the step stays the step. Zero means any value is allowed.
-fn effective_step(snaps_to: SliderSnapTo, step: f64, tick_frequency: f64) -> f64 {
-    let step = match snaps_to {
-        SliderSnapTo::Ticks if tick_frequency > 0.0 && tick_frequency.is_finite() => tick_frequency,
-        _ => step,
-    };
-    if step > 0.0 && step.is_finite() {
-        step
+/// Quotients such as 0.3 / 0.1 may fall just short of an integer. Use a
+/// relative rounding tolerance, not the absolute change threshold in value units.
+fn tick_units(value: f64, low: f64, frequency: f64) -> f64 {
+    let units = (value - low) / frequency;
+    let nearest = units.round();
+    // Subtracting a large origin may lose more precision than division.
+    if nearest.mul_add(frequency, low) == value
+        || (units - nearest).abs() <= 8.0 * f64::EPSILON * units.abs()
+    {
+        nearest
     } else {
-        0.0
+        units
+    }
+}
+
+/// StepValues retains its zero-based pointer and keyboard grids. Valid Ticks
+/// share a minimum-based grid with the marks, plus a reachable upper endpoint.
+struct SnapGrid {
+    low: f64,
+    high: f64,
+    step: f64,
+    ticks: bool,
+}
+
+impl SnapGrid {
+    fn new(min: f64, max: f64, mode: SliderSnapTo, step: f64, frequency: f64) -> Self {
+        let (low, high) = span(min, max);
+        let ticks = mode == SliderSnapTo::Ticks && frequency.is_finite() && frequency > 0.0;
+        let step = if ticks {
+            frequency
+        } else if step.is_finite() && step > 0.0 {
+            step
+        } else {
+            0.0
+        };
+        Self {
+            low,
+            high,
+            step,
+            ticks,
+        }
+    }
+
+    fn tick(&self, index: f64) -> f64 {
+        if index <= 0.0 {
+            self.low
+        } else if index >= tick_units(self.high, self.low, self.step) {
+            self.high
+        } else {
+            index.mul_add(self.step, self.low)
+        }
+    }
+
+    fn snap(&self, value: f64) -> f64 {
+        if !self.ticks {
+            return closest_step(self.step, value, self.low, self.high);
+        }
+        let value = bounded(value, self.low, self.high);
+        let units = tick_units(value, self.low, self.step);
+        if !units.is_finite() || value == self.high {
+            return value;
+        }
+        let lower = self.tick(units.floor());
+        let upper = self.tick(units.ceil());
+        if value <= lower.midpoint(upper) {
+            lower
+        } else {
+            upper
+        }
+    }
+
+    fn nudge(&self, now: f64, direction: f64, page: bool, small: f64) -> f64 {
+        let tenth = (self.high - self.low) / 10.0;
+        if self.ticks {
+            let units = tick_units(now, self.low, self.step);
+            let count = if page {
+                (tenth / self.step).round().max(1.0)
+            } else {
+                1.0
+            };
+            if !units.is_finite() || !count.is_finite() {
+                let delta = if page { tenth } else { self.step };
+                return self.snap(now + direction * delta);
+            }
+            // An off-grid value (including a short final interval) first moves
+            // to the next tick in the requested direction. Pages count ticks,
+            // not multiples of a second, coarser grid.
+            return self.tick(if direction < 0.0 {
+                units.ceil() - count
+            } else {
+                units.floor() + count
+            });
+        }
+        let distance = if page {
+            tenth
+        } else if small.is_finite() && small > 0.0 {
+            small
+        } else if self.step > 0.0 {
+            self.step
+        } else {
+            tenth
+        };
+        keyboard_step(now, direction, distance, self.low, self.high)
+    }
+
+    fn changed(&self, now: f64, next: f64) -> bool {
+        // Tick proposals are canonical points. A short tail or an entire tick
+        // can be smaller than the continuous slider's noise threshold.
+        if self.ticks {
+            now != next
+        } else {
+            (next - now).abs() > SAME_VALUE
+        }
+    }
+
+    fn text(&self, value: f64) -> String {
+        if !self.ticks {
+            return format_value(value, self.step);
+        }
+        let decimals = step_decimals(self.step)
+            .max(step_decimals(self.low.abs()))
+            .max(step_decimals(self.high.abs()));
+        format!("{value:.decimals$}")
     }
 }
 
@@ -439,7 +554,7 @@ fn tick_ordinals(min: f64, max: f64, frequency: f64) -> Vec<u32> {
     if !frequency.is_finite() || frequency <= 0.0 || high <= low {
         return Vec::new();
     }
-    let count = ((high - low) / frequency).floor();
+    let count = tick_units(high, low, frequency).floor();
     if !count.is_finite() || count < 0.0 {
         return Vec::new();
     }
@@ -449,7 +564,8 @@ fn tick_ordinals(min: f64, max: f64, frequency: f64) -> Vec<u32> {
 
 /// Where the `ordinal`th tick sits on its bar, from 0 to 1.
 fn tick_fraction(ordinal: u32, min: f64, max: f64, frequency: f64) -> f32 {
-    fraction(min + f64::from(ordinal) * frequency, min, max)
+    let (low, high) = span(min, max);
+    fraction(f64::from(ordinal).mul_add(frequency, low), low, high)
 }
 
 /// The decimals `Slider_Partial.cpp`'s tooltip gives a step, at most four.
@@ -536,8 +652,10 @@ fn shell(
     let range = move || span(settings.min.get(), settings.max.get());
     let low = move || range().0;
     let high = move || range().1;
-    let step = move || {
-        effective_step(
+    let grid = move || {
+        SnapGrid::new(
+            settings.min.get(),
+            settings.max.get(),
             settings.snaps_to.get(),
             settings.step.get(),
             settings.tick_frequency.get(),
@@ -566,10 +684,7 @@ fn shell(
         }
     };
     let paint_now = move || paint(palette, settings.disabled.get(), held.get(), over.get());
-    let snap = move |next: f64| {
-        let (low, high) = range();
-        closest_step(step(), next, low, high)
-    };
+    let snap = move |next: f64| grid().snap(next);
     // The vertical track grows upward: WinUI puts its minimum at the bottom,
     // so a point's distance from the minimum end is measured from the bottom.
     let along = move |point: Point<Points>| {
@@ -584,7 +699,7 @@ fn shell(
     let is_on_thumb =
         move |position: f32| (position - (offset() + THUMB_SIZE / 2.0)).abs() <= THUMB_PAINT / 2.0;
     let propose = move |next: f64| {
-        if (next - shown()).abs() <= SAME_VALUE {
+        if !grid().changed(shown(), next) {
             return;
         }
         pending.set(Some(next));
@@ -593,7 +708,7 @@ fn shell(
     // A jump, a drag or a key changes the value and settles it at once: there
     // is nothing left to commit when no press is in progress.
     let apply = move |next: f64| {
-        if (next - shown()).abs() > SAME_VALUE {
+        if grid().changed(shown(), next) {
             let answer = commit.get();
             change.with(|answer| answer(next));
             if !settings.disabled.get_untracked()
@@ -682,28 +797,7 @@ fn shell(
         if settings.disabled.get_untracked() {
             return;
         }
-        let (low, high) = range();
-        let tenth = (high - low) / 10.0;
-        let tick = settings.tick_frequency.get();
-        let small = settings.small_change.get();
-        let distance =
-            if settings.snaps_to.get() == SliderSnapTo::Ticks && tick.is_finite() && tick > 0.0 {
-                if page {
-                    let rounded = (tenth / tick).round().max(1.0) * tick;
-                    if rounded.is_finite() { rounded } else { tenth }
-                } else {
-                    tick
-                }
-            } else if page {
-                tenth
-            } else if small.is_finite() && small > 0.0 {
-                small
-            } else if step() > 0.0 {
-                step()
-            } else {
-                tenth
-            };
-        apply(keyboard_step(shown(), direction, distance, low, high));
+        apply(grid().nudge(shown(), direction, page, settings.small_change.get()));
     };
 
     let ink = move || {
@@ -917,9 +1011,8 @@ fn shell(
 
     // WinUI's "disambiguation UI": while the slider is pressed, or the keyboard
     // is moving it, a tooltip carries the value above the thumb (beside it when
-    // vertical). `SetDefaultThumbToolTip` formats with `StepFrequency`'s
-    // decimals, at most four, so a step of 10 shows "74" and one of 0.1 shows
-    // "74.5".
+    // vertical). Tick mode also needs the precision of the origin and tail;
+    // the tooltip and accessibility text share the same four-place limit.
     let tooltip_open = move || !settings.disabled.get() && (held.get() || keyed.get());
     let tooltip_duration = if theme.reduced_motion() {
         0.0
@@ -972,7 +1065,7 @@ fn shell(
                 .pt(px(TOOLTIP_PAD_TOP))
                 .pb(px(TOOLTIP_PAD_BOTTOM))
                 .child(
-                    text(move || format_value(shown(), settings.step.get()))
+                    text(move || grid().text(shown()))
                         .text_size(px(TOOLTIP_FONT))
                         .text_color(palette.ink),
                 ),
@@ -1093,7 +1186,7 @@ fn shell(
                 min: Some(low() as f32),
                 max: Some(high() as f32),
                 now: Some(shown() as f32),
-                text: Some(format_value(shown(), step()).into()),
+                text: Some(grid().text(shown()).into()),
             })
         })
         .accessibility_actions(vec![increment, decrement])
@@ -1279,7 +1372,73 @@ mod tests {
     }
 
     #[test]
+    fn offset_ticks_round_trip_through_the_track() {
+        let actual = [(3.0, 23.0), (-3.0, 17.0)].map(|(min, max)| {
+            let grid = SnapGrid::new(min, max, SliderSnapTo::Ticks, 1.0, 10.0);
+            grid.snap(value_at(tick_fraction(1, min, max, 10.0), min, max))
+        });
+        assert_eq!(actual, [13.0, 7.0]);
+    }
+
+    #[test]
+    fn offset_ticks_keep_short_ends_and_count_pages_from_the_current_tick() {
+        let grid = SnapGrid::new(26.0, 3.0, SliderSnapTo::Ticks, 1.0, 10.0);
+        assert_eq!(grid.snap(8.0), 3.0);
+        assert_eq!(grid.snap(24.5), 23.0);
+        assert_eq!(grid.snap(24.6), 26.0);
+        assert_eq!(grid.nudge(26.0, -1.0, false, 1.0), 23.0);
+        assert_eq!(grid.nudge(23.0, 1.0, false, 1.0), 26.0);
+        assert_eq!(grid.nudge(14.0, -1.0, false, 1.0), 13.0);
+        assert_eq!(grid.nudge(14.0, 1.0, false, 1.0), 23.0);
+        let grid = SnapGrid::new(-3.0, 200.0, SliderSnapTo::Ticks, 1.0, 10.0);
+        assert_eq!(grid.nudge(7.0, 1.0, true, 1.0), 27.0);
+        assert_eq!(grid.nudge(27.0, -1.0, true, 1.0), 7.0);
+        assert_eq!(grid.nudge(200.0, -1.0, true, 1.0), 187.0);
+    }
+
+    #[test]
+    fn decimal_ticks_do_not_lose_the_last_mark_or_stall_on_reversal() {
+        for (min, max) in [(0.0, 0.3), (1000.0, 1000.3), (-0.25, 0.05)] {
+            let grid = SnapGrid::new(min, max, SliderSnapTo::Ticks, 1.0, 0.1);
+            assert_eq!(tick_ordinals(min, max, 0.1), [0, 1, 2, 3]);
+            let mut now = min;
+            for index in 1..=3 {
+                let fraction = tick_fraction(index, max, min, 0.1);
+                let next = grid.nudge(now, 1.0, false, 1.0);
+                assert!(next > now);
+                assert_eq!(grid.snap(value_at(fraction, min, max)), next);
+                assert_eq!(grid.nudge(next, -1.0, false, 1.0), now);
+                now = next;
+            }
+            assert_eq!(now, max);
+        }
+        let grid = SnapGrid::new(-0.25, 0.05, SliderSnapTo::Ticks, 1.0, 0.1);
+        assert_eq!(grid.text(grid.snap(-0.15)), "-0.15");
+        let tiny = SnapGrid::new(0.0, 2e-10, SliderSnapTo::Ticks, 1.0, 1e-10);
+        let next = tiny.nudge(0.0, 1.0, false, 1.0);
+        assert!(tiny.changed(0.0, next));
+        assert!(!tiny.changed(next, tiny.snap(next)));
+    }
+
+    #[test]
+    fn unavailable_ticks_use_the_legacy_zero_based_grid() {
+        for freq in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let grid = SnapGrid::new(3.0, 23.0, SliderSnapTo::Ticks, 10.0, freq);
+            assert_eq!(grid.snap(13.0), 10.0);
+            assert_eq!(grid.nudge(10.0, 1.0, false, 1.0), 11.0);
+        }
+        let grid = SnapGrid::new(3.0, 23.0, SliderSnapTo::StepValues, 10.0, 10.0);
+        assert_eq!(grid.snap(13.0), 10.0);
+        let grid = SnapGrid::new(-3.0, 2.0, SliderSnapTo::Ticks, 1.0, 10.0);
+        assert_eq!(grid.snap(-0.5), -3.0);
+        assert_eq!(grid.snap(0.0), 2.0);
+        assert_eq!(grid.nudge(2.0, -1.0, false, 1.0), -3.0);
+    }
+
+    #[test]
     fn snaps_to_ticks_makes_the_tick_frequency_the_step() {
+        let effective_step =
+            |mode, step, frequency| SnapGrid::new(0.0, 100.0, mode, step, frequency).step;
         assert_eq!(effective_step(SliderSnapTo::StepValues, 1.0, 20.0), 1.0);
         assert_eq!(effective_step(SliderSnapTo::Ticks, 1.0, 20.0), 20.0);
         assert_eq!(

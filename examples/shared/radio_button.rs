@@ -1,5 +1,4 @@
-//! The two RadioButton examples from WinUI Gallery, shared by the Gallery and
-//! the standalone specimen. These are consumers of the public Fluent APIs.
+//! Standalone RadioButton examples using the public Fluent APIs.
 
 use fluent_nsh::{
     controls::{fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row},

@@ -1,18 +1,15 @@
-"""Exercise the standalone RadioButton specimen on Windows (no Gallery required)."""
+"""Exercise the standalone RadioButton specimen on Windows."""
 
 import argparse
 import base64
 import ctypes as c
 from ctypes import wintypes as w
-import json
 from contextlib import contextmanager
 from pathlib import Path
-from queue import Empty, Queue
 import subprocess
-from threading import Thread
 import time
 
-from smoke_windows import Automation, Probe, ROOT, capture, close_app, eventually, helpers, key, named, post, u
+from smoke_windows import ROOT, capture, eventually, helpers, key, named, post, specimen, u
 
 OPTIONS = ('Option 1', 'Option 2', 'Option 3')
 COLOURS = ('Green', 'Yellow', 'White')
@@ -35,36 +32,6 @@ DARK_GREEN, GOLD = (0, 100, 0), (255, 215, 0)
 
 TAB, LEFT, UP, RIGHT, DOWN = 0x09, 0x25, 0x26, 0x27, 0x28
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
-
-
-class BoundedAutomation(Automation):
-    """Use the shared tree protocol without blocking indefinitely on one UIA call."""
-
-    def __init__(self, hwnd, log):
-        self.responses = Queue()
-        super().__init__(hwnd, log)
-
-    def start(self):
-        def read_responses():
-            try:
-                for line in self.process.stdout:
-                    self.responses.put(line)
-            finally:
-                self.responses.put(None)
-
-        Thread(target=read_responses, daemon=True).start()
-
-    def request(self, command):
-        self.process.stdin.write(command + '\n')
-        self.process.stdin.flush()
-        try:
-            response = self.responses.get(timeout=5)
-        except Empty as exc:
-            raise AssertionError(f'UI Automation timed out: {command}') from exc
-        assert response is not None, f'UI Automation closed its output: {command}'
-        message = json.loads(response)
-        assert 'error' not in message, message.get('error')
-        return message['result']
 
 
 def tree(probe):
@@ -477,8 +444,18 @@ def check_colours(probe):
     initial = check_preview('Green', 'Yellow', WHITE, GOLD)
     for delta in (1, -1):
         edge = y if delta == 1 else bottom - 1
+        # At fractional DPI, UIA and the renderer can round the origin differently.
+        # Measure the entire painted run, including any pixels outside the UIA box.
+        def gold(offset):
+            row = edge + delta * offset
+            return 0 <= row < ch and distance(initial.getpixel((cx, row)), GOLD) <= 5
+
+        start = thickness // 2
+        while gold(start - 1):
+            start -= 1
+        assert abs(start) <= 1, f'Color preview edge is offset by {start}px'
         run = 0
-        while run < bottom - y and distance(initial.getpixel((cx, edge + delta * run)), GOLD) <= 5:
+        while gold(start + run):
             run += 1
         assert abs(run - thickness) <= 1, f'Color preview does not have a 10 DIP border: {run}px'
 
@@ -637,29 +614,11 @@ def check_reduced(probe):
 
 def render(flags, out, name, exercise_case):
     with (out / f'{name}-stderr.txt').open('w', encoding='utf-8') as errors:
-        app = subprocess.Popen([str(ROOT / 'target' / 'debug' / 'radio_button.exe'), *flags],
-                               stdout=subprocess.DEVNULL, stderr=errors)
-        hwnd = None
-        try:
-            def window():
-                assert app.poll() is None, f'the specimen exited with {app.returncode}: {errors.name}'
-                try:
-                    return helpers.find_window(app.pid)
-                except RuntimeError:
-                    return None
-            hwnd = eventually(window, 'the specimen never showed a window', timeout=10)
-            automation = BoundedAutomation(hwnd, errors)
-            try:
-                automation.start()
-                probe = Probe(hwnd, out, automation)
-                eventually(lambda: named(tree(probe), 'Select an option.', 'Text'),
-                           'initial Options prompt did not appear in UIA')
-                exercise_case(probe)
-                frame(probe).save(out / f'{name}.png')
-            finally:
-                automation.close()
-        finally:
-            close_app(app, hwnd)
+        with specimen(ROOT / 'target/debug/radio_button.exe', flags, out, errors) as probe:
+            eventually(lambda: named(tree(probe), 'Select an option.', 'Text'),
+                       'initial Options prompt did not appear in UIA')
+            exercise_case(probe)
+            frame(probe).save(out / f'{name}.png')
 
 
 def main():

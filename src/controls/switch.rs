@@ -6,7 +6,9 @@ use super::CLEAR;
 use super::interaction::focus;
 use crate::theme::{FluentTheme, Palette};
 
-/// A default-size switch. The callback requests the opposite of the supplied value.
+/// A default-size switch with a static inline label. The callback requests the
+/// opposite of the supplied value. For a reactive optional header, On/Off text,
+/// drag preview and a concrete `nsh_base::ToggleElement`, use [`fluent_toggle_switch`](super::fluent_toggle_switch).
 pub fn fluent_switch(
     label: &'static str,
     checked: impl Into<Prop<bool>>,
