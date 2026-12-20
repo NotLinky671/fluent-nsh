@@ -15,12 +15,11 @@
 use std::rc::Rc;
 
 use nsh_core::element::after_render;
-use nsh_core::element::{ImageSrc, input, text as text_label};
+use nsh_core::element::{AnyElement, input, text as text_label};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue};
 
-use crate::icons::{IconStyle, icon_variant};
 use crate::theme::{FluentTheme, Palette};
 
 /// `NumberBoxMinWidth`.
@@ -58,6 +57,9 @@ const TEXT_INSET: f32 = 6.0;
 const TEXT_LEFT_INSET: f32 = 10.0;
 const GLYPH_SIZE: f32 = 12.0;
 const POPUP_GLYPH_SIZE: f32 = 16.0;
+/// The inline buttons' local `FontSize="{TemplateBinding FontSize}"`: the
+/// control's 14 DIP default, not the 12 DIP in `NumberBoxSpinButtonStyle`.
+const INLINE_GLYPH_SIZE: f32 = 14.0;
 const FIELD_GROUP: &str = "fluent-number-box-field";
 const INLINE_UP_GROUP: &str = "fluent-number-box-inline-up";
 const INLINE_DOWN_GROUP: &str = "fluent-number-box-inline-down";
@@ -235,6 +237,9 @@ impl NumberBoxSettings {
 struct SpinSpec {
     group: &'static str,
     label: &'static str,
+    /// `Content` in the template: a `SymbolThemeFontFamily` character.
+    codepoint: &'static str,
+    /// The Fluent System Icon used where that symbol font is not installed.
     glyph: &'static str,
     size: f32,
     /// Distance from the field's right edge; inline buttons only.
@@ -243,21 +248,20 @@ struct SpinSpec {
     width: f32,
     height: f32,
     inline: bool,
-    up: bool,
 }
 
 fn inline_up() -> SpinSpec {
     SpinSpec {
         group: INLINE_UP_GROUP,
         label: "Increase",
+        codepoint: "\u{E70E}",
         glyph: "chevron_up",
-        size: GLYPH_SIZE,
+        size: INLINE_GLYPH_SIZE,
         right: 40.0,
         top: INLINE_SPIN_TOP,
         width: INLINE_SPIN_WIDTH,
         height: INLINE_SPIN_HEIGHT,
         inline: true,
-        up: true,
     }
 }
 
@@ -265,14 +269,14 @@ fn inline_down() -> SpinSpec {
     SpinSpec {
         group: INLINE_DOWN_GROUP,
         label: "Decrease",
+        codepoint: "\u{E70D}",
         glyph: "chevron_down",
-        size: GLYPH_SIZE,
+        size: INLINE_GLYPH_SIZE,
         right: 4.0,
         top: INLINE_SPIN_TOP,
         width: INLINE_SPIN_WIDTH,
         height: INLINE_SPIN_HEIGHT,
         inline: true,
-        up: false,
     }
 }
 
@@ -280,6 +284,7 @@ fn popup_up() -> SpinSpec {
     SpinSpec {
         group: POPUP_UP_GROUP,
         label: "Increase",
+        codepoint: "\u{E70E}",
         glyph: "chevron_up",
         size: POPUP_GLYPH_SIZE,
         right: 0.0,
@@ -287,7 +292,6 @@ fn popup_up() -> SpinSpec {
         width: POPUP_SPIN,
         height: POPUP_SPIN,
         inline: false,
-        up: true,
     }
 }
 
@@ -295,6 +299,7 @@ fn popup_down() -> SpinSpec {
     SpinSpec {
         group: POPUP_DOWN_GROUP,
         label: "Decrease",
+        codepoint: "\u{E70D}",
         glyph: "chevron_down",
         size: POPUP_GLYPH_SIZE,
         right: 0.0,
@@ -302,7 +307,6 @@ fn popup_down() -> SpinSpec {
         width: POPUP_SPIN,
         height: POPUP_SPIN,
         inline: false,
-        up: false,
     }
 }
 
@@ -738,7 +742,6 @@ pub fn fluent_number_box(
     let compact_indicator = when(
         move || settings.spin_button_placement.get() == NumberBoxSpinButtonPlacement::Compact,
         move || {
-            let glyph = fluent_glyph("arrow_bidirectional_up_down", GLYPH_SIZE);
             view()
                 .absolute()
                 .right(px(8.0))
@@ -750,15 +753,19 @@ pub fn fluent_number_box(
                 .justify_center()
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true)
-                .children(glyph.map(|image| {
-                    svg(image).size(px(GLYPH_SIZE)).text_color(move || {
+                // `PopupIndicator` Text="&#xEC8F;", FontSize 12.
+                .child(symbol_glyph(
+                    "\u{EC8F}",
+                    "chevron_up_down",
+                    GLYPH_SIZE,
+                    move || {
                         if settings.disabled.get() {
                             p.disabled_text
                         } else {
                             p.muted
                         }
-                    })
-                }))
+                    },
+                ))
         },
     );
 
@@ -1050,23 +1057,62 @@ fn spin_button(
     if let Some(on_up) = on_up {
         root = root.on_press_up(move |_: &PressEvent| on_up());
     }
-    if let Some(image) = fluent_glyph(spec.glyph, spec.size) {
-        root = root.child(svg(image).size(px(spec.size)).text_color(p.muted));
-    } else {
-        let fallback = if spec.up { "↑" } else { "↓" };
-        root = root.child(
-            text_label(fallback)
-                .text_size(px(spec.size))
-                .text_color(p.muted),
-        );
-    }
+    root = root.child(symbol_glyph(spec.codepoint, spec.glyph, spec.size, p.muted));
     root
 }
 
-fn fluent_glyph(name: &str, size: f32) -> Option<ImageSrc> {
-    icon_variant(name, size as u16, IconStyle::Regular, None)
+/// One `SymbolThemeFontFamily` character the template sets on a TextBlock or
+/// on the spin `RepeatButton`'s `Content`, drawn at that element's `FontSize`:
+/// `E70E` / `E70D` for the inline buttons (14 DIP, `TemplateBinding FontSize`)
+/// and the popup buttons (16 DIP), `EC8F` for the compact indicator (12 DIP).
+///
+/// On Windows the glyph is drawn by Segoe Fluent Icons itself — the family
+/// WinUI's `SymbolThemeFontFamily` resolves to — so the character's ink and
+/// proportions are the template's. Elsewhere the pack's Fluent System Icon of
+/// the same meaning is fitted into a box of the same DIP size.
+fn symbol_glyph(
+    codepoint: &'static str,
+    fallback: &'static str,
+    size: f32,
+    color: impl IntoReactive<AdaptiveColor>,
+) -> AnyElement {
+    #[cfg(windows)]
+    {
+        let _ = fallback;
+        text_label(codepoint)
+            .font_family("Segoe Fluent Icons")
+            .text_size(px(size))
+            .text_color(color)
+            .into_element()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = codepoint;
+        match fluent_glyph(fallback) {
+            Some(image) => svg(image).size(px(size)).text_color(color).into_element(),
+            None => {
+                let arrow = match fallback {
+                    "chevron_up" => "↑",
+                    "chevron_down" => "↓",
+                    _ => "↕",
+                };
+                text_label(arrow)
+                    .text_size(px(size))
+                    .text_color(color)
+                    .into_element()
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn fluent_glyph(name: &str) -> Option<nsh_core::element::ImageSrc> {
+    use crate::icons::{IconStyle, icon_variant};
+    // The pack has no 14 DIP authored size; the 16 DIP artwork is fitted into
+    // the template's box by the svg element.
+    icon_variant(name, 16, IconStyle::Regular, None)
         .and_then(|variant| variant.svg_markup().ok())
-        .map(|markup| ImageSrc::svg_markup(&markup))
+        .map(|markup| nsh_core::element::ImageSrc::svg_markup(&markup))
 }
 
 fn to_f32(value: f64) -> f32 {
