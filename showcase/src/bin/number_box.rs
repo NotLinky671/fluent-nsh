@@ -1,11 +1,9 @@
 //! The NumberBox specimen.
 //!
-//! The first page walks the NumberBox the way WinUI Gallery does: a plain
-//! field with inline spin buttons, an expression field, a caller-validated
-//! field, a compact field whose buttons open in a flyout, a wrapping field,
-//! an empty field, a disabled field and one without buttons. Every example
-//! prints its Value. `--probe` swaps the page for the deterministic fixture
-//! page `scripts/windows/smoke_number_box.py` drives.
+//! The first page is a quiet two-column grid: eight fields, each with its
+//! live Output line and no explanatory copy. `--probe` swaps the page for
+//! the deterministic fixture page `scripts/windows/smoke_number_box.py`
+//! drives.
 
 use fluent_nsh::{
     controls::{NumberBoxSettings, NumberBoxValidationMode, fluent_number_box},
@@ -26,33 +24,6 @@ fn shown(value: f64) -> String {
     }
 }
 
-/// One Gallery example card: the sample title, the description under it and
-/// the sample itself.
-fn card(
-    palette: Palette,
-    title: &'static str,
-    description: &'static str,
-    body: impl IntoElement,
-) -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_col()
-        .items_start()
-        .gap(px(12.0))
-        .p(px(16.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.section_border)
-        .bg(palette.surface)
-        .child(text(title).text_size(px(14.0)).text_color(palette.ink))
-        .child(
-            text(description)
-                .text_size(px(14.0))
-                .text_color(palette.muted),
-        )
-        .child(body)
-}
-
 /// The Gallery's `Output` row: a muted caption and the live value.
 fn output(palette: Palette, line: impl Fn() -> String + Copy + 'static) -> impl IntoElement {
     view()
@@ -63,10 +34,26 @@ fn output(palette: Palette, line: impl Fn() -> String + Copy + 'static) -> impl 
         .child(text(line).text_size(px(14.0)).text_color(palette.ink))
 }
 
-/// A NumberBox fills the width its container gives it, so the Gallery's
-/// 200 DIP fields get an explicit box.
-fn framed(width: f32, field: impl IntoElement) -> impl IntoElement {
-    view().w(px(width)).child(field)
+/// One Gallery example: the field over its Output line, with no copy around it.
+fn example(width: f32, field: impl IntoElement, readout: impl IntoElement) -> impl IntoElement {
+    view()
+        .w(px(width))
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .child(field)
+        .child(readout)
+}
+
+/// Two examples side by side.
+fn row(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_start()
+        .gap(px(48.0))
+        .child(left)
+        .child(right)
 }
 
 fn gallery(palette: Palette) -> impl IntoElement {
@@ -84,215 +71,154 @@ fn gallery(palette: Palette) -> impl IntoElement {
         .w_full()
         .flex_col()
         .items_start()
-        .gap(px(24.0))
-        .child(card(
-            palette,
-            "A NumberBox with a spin button.",
-            "The simplest NumberBox: a header, a placeholder, a range from 0 to 100 and the inline spin buttons. The arrows step by SmallChange (1) and stop at the bounds; the Output line shows the committed Value.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("NumberBox"))),
-                        simple,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter a number")
-                            .range(0.0, 100.0)
-                            .small_change(1.0)
-                            .large_change(10.0)
-                            .inline_spin_buttons(),
-                        move |next| simple.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+        .gap(px(28.0))
+        .child(row(
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("NumberBox"))),
+                    simple,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter a number")
+                        .range(0.0, 100.0)
+                        .small_change(1.0)
+                        .large_change(10.0)
+                        .inline_spin_buttons(),
+                    move |next| simple.set(next),
+                ),
+                output(palette, move || {
                     format!("NumberBox.Value = {}", shown(simple.get()))
-                })),
-        ))
-        .child(card(
-            palette,
-            "A NumberBox that accepts an expression.",
-            "With AcceptsExpression the text may be an expression such as (1 + 2) * 3 or 2 ^ 5. It is evaluated when committed with Enter, focus loss or a spin step; invalid text reverts to the last value and an out-of-range result clamps to the range when ValidationMode is InvalidInputOverwritten.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    260.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Expression"))),
-                        expression,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter an expression")
-                            .range(0.0, 100.0)
-                            .accepts_expression(true)
-                            .inline_spin_buttons(),
-                        move |next| expression.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+                }),
+            ),
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Expression"))),
+                    expression,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter an expression")
+                        .range(0.0, 100.0)
+                        .accepts_expression(true)
+                        .inline_spin_buttons(),
+                    move |next| expression.set(next),
+                ),
+                output(palette, move || {
                     format!("Expression.Value = {}", shown(expression.get()))
-                })),
+                }),
+            ),
         ))
-        .child(card(
-            palette,
-            "A NumberBox that validates in the change callback.",
-            "ValidationMode.Disabled leaves every parsed number to the caller, including values outside the range, and keeps both spin buttons enabled. This example accepts 0 to 100 and counts the proposals it refuses; when a proposal is not applied the field falls back to the caller's value.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    260.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Validation"))),
-                        validated,
-                        NumberBoxSettings::new()
-                            .placeholder("0 to 100")
-                            .range(0.0, 100.0)
-                            .inline_spin_buttons()
-                            .validation_mode(NumberBoxValidationMode::Disabled),
-                        move |next| {
-                            if (0.0..=100.0).contains(&next) {
-                                validated.set(next);
-                            } else {
-                                refusals.set(refusals.get() + 1);
-                            }
-                        },
-                    ),
-                ))
-                .child(output(palette, move || {
-                    format!("Validation.Value = {}", shown(validated.get()))
-                }))
-                .child(output(palette, move || {
-                    format!("Refused proposals = {}", refusals.get())
-                })),
-        ))
-        .child(card(
-            palette,
-            "A compact NumberBox.",
-            "The compact placement keeps a small indicator in the field. While the field has focus the two 36 DIP spin buttons open in a flyout under its right edge, stepped by SmallChange (0.5 here). A press outside the field closes the flyout; Escape reverts the text to the current value.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Compact"))),
-                        compact,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter a number")
-                            .range(0.0, 100.0)
-                            .small_change(0.5)
-                            .compact_spin_buttons(),
-                        move |next| compact.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+        .child(row(
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Validation"))),
+                    validated,
+                    NumberBoxSettings::new()
+                        .placeholder("0 to 100")
+                        .range(0.0, 100.0)
+                        .inline_spin_buttons()
+                        .validation_mode(NumberBoxValidationMode::Disabled),
+                    move |next| {
+                        if (0.0..=100.0).contains(&next) {
+                            validated.set(next);
+                        } else {
+                            refusals.set(refusals.get() + 1);
+                        }
+                    },
+                ),
+                view()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(output(palette, move || {
+                        format!("Validation.Value = {}", shown(validated.get()))
+                    }))
+                    .child(output(palette, move || {
+                        format!("Refused proposals = {}", refusals.get())
+                    })),
+            ),
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Compact"))),
+                    compact,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter a number")
+                        .range(0.0, 100.0)
+                        .small_change(0.5)
+                        .compact_spin_buttons(),
+                    move |next| compact.set(next),
+                ),
+                output(palette, move || {
                     format!("Compact.Value = {}", shown(compact.get()))
-                })),
+                }),
+            ),
         ))
-        .child(card(
-            palette,
-            "A NumberBox that wraps.",
-            "With IsWrapEnabled stepping past the maximum lands on the minimum and stepping below the minimum lands on the maximum. Here the range is 0 to 10, SmallChange is 1 and LargeChange is 5; both buttons stay enabled at the bounds. Without wrapping the buttons disable at the bound they cannot pass.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Wrap"))),
-                        wrapped,
-                        NumberBoxSettings::new()
-                            .placeholder("0 to 10")
-                            .range(0.0, 10.0)
-                            .small_change(1.0)
-                            .large_change(5.0)
-                            .wrap(true)
-                            .inline_spin_buttons(),
-                        move |next| wrapped.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+        .child(row(
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Wrap"))),
+                    wrapped,
+                    NumberBoxSettings::new()
+                        .placeholder("0 to 10")
+                        .range(0.0, 10.0)
+                        .small_change(1.0)
+                        .large_change(5.0)
+                        .wrap(true)
+                        .inline_spin_buttons(),
+                    move |next| wrapped.set(next),
+                ),
+                output(palette, move || {
                     format!("Wrap.Value = {}", shown(wrapped.get()))
-                })),
-        ))
-        .child(card(
-            palette,
-            "An empty NumberBox.",
-            "Value = NaN is WinUI's missing value: the field is empty and shows PlaceholderText, and both spin buttons are disabled while there is no value. Type 8 and press Enter, or clear the text and commit it, to move between a number and NaN.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Empty"))),
-                        empty,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter a number")
-                            .range(0.0, 100.0)
-                            .inline_spin_buttons(),
-                        move |next| empty.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+                }),
+            ),
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Empty"))),
+                    empty,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter a number")
+                        .range(0.0, 100.0)
+                        .inline_spin_buttons(),
+                    move |next| empty.set(next),
+                ),
+                output(palette, move || {
                     format!("Empty.Value = {}", shown(empty.get()))
-                })),
+                }),
+            ),
         ))
-        .child(card(
-            palette,
-            "A disabled NumberBox.",
-            "A disabled field keeps its value and its text, but takes no focus, no typing, no wheel and no spin step; the buttons and the field use the disabled brushes.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Disabled"))),
-                        disabled,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter a number")
-                            .range(0.0, 100.0)
-                            .inline_spin_buttons()
-                            .disabled(true),
-                        move |next| disabled.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+        .child(row(
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Disabled"))),
+                    disabled,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter a number")
+                        .range(0.0, 100.0)
+                        .inline_spin_buttons()
+                        .disabled(true),
+                    move |next| disabled.set(next),
+                ),
+                output(palette, move || {
                     format!("Disabled.Value = {}", shown(disabled.get()))
-                })),
-        ))
-        .child(card(
-            palette,
-            "A NumberBox with no buttons.",
-            "SpinButtonPlacementMode.Hidden shows neither spin buttons nor an indicator. ArrowUp and ArrowDown step by SmallChange, PageUp and PageDown by LargeChange, and the wheel steps a focused field.",
-            view()
-                .flex_col()
-                .items_start()
-                .gap(px(12.0))
-                .child(framed(
-                    200.0,
-                    fluent_number_box(
-                        Prop::bind(|| Some(SharedString::from("Plain"))),
-                        plain,
-                        NumberBoxSettings::new()
-                            .placeholder("Enter a number")
-                            .range(0.0, 100.0),
-                        move |next| plain.set(next),
-                    ),
-                ))
-                .child(output(palette, move || {
+                }),
+            ),
+            example(
+                260.0,
+                fluent_number_box(
+                    Prop::bind(|| Some(SharedString::from("Plain"))),
+                    plain,
+                    NumberBoxSettings::new()
+                        .placeholder("Enter a number")
+                        .range(0.0, 100.0),
+                    move |next| plain.set(next),
+                ),
+                output(palette, move || {
                     format!("Plain.Value = {}", shown(plain.get()))
-                })),
+                }),
+            ),
         ))
 }
 

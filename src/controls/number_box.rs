@@ -21,7 +21,7 @@ use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue};
 
 use crate::icons::{IconStyle, icon_variant};
-use crate::theme::{FluentTheme, Palette};
+use crate::theme::{FluentTheme, Palette, edge, shade, veil};
 
 /// `NumberBoxMinWidth`.
 const MIN_WIDTH: f32 = 120.0;
@@ -63,6 +63,19 @@ const INLINE_UP_GROUP: &str = "fluent-number-box-inline-up";
 const INLINE_DOWN_GROUP: &str = "fluent-number-box-inline-down";
 const POPUP_UP_GROUP: &str = "fluent-number-box-popup-up";
 const POPUP_DOWN_GROUP: &str = "fluent-number-box-popup-down";
+
+/// The spin buttons' resting fill. WinUI's template leaves the arrows bare
+/// and paints a fill only under the pointer; this control keeps a visible
+/// plate at rest so the two arrows read as a button (a deliberate deviation:
+/// light is black ink at 9 %, dark is white ink at 12 %).
+const SPIN_FILL_REST: AdaptiveColor = edge(shade(23.0 / 255.0), veil(31.0 / 255.0));
+/// The fill under the pointer: light black ink at 15 %, dark white ink at 20 %.
+const SPIN_FILL_HOVER: AdaptiveColor = edge(shade(38.0 / 255.0), veil(51.0 / 255.0));
+/// The fill while pressed: light black ink at 22 %, dark white ink at 28 %.
+const SPIN_FILL_PRESSED: AdaptiveColor = edge(shade(56.0 / 255.0), veil(71.0 / 255.0));
+/// The spin buttons' `BrushTransition` on `ContentPresenter.Background` in
+/// WinUI's `DefaultRepeatButtonStyle` (`NumberBox` uses that style as is).
+const SPIN_FILL_TRANSITION_MS: f32 = 83.0;
 
 /// WinUI `NumberBox.SpinButtonPlacementMode`: where the two spin buttons are
 /// shown.
@@ -958,8 +971,8 @@ fn up_enabled(value: f64, settings: NumberBoxSettings, up: bool) -> bool {
     )
 }
 
-/// One spin button: a transparent hit target over a group-styled underlay,
-/// with the glyph centred inside.
+/// One spin button: a hit target over a filled, group-styled underlay, with
+/// the glyph centred inside.
 fn spin_button(
     p: Palette,
     spec: SpinSpec,
@@ -968,6 +981,8 @@ fn spin_button(
     on_down: Option<Rc<dyn Fn()>>,
     on_up: Option<Rc<dyn Fn()>>,
 ) -> View {
+    let theme = FluentTheme::current();
+    let rest_enabled = enabled.clone();
     let hover_enabled = enabled.clone();
     let active_enabled = enabled.clone();
     let disabled_state = enabled.clone();
@@ -1004,10 +1019,25 @@ fn spin_button(
         })
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
+        .bg(move || {
+            if rest_enabled() {
+                if p.high_contrast {
+                    p.control_fill
+                } else {
+                    SPIN_FILL_REST
+                }
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
         .group_hover_named(spec.group, move |style| {
             style.bg(move || {
                 if hover_enabled() {
-                    p.subtle_fill_hover
+                    if p.high_contrast {
+                        p.subtle_fill_hover
+                    } else {
+                        SPIN_FILL_HOVER
+                    }
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
@@ -1016,12 +1046,27 @@ fn spin_button(
         .group_active_named(spec.group, move |style| {
             style.bg(move || {
                 if active_enabled() {
-                    p.subtle_fill_pressed
+                    if p.high_contrast {
+                        p.subtle_fill_pressed
+                    } else {
+                        SPIN_FILL_PRESSED
+                    }
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
             })
-        });
+        })
+        // The fill fades the way the upstream repeat-button template's
+        // `BrushTransition` does; reduced motion switches it instantly.
+        .transition_colors()
+        .duration(move || {
+            if theme.reduced_motion() {
+                0.0
+            } else {
+                SPIN_FILL_TRANSITION_MS
+            }
+        })
+        .ease_linear();
 
     let mut root = if spec.inline {
         view()

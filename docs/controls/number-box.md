@@ -1,6 +1,6 @@
 # NumberBox
 
-对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下贴在字段下方的两枚 36 DIP 按钮浮层。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，按 WinUI Gallery 的 NumberBox 页复刻八个案例；逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)。
+对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下贴在字段下方的两枚 36 DIP 按钮浮层；步进按钮的常驻底板是本版按反馈加上的刻意偏差（见[已知偏差](#已知偏差)）。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，把 WinUI Gallery NumberBox 页的八个案例排成两列紧凑网格：每个字段只带一行实时输出，不放卡片标题或说明文字；`--probe` 页的十个命名字段留给探针。逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)，步进按钮底色过渡的逐像素采样在 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)。
 
 ## 入口与参数
 
@@ -78,21 +78,25 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 文本 | `ink` | `ink` | `ink` | `ink` | `disabled_text` |
 | 占位符 | `muted` | `muted` | `muted` | `muted` | `disabled_text` |
 | 光标 / 选区 | — | — | 光标 `ink`，选区 `focus` | — | 不显示光标 |
-| 步进按钮底 | 透明 | `subtle_fill_hover` | 透明 | `subtle_fill_pressed` | 透明（不响应） |
+| 步进按钮底 | `SPIN_FILL_REST`（高对比度 `control_fill`） | `SPIN_FILL_HOVER`（高对比度 `subtle_fill_hover`） | 同静止 | `SPIN_FILL_PRESSED`（高对比度 `subtle_fill_pressed`） | 透明（不响应） |
 | 步进按钮字形 | `muted` | `muted` | `muted` | `muted` | `muted` |
+
+`SPIN_FILL_*` 是本控件自己的墨色叠层常量 `edge(shade(α), veil(α))`：浅色为黑、深色为白，静止 / 悬停 / 按下依次为 9 % / 15 % / 22 % 与 12 % / 20 % / 28 %。它们不是字段的 `subtle_fill_*` 令牌，也不对应上游的 `TextControlButtonBackground*`（上游静止与悬停透明，按下才是很浅的 `SubtleFillColorTertiary`）；常驻底板是按评审反馈加的刻意偏差，见[已知偏差](#已知偏差)。高对比度不叠墨色，直接用字段同表的系统色，并由 `ink` 描边把按钮和字段面区分开。
 
 可选性（`#` 为聚焦的字段）：底部 2 DIP 的 `focus` 下划线是字段的聚焦指示；步进按钮是 `focusable=false` 的可点区域，不占 Tab 停点，也不画独立焦点环。禁用时字段不能取得焦点，文本不可编辑。
 
 ## 动画
 
-WinUI 的 `NumberBox.xaml` 与 `NumberBox_themeresources.xaml` 没有 `BrushTransition`、`Storyboard` 或 `ThemeTransition`：视觉状态里的填充、描边厚度、文本颜色都是离散切换，浮层开关也不带进出场动画（`OnNumberBoxGotFocus` / `LostFocus` 只改 `IsOpen`）。本库照此实现，没有动画层、计时器或补间：
+`NumberBox.xaml` 与 `NumberBox_themeresources.xaml` 自身没有 `BrushTransition`、`Storyboard` 或 `ThemeTransition`：字段描边与填充、文本颜色都是离散切换，浮层的开合也只改 `IsOpen`（`OnNumberBoxGotFocus` / `LostFocus`），不带进出场动画。但两块步进按钮都以 `DefaultRepeatButtonStyle` 为基（[`RepeatButton_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/RepeatButton_themeresources.xaml)），该模板在 `ContentPresenter` 上带 `BrushTransition Duration="0:0:0.083"`；上游按钮底色（`TextControlButtonBackground` → `…PointerOver` → `…Pressed`）的切换因此是 83 ms 的线性过渡。本实现在常驻底板上沿用这个时长与线性特征（`transition_colors().duration(...).ease_linear()`，与 Button 的填充过渡同形）：
 
-- 字段聚焦 / 失焦：底边 1 DIP ↔ 2 DIP 与底边颜色、填充色立即切换；文本不变，输入框几何不位移（外壳画在独立 underlay 上）。
-- 步进按钮悬停 / 按下：底色立即变为 `subtle_fill_hover` / `subtle_fill_pressed`，松开立即还原。
-- Compact 浮层：聚焦后立即出现，失焦、点到字段外、切换摆放方式或禁用时立即消失；Escape 不回退浮层（WinUI 只在失焦时关闭），只把草稿文本恢复为当前值。
-- 减少动效（`--reduced-motion`）：以上路径本来就没有补间，因此与常规完全一致。探针在减少动效下重跑了初始几何、焦点顺序、内联按钮与滚轮、紧凑浮层的全部断言（`assert_core`）并通过；只在 light 用例里执行的表达式、校验、回绕、空值、步长、禁用等用例没有在 reduced 下重复。
+| 触发 · 起态 → 终态 | 层与属性、起止值 | 延迟、时长、曲线 | 中断策略 / 减少动效终态 | 上游依据 · 实测（浅色 150 % DPI） |
+| --- | --- | --- | --- | --- |
+| 步进按钮悬停进入 / 离开 | 按钮底板 `background`：`SPIN_FILL_REST` ↔ `SPIN_FILL_HOVER`（高对比度 `control_fill` ↔ `subtle_fill_hover`） | 触发即开始，83 ms，线性 | 中途反向从当前插值折返，不先跳到终态；`--reduced-motion` 时长 0，瞬切；卸载即丢弃 | RepeatButton 模板 `BrushTransition`。逐像素红通道：232 → 依次经 229、227、225、224、222、221、220、218、217、216、215 → 214（首变化 12.8 ms，稳定 98.7 ms）；离开 214 → … → 232（13.3 → 111.0 ms）；中途移开 229 → 232（12.3 ms），未到悬停终值。 |
+| 步进按钮按下 / 松开 | 同上：悬停值 ↔ `SPIN_FILL_PRESSED`（高对比度 `subtle_fill_hover` ↔ `subtle_fill_pressed`） | 触发即开始，83 ms，线性 | 同左；减少动效瞬切 | 同上。按下 214 → … → 197（首变化 25.2 ms，稳定 111.0 ms，含指针消息到达与首帧采样延迟）；松开 197 → … → 214（24.1 → 98.4 ms）。 |
+| 字段聚焦 / 失焦、指针悬停 | 底边 1 ↔ 2 DIP 与颜色，字段填充 `control_fill` ↔ `surface` / `control_fill_hover` | 立即 | 无过渡；减少动效相同 | TextBox 的 `Focused` / `PointerOver` 视觉状态，没有可插值属性。 |
+| Compact 浮层开 / 合 | 显隐（`when(popup_open)`），无透明度、位移或缩放 | 立即 | 无过渡；减少动效相同 | `OnNumberBoxGotFocus` / `LostFocus` 只设 `IsOpen`；模板无 `PopupThemeTransition`。Escape 不回退浮层（WinUI 只在失焦时关闭），只把草稿文本恢复为当前值。 |
 
-因为不存在需要拦截、逆转或缩短的动画，本次没有逐帧采样；状态切换的证据是 UIA 快照和截图（见 [Windows 验证记录](../validation-windows.md)）。
+中间态证据来自 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)：它在前台窗口用 `GetPixel` 连续读取 Inline 上按钮底板内一点的屏幕像素，记录每次变化的时间与值（输出在 `target/probe/number-box/motion/motion-trace.txt`，日志 `target/final/number-box-motion.log`）。`--reduced-motion` 下同一悬停 / 离开只有 232 → 214 与 214 → 232 两次采样跳变，没有中间值；四轮探针在 reduced 下也重跑了 `assert_core` 的几何、焦点顺序、点击、滚轮与浮层断言并通过。采样循环经 Python 读 GDI 像素，间隔约 1–12 ms 且随机器负载波动，所以只把约 83 ms 的持续段、单色线性递变与“中途折返回到静止”作为判据，不把单个毫秒值当精确波形；只测了浅色 150 %，深色与高对比度只验证了稳定终态的配色（探针截图）。除按钮底板的底色外，没有其他动画层、计时器或补间。
 
 ## 交互与键盘
 
@@ -125,6 +129,7 @@ WinUI 的 `NumberBox.xaml` 与 `NumberBox_themeresources.xaml` 没有 `BrushTran
 - Compact 浮层画在宿主窗口内的 `overlay()` 上，而 WinUI 是独立 `Popup`：父元素裁剪时浮层可能被裁掉；贴近窗口边缘时由 NSH 选择换边或夹在安全区内（模板的 `-21` / `-27` 偏移不做逐像素复刻）。浮层背景用 `surface` 实色近似 WinUI 的 Acrylic 背景；阴影用 `theme_shadow(style, 16)`，高对比度下不加阴影。
 - WinUI 的键盘处理里还有 Gamepad A / B 确认与取消；NSH 桌面没有手柄输入通道，本实现没有这两条映射。
 - 与 Slider 相同，NSH 的 UIA `RangeValue` 把 `SmallChange` / `LargeChange` 按范围自动换算（0–100 时报告 5 与 20，0–10 时报告 0.5 与 2），不是本控件的 `small_change` / `large_change`；本控件自身的 `increment` / `decrement` 动作仍按 `small_change`。`SetValue` 的精确语义未在本次探针中作为通过条件。
+- 步进按钮常驻底板：WinUI 的 `NumberBoxSpinButtonStyle` 继承的 `DefaultRepeatButtonStyle` 在静止与悬停时背景透明（`TextControlButtonBackground` 为透明笔刷），只在按下时出现很浅的 `SubtleFillColorTertiary`；本版按评审反馈给内联与浮层两种按钮都画常驻底板，`SPIN_FILL_REST` / `SPIN_FILL_HOVER` / `SPIN_FILL_PRESSED` 是本库的墨色叠层常量（见[状态矩阵](#状态矩阵)），不是 WinUI 令牌。几何、字形、命中与键盘行为不变；底色过渡的 83 ms 线性时长来自上游 RepeatButton 模板。
 - 浮层行高与校验提示等 WinUI 新版追加的可选模板部件（如有）没有包含；本实现对应快照 `144a053` 的 `DefaultNumberBoxStyle`。
 
 ## 验证
@@ -139,7 +144,7 @@ WinUI 的 `NumberBox.xaml` 与 `NumberBox_themeresources.xaml` 没有 `BrushTran
 - 回绕：`wrap` 在两端向上 / 向下、PageUp / PageDown 都跳到另一端；空值：输入后恢复范围，清空后两枚按钮禁用、范围消失；步长：`small_change=0.5` 与 `large_change=25` 分别用于按钮 / 方向键与 PageUp / PageDown；无按钮字段：上下方向键与滚轮可用；被拒绝的字段：提案被拒绝后文本恢复且按钮仍可用；禁用：不取焦点、键入不改变文本和值。
 - Compact：聚焦后浮层出现；点击浮层 `Increase` / `Decrease` 步进且焦点、草稿和浮层都保留；`↑` / `↓` 在浮层内仍然有效；Escape 恢复草稿但浮层不关；点其它字段后浮层关闭并提交；Tab 离开也关闭。
 
-探针默认把浅 / 深 / 高对比度 / 减少动效四种用例的静止、浮层打开与结束截图 / UIA 快照写入 `target/probe/number-box/`，也可用 `--out` 指定目录，`--case light` 只跑一种。
+探针默认把浅 / 深 / 高对比度 / 减少动效四种用例的静止、浮层打开与结束截图 / UIA 快照写入 `target/probe/number-box/`，也可用 `--out` 指定目录，`--case light` 只跑一种。步进按钮底色的过渡由 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py) 在同一窗口上逐像素采样：悬停进入 / 离开、按下 / 松开、中途折返与 `--reduced-motion` 的瞬切；时间序列与判据见[动画](#动画)，原始记录写在 `target/probe/number-box/motion/motion-trace.txt`。
 
 Rust 侧 `cargo test -p fluent-nsh --lib number_box` 覆盖 17 项纯函数：WinUI 默认值、`NaN` 相等规则、边界归一化、夹取、10 位有效数字、普通数字解析、表达式优先级 / 负号 / 括号 / 非法输入 / 除以零 / 溢出、空文本与坏文本的提交、步进夹取、回绕、`Disabled` 不夹取、按钮启用条件与 UIA 范围换算为 `f32`。
 
