@@ -8,6 +8,7 @@
 //! custom secret buffer. See `docs/controls/password-box.md` for the security
 //! boundary and the other known deviations from WinUI.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -125,7 +126,11 @@ impl PasswordBoxSettings {
 /// times the 14 DIP default font size (70 DIP). The field must first be
 /// cleared and typed into again after taking focus: an existing password,
 /// including one written to the signal programmatically, is not revealable
-/// until the user re-enters it. Holding the button or `Alt+F8` shows the
+/// until the user re-enters it. A synchronous write to `password` made from
+/// inside `change` is the caller accepting that edit and keeps an existing
+/// reveal grant. Any other programmatic replacement of a non-empty password
+/// withdraws the grant, cancels an active peek and requires the user to clear
+/// and retype before revealing again. Holding the button or `Alt+F8` shows the
 /// password; releasing, blurring, emptying the field or leaving Peek masks it
 /// again. [`PasswordRevealMode::Hidden`] never reveals it, while
 /// [`PasswordRevealMode::Visible`] shows it as ordinary text.
@@ -209,12 +214,11 @@ pub fn fluent_password_box(
     // Observe the effective (possibly draft) value: a rejected proposal returns
     // to an empty caller-owned password without arming the reveal button.
     effect(move || {
-        let empty = shown().is_empty();
-        reveal_eligible.set(eligibility_after_programmatic(
-            reveal_eligible.get_untracked(),
-            empty,
-        ));
+        if shown().is_empty() {
+            reveal_eligible.set(false);
+        }
     });
+    let reveal_eligibility = RevealEligibility::new(password, reveal_eligible);
 
     // Key bindings in NSH deliver the press, not its release. Alt is a system
     // modifier: poll the physical chord only while it is held, then cancel the
@@ -323,7 +327,7 @@ pub fn fluent_password_box(
                 a11y_revealed.set(false);
                 key_revealed.set(false);
             }
-            (change.get())(next.into());
+            reveal_eligibility.run_writeback(|| (change.get())(next.into()));
             after_render(move || {
                 draft.try_set(None);
             });
@@ -489,11 +493,81 @@ fn eligibility_after_edit(eligible: bool, was_empty: bool, next: &str) -> bool {
     }
 }
 
-/// Programmatic writes never grant eligibility. An empty effective value does
-/// revoke it, so a later programmatic fill still cannot reveal without the user
-/// first typing into the empty editor.
-fn eligibility_after_programmatic(eligible: bool, empty: bool) -> bool {
-    if empty { false } else { eligible }
+/// Compares successive caller-owned password values. A non-empty change is a
+/// controlled writeback only while the `change` callback is running; the same
+/// write from anywhere else is an external replacement and withdraws a grant.
+/// Emptying the value always withdraws it. A replacement can never grant it.
+fn eligibility_after_password_change(
+    eligible: bool,
+    before: &str,
+    after: &str,
+    controlled_writeback: bool,
+) -> bool {
+    if after.is_empty() {
+        false
+    } else if after == before {
+        eligible
+    } else {
+        eligible && controlled_writeback
+    }
+}
+
+/// The reveal grant is deliberately paired with the call stack that owns an
+/// edit: the caller's `change` handler may write the accepted result (even a
+/// normalized one) to `password`, but a timer, another handler or a parent
+/// update cannot silently inherit a grant for a different replacement value.
+#[derive(Clone)]
+struct RevealEligibility {
+    eligible: Signal<bool>,
+    last_password: Stored<String>,
+    writeback_active: Rc<Cell<bool>>,
+}
+
+impl RevealEligibility {
+    fn new(password: Signal<String>, eligible: Signal<bool>) -> Self {
+        let state = Self {
+            eligible,
+            last_password: stored(password.get_untracked()),
+            writeback_active: Rc::new(Cell::new(false)),
+        };
+        let watched = state.clone();
+        effect(move || {
+            let current = password.get();
+            let previous = watched.last_password.replace(current.clone());
+            if current == previous {
+                return;
+            }
+            watched.eligible.set(eligibility_after_password_change(
+                watched.eligible.get_untracked(),
+                &previous,
+                &current,
+                watched.writeback_active.get(),
+            ));
+        });
+        state
+    }
+
+    /// Marks exactly the synchronous execution of the caller's `change`
+    /// handler as a controlled writeback. The guard restores the flag on
+    /// unwind as well, so a panic cannot leave later external writes trusted.
+    fn run_writeback<R>(&self, change: impl FnOnce() -> R) -> R {
+        let _window = WritebackWindow {
+            active: self.writeback_active.clone(),
+            previous: self.writeback_active.replace(true),
+        };
+        change()
+    }
+}
+
+struct WritebackWindow {
+    active: Rc<Cell<bool>>,
+    previous: bool,
+}
+
+impl Drop for WritebackWindow {
+    fn drop(&mut self) {
+        self.active.set(self.previous);
+    }
 }
 
 /// Only Peek uses the secondary plaintext input. Hidden stays masked and
@@ -617,6 +691,7 @@ fn shortcut_keys_held() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_core::element::Runtime;
 
     #[test]
     fn zero_max_length_is_unlimited_and_positive_limits_pass_through() {
@@ -680,13 +755,101 @@ mod tests {
     }
 
     #[test]
-    fn programmatic_writes_never_grant_reveal_eligibility() {
-        // A host fill, whether before focus or after, cannot arm the button.
-        assert!(!eligibility_after_programmatic(false, false));
-        assert!(eligibility_after_programmatic(true, false));
-        // A host clear does disarm an existing user entry.
-        assert!(!eligibility_after_programmatic(true, true));
-        assert!(!eligibility_after_programmatic(false, true));
+    fn only_a_controlled_nonempty_change_preserves_reveal_eligibility() {
+        // Accepting an edit may even normalize its text before writing it back.
+        assert!(eligibility_after_password_change(true, "abc", "ABC", true));
+        // The writeback only preserves; a grant needs the qualifying edit first.
+        assert!(!eligibility_after_password_change(false, "", "ABC", true));
+        assert!(!eligibility_after_password_change(
+            false,
+            "abc",
+            "replacement",
+            true
+        ));
+        // Writes outside the change callback are replacements, never new grants.
+        assert!(!eligibility_after_password_change(
+            true,
+            "abc",
+            "replacement",
+            false
+        ));
+        assert!(!eligibility_after_password_change(false, "", "seed", false));
+        // Clearing revokes a grant even when the caller clears from change.
+        assert!(!eligibility_after_password_change(true, "abc", "", true));
+        assert!(!eligibility_after_password_change(false, "", "", true));
+        // An unchanged effective value never withdraws an existing grant.
+        assert!(eligibility_after_password_change(true, "abc", "abc", false));
+        assert!(!eligibility_after_password_change(
+            false, "abc", "abc", true
+        ));
+    }
+
+    #[test]
+    fn controlled_writeback_keeps_the_grant_but_external_replacement_revokes_it() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let password = signal(String::new());
+        let eligible = signal(false);
+        let state = RevealEligibility::new(password, eligible);
+        let edit = |was_empty, next: &str| {
+            eligible.set(eligibility_after_edit(eligible.get(), was_empty, next));
+        };
+
+        // Programmatic seeds never grant eligibility.
+        password.set("seeded".into());
+        assert!(!eligible.get());
+        edit(false, "seeded and edited");
+        state.run_writeback(|| password.set("SEEDED AND EDITED".into()));
+        assert!(!eligible.get());
+
+        // Typing into an empty field grants it. A synchronous controlled
+        // writeback keeps it even when the caller transforms the proposal.
+        password.set(String::new());
+        edit(true, "abc");
+        state.run_writeback(|| password.set("ABC".into()));
+        assert!(eligible.get());
+        assert_eq!(password.get_untracked(), "ABC");
+        edit(false, "ABCd");
+        state.run_writeback(|| password.set("ABCd".into()));
+        assert!(eligible.get());
+
+        // Replacing an eligible password from outside that callback withdraws
+        // the grant immediately. The reveal button and any active peek depend
+        // on this grant, so the replacement cannot be shown by the old reveal.
+        password.set("replacement".into());
+        assert!(!eligible.get());
+        assert!(!reveal_available(
+            PasswordRevealMode::Peek,
+            true,
+            true,
+            false,
+            !password.get_untracked().is_empty(),
+            eligible.get(),
+        ));
+        assert!(!reveal_shows_plaintext(
+            PasswordRevealMode::Peek,
+            false,
+            true,
+            true,
+            true,
+        ));
+
+        // The user must clear and enter a new value before revealing again.
+        edit(false, "");
+        assert!(!eligible.get());
+        password.set("fresh".into());
+        assert!(!eligible.get());
+        edit(true, "fresh");
+        state.run_writeback(|| password.set("fresh".into()));
+        assert!(eligible.get());
+        assert!(reveal_available(
+            PasswordRevealMode::Peek,
+            true,
+            true,
+            false,
+            !password.get_untracked().is_empty(),
+            eligible.get(),
+        ));
     }
 
     #[test]

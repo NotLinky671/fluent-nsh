@@ -331,11 +331,12 @@ fn probe_page(palette: Palette) -> View {
                 .child(action("Rename placeholder", move || {
                     limited_placeholder.set(SharedString::from("Enter new passcode"))
                 }))
-                // This probe aid lets the native smoke test write the
-                // bound signal after focus has returned to the editor.
+                // This probe aid lets the native smoke test write the bound
+                // signal after it has re-entered the editor and armed reveal
+                // (or returned focus before checking a programmatic write).
                 .child(action("Deferred set reactive", move || {
                     let _task = spawn(async move {
-                        timer_until(nsh_core::time::now() + std::time::Duration::from_millis(1500)).await;
+                        timer_until(nsh_core::time::now() + std::time::Duration::from_millis(5000)).await;
                         reactive.set("Programmatic".to_owned());
                     });
                 }))

@@ -625,11 +625,28 @@ def check_extended(probe):
     calls = read_counter(probe, 'reactive calls = ')
     assert calls == 4
 
+    # Re-enter and arm the field before a deferred external replacement fires.
+    # Turning on the persistent preview first makes this cover both an eligible
+    # field and an active plaintext overlay when the bound password changes.
+    # The timer must not go through change; the focused field still keeps its
+    # text and mask, but withdraws both reveal eligibility and the preview.
+    probe.automation.request('invoke Deferred set reactive')
+    calls = arm_reactive(probe, 'u')
+    probe.automation.request('invoke Show password')
+    wait_held(probe, 'Reactive', 'u', 'reactive replacement preview')
+    assert masked(node(probe, 'Reactive'))
+    wait_reactive(probe, calls, 12)  # "Programmatic": written with no change call.
+    wait_focus(probe, 'Reactive')
+    assert masked(node(probe, 'Reactive')), 'programmatic replacement must stay masked'
+    assert_no_reveal(probe, 'Reactive')
+    assert read_counter(probe, 'reactive calls = ') == calls, (
+        'programmatic replacement must not call change')
+
     # Reactive width: WinUI requires strictly more than five 14-DIP ems.
     # Action buttons take focus, so each case explicitly refocuses and enters
     # a fresh password before checking eligibility and geometry together.
     click_node(probe, 'Narrow', BUTTON)
-    wait_reactive(probe, calls, 4, width=64)
+    wait_reactive(probe, calls, 12, width=64)
     eventually(lambda: node(probe, 'Reactive')['bounds'][2] < 70 * probe.scale,
                'Narrow did not resize Reactive')
     calls = arm_reactive(probe, 'u')
