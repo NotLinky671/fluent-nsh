@@ -14,7 +14,10 @@
 
 use std::rc::Rc;
 
-use super::text_field::{FIELD_HEIGHT, FIELD_RADIUS, text_field};
+use super::text_field::{
+    BUTTON_COLUMN, FIELD_HEIGHT, FIELD_RADIUS, HelperButton, button, fluent_glyph as helper_glyph,
+    text_field,
+};
 use nsh_core::element::after_render;
 use nsh_core::element::{AnyElement, input, text as text_label};
 use nsh_core::keymap::When;
@@ -554,6 +557,9 @@ pub fn fluent_number_box(
     };
     let right_inset = move || match settings.spin_button_placement.get() {
         NumberBoxSpinButtonPlacement::Hidden => TEXT_INSET,
+        NumberBoxSpinButtonPlacement::Compact if popup_open.get() => {
+            TEXT_INSET + POPUP_SPIN + 2.0 * (POPUP_PADDING + 1.0)
+        }
         NumberBoxSpinButtonPlacement::Compact => TEXT_INSET + COMPACT_INSET,
         NumberBoxSpinButtonPlacement::Inline => INLINE_INSET,
     };
@@ -724,9 +730,30 @@ pub fn fluent_number_box(
         },
     );
 
-    let field = text_field(p, input, focused, settings.disabled, right_inset(), || {
-        false
-    })
+    let show_clear =
+        move || focused.get() && !settings.disabled.get() && !display_text().is_empty();
+    let clear = when(show_clear, move || {
+        button(
+            p,
+            helper_glyph("dismiss"),
+            "Clear text".into(),
+            settings.disabled,
+            Rc::new(move || {
+                draft.set(Some(String::new()));
+                after_answer(move || anchor.focus());
+            }),
+            right_inset(),
+            HelperButton::Clear,
+        )
+    });
+    let field = text_field(
+        p,
+        input,
+        focused,
+        settings.disabled,
+        move || right_inset() + if show_clear() { BUTTON_COLUMN } else { 0.0 },
+        || false,
+    )
     .element_ref(&field_anchor)
     .min_w(px(MIN_WIDTH))
     .role(AccessibilityRole::Spinbutton)
@@ -763,6 +790,7 @@ pub fn fluent_number_box(
     // The text field is the single tab stop; the Spinner role on this
     // wrapper would otherwise be a second, chrome-less focus stop.
     .focusable(false)
+    .child(clear)
     .child(compact_indicator)
     .child(inline_buttons);
 
@@ -845,7 +873,10 @@ pub fn fluent_number_box(
                 .anchor(&field_anchor)
                 .placement(Placement::Bottom)
                 .align(Align::End)
-                .offset(px(0.0))
+                .offset(px(-(FIELD_HEIGHT / 2.0
+                    + POPUP_PADDING
+                    + POPUP_SPIN
+                    + POPUP_GAP / 2.0)))
                 .margin(px(8.0))
                 .on_press_outside(move |_: &Point<Points>| {
                     popup_pressed.set(false);

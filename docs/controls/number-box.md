@@ -1,8 +1,10 @@
 # NumberBox
 
-对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下贴在字段下方的两枚 36 DIP 按钮浮层；字段静止时的描边按 `TextControlElevationBorderBrush` 在底部 2 DIP 由软端渐深到强端；步进按钮静止透明、无描边、只显示箭头，仅在指针悬停或按下时显示很浅的 `subtle_fill_*` 填充，与官方一致。步进与指示字形优先画 `SymbolThemeFontFamily` 在本机的解析结果——Segoe Fluent Icons 的 `E70E` / `E70D` / `EC8F` 字符（本机 WinUI Gallery 实测同尺寸）；系统没有这个字族或其中缺字（如 Windows 10）以及非 Windows 上，退回内置 Fluent System Icons 的同义图标。是否可用由 Windows 的 DirectWrite 逐字符查询一次并缓存，不按系统版本猜。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，把 WinUI Gallery NumberBox 页的八个案例排成两列紧凑网格：每个字段只带一行实时输出，不放卡片标题或说明文字；`--probe` 页的十个命名字段留给探针。逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)，步进按钮底色过渡的逐像素采样在 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)。
+对应 WinUI 的 `NumberBox`（[`NumberBox.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox.xaml) 的 `DefaultNumberBoxStyle` 与 [`NumberBox_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/NumberBox/NumberBox_themeresources.xaml)，上游快照 `144a053ce9cff0862b425a468cf5621a22bc598c`）。外观按官方模板复刻：32 DIP 的字段、4 DIP 圆角、10 / 6 DIP 的文本内边距、72 DIP 的内联按钮列，以及 Compact 模式下覆盖字段右端的两枚 36 DIP 按钮浮层；字段静止时的描边按 `TextControlElevationBorderBrush` 在底部 2 DIP 由软端渐深到强端；步进按钮静止透明、无描边、只显示箭头，仅在指针悬停或按下时显示很浅的 `subtle_fill_*` 填充，与官方一致。步进与指示字形优先画 `SymbolThemeFontFamily` 在本机的解析结果——Segoe Fluent Icons 的 `E70E` / `E70D` / `EC8F` 字符（本机 WinUI Gallery 实测同尺寸）；系统没有这个字族或其中缺字（如 Windows 10）以及非 Windows 上，退回内置 Fluent System Icons 的同义图标。是否可用由 Windows 的 DirectWrite 逐字符查询一次并缓存，不按系统版本猜。本实现保留 `Minimum` / `Maximum` / `SmallChange` / `LargeChange` / `SpinButtonPlacementMode` / `IsWrapEnabled` / `AcceptsExpression` / `ValidationMode` 结构；文本域直接用 NSH 的单行 `input()`，配色与外壳由本库绘制。独立样张在 [`showcase/src/bin/number_box.rs`](../../showcase/src/bin/number_box.rs)，把 WinUI Gallery NumberBox 页的八个案例排成两列紧凑网格：每个字段只带一行实时输出，不放卡片标题或说明文字；`--probe` 页的十个命名字段留给探针。逐项证据见 [Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/number_box.rs`](../../src/controls/number_box.rs)，回归在 [`scripts/windows/smoke_number_box.py`](../../scripts/windows/smoke_number_box.py)，步进按钮底色过渡的逐像素采样在 [`smoke_number_box_motion.py`](../../scripts/windows/smoke_number_box_motion.py)。
 
 输入框与 AutoSuggestBox 共用 [`text_field`](../../src/controls/text_field.rs)。新增单行 Box 时，传入已绑定行为的原生编辑器、焦点和禁用状态、右侧按钮预留宽度以及是否与下方浮层连体。共享层负责字段尺寸、文字、填充与描边；最小宽度、辅助按钮、无障碍语义和弹层由调用方设置。NumberBox 的 Compact 浮层不与字段连体。
+
+聚焦且非空时显示与 AutoSuggestBox 共用的清空按钮，随按钮显隐调整文本右侧留白。点击后保留编辑焦点，清空的是草稿；按 Enter 或失焦时按原有规则提交 `NaN`。
 
 ## 入口与参数
 
@@ -33,7 +35,7 @@ fluent_number_box(
 | `placeholder` | `impl Into<Prop<SharedString>>` | `""` | `PlaceholderText`。没有值或文本为空时显示；禁用时用禁用色。 |
 | `small_change` | `impl Into<Prop<f64>>` | `1.0` | `SmallChange`：两枚按钮、上下方向键、滚轮与辅助技术步进使用的量；`NaN` 步进被忽略。 |
 | `large_change` | `impl Into<Prop<f64>>` | `10.0` | `LargeChange`：`PageUp` / `PageDown` 使用的量。 |
-| `spin_button_placement` | `impl Into<Prop<NumberBoxSpinButtonPlacement>>` | `Hidden` | `SpinButtonPlacementMode`。`Hidden` 无按钮、`Compact` 聚焦时在字段下方弹出按钮、`Inline` 常驻右侧。 |
+| `spin_button_placement` | `impl Into<Prop<NumberBoxSpinButtonPlacement>>` | `Hidden` | `SpinButtonPlacementMode`。`Hidden` 无按钮、`Compact` 聚焦时在字段右端居中弹出按钮、`Inline` 常驻右侧。 |
 | `inline_spin_buttons` / `compact_spin_buttons` | — | — | 设置对应摆放方式的快捷写法。 |
 | `wrap` | `impl Into<Prop<bool>>` | `false` | `IsWrapEnabled`：步进越过边界时跳到另一端。 |
 | `accepts_expression` | `impl Into<Prop<bool>>` | `false` | `AcceptsExpression`：提交时把文本当作算式求值（见[交互与键盘](#交互与键盘)）。 |
@@ -65,7 +67,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 内联按钮字形 | Segoe Fluent Icons `E70E` / `E70D`（`Content` 的 `SymbolThemeFontFamily` 字符），14 DIP；字族缺失或缺字（含非 Windows）时用 Fluent System Icons `chevron_up` / `chevron_down` 的 16 px 版缩到同尺寸（150% 下墨迹 13 × 8 px），最后退回箭头字符 | 模板 `UpSpinButton` / `DownSpinButton` 的 `Content`。Windows 直接绘制该字符；本机 WinUI Gallery 3.0.4.0 在 150% DPI 下的内联箭头墨迹为 15 × 8 px，与本实现一致。 |
 | Compact 指示 | Segoe Fluent Icons `EC8F`（上下双箭头的菱形），12 DIP；右距 8 DIP，字段内垂直居中；始终显示（包括未聚焦） | `NumberBoxPopupIndicatorMargin="0,0,8,0"` 与内层 TextBox 模板的 `PopupIndicator`（`Content="&#xEC8F;"`、`FontSize=12`、`SymbolThemeFontFamily`）；字族缺失或缺字（含非 Windows）时用 Fluent System Icons `chevron_up_down` 缩到 12 DIP（150% 下墨迹 9–10 × 14 px），最后退回 `↕`。它不进无障碍树、不接收指针。 |
 | Compact 浮层内容 | 两枚 36 × 36 DIP 按钮纵向排列，间隔 4 DIP；浮层内边距 6 DIP、圆角 8 DIP、1 DIP 外框；按钮无描边 | `PopupContentRoot` 的 `Padding="6"` 与 `BorderThickness="1"`，`PopupUpSpinButton` / `PopupDownSpinButton` 为 36×36、`Margin="0,0,0,4"`，`OverlayCornerRadius`。 |
-| 浮层位置 | 锚定字段下方右侧，安全边距 8 DIP | 由 NSH `overlay()` 实现；模板用 `UpDownPopup` 的 `VerticalOffset=-27` / `HorizontalOffset=-21`（相对按钮列原点），两种坐标算法不逐像素相同。 |
+| 浮层位置 | 覆盖字段右端，按钮间隙靠近字段水平中线，安全边距 8 DIP | 由 NSH `overlay()` 实现；模板用 `UpDownPopup` 的 `VerticalOffset=-27` / `HorizontalOffset=-21`（相对按钮列原点），两种坐标算法不逐像素相同。 |
 | 浮层阴影 | 海拔 Z = 16，主题 flyout 阴影配方 | `NumberBoxPopupShadowDepth=16` 与 `ApplyElevationEffect`；对应本库 `theme_shadow(style, 16)`。 |
 | 浮层配色 | 背景 `surface`，描边 `flyout_edge()` | `NumberBoxPopupBackground`（Acrylic 材质的实色回退）与 `NumberBoxPopupBorderBrush` / `SurfaceStrokeColorFlyoutBrush`。 |
 | 浮层字号 / 字形 | 16 DIP，Segoe Fluent Icons `E70E` / `E70D`（字族缺失或缺字同上回退，150% 下墨迹 14 × 8 px） | `NumberBoxPopupSpinButtonStyle` 的 `FontSize=16` 与模板的 `Content`。 |
@@ -145,7 +147,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 
 [`smoke_number_box.py`](../../scripts/windows/smoke_number_box.py) 在真实窗口里覆盖（`--probe` 页有十个命名字段）：
 
-- 几何：400 × 32 DIP 的字段（±2 px）；内联按钮 32 × 24 DIP、上边距 4、间隔 4、右距 4，且只出现在 Inline 字段；Compact 指示不单独成节点；浮层两枚按钮 36 × 36 DIP，纵向间隔 4 DIP，在字段下方、右边缘与字段右侧对齐（±12 DIP 容差内）。
+- 几何：400 × 32 DIP 的字段（±2 px）；内联按钮 32 × 24 DIP、上边距 4、间隔 4、右距 4，且只出现在 Inline 字段；Compact 指示不单独成节点；浮层两枚按钮 36 × 36 DIP，纵向间隔 4 DIP，跨字段中线、右边缘与字段右侧对齐（±12 DIP 容差内）。
 - 状态：各字段的 UIA `Spinner` 值 / 范围（含空值没有范围、禁用 `IsEnabled=false`）、编辑框文本与标题读取值、步进按钮在两端与空值 / 禁用时的启用状态；浅色、深色、高对比度预览、减少动效四种外观全部重跑核心交互。
 - 描边：按 UIA 字段框读取静止、聚焦及失焦后的截图。按 DPI 检查底边强色行数，两端必须连续并沿圆角向内收短；在渐变态另检查角部不得比底边端点更深，防止重复叠色。150% 浅色官方截图有两行静止强灰和三行聚焦蓝。高对比度预览不使用静止渐变，探针覆盖聚焦轮廓。
 - 字形像素：150% DPI 的静止截图按 45 级亮度差取墨迹。每个 Inline 字段的两枚箭头为 15 × 8 px（浅色 / 减少动效）或 17 × 9 px（深色 / 高对比度），要求落在 9.4–12.2 × 4.6–6.8 DIP 的带宽内；逐行宽度（上按钮向下变宽 = 朝上，下按钮向下收窄 = 朝下）、上 / 下纵向镜像与按钮内居中（±2 px）同时断言。Compact 指示为 14 × 18 px、上下两个 V 形由 2–4 行空白隔开，中心距字段右缘 14 DIP（±2 px）且垂直居中。浮层按钮从屏幕合成截图 `capture(composed=True)` 读取（首次绘制前每 50 ms 重试，最多 2 s）：18 × 10 px（浅 / 深 / 减少动效）或 18 × 11 px（高对比度），同样检查朝向与镜像。若 `%WINDIR%\Fonts\SegoeIcons.ttf` 不存在，探针改用内置回退的墨迹带（内联 7.7–9.6 × 4.6–6.8 DIP、指示 5.0–7.8 × 8.0–11.0 DIP、浮层 8.0–11.0 × 4.3–7.5 DIP），与 `symbol_glyph` 是否走字体的依据一致。
@@ -209,7 +211,7 @@ fluent_number_box(
     },
 );
 
-// Compact：聚焦时在字段下方弹出按钮；每次 0.5。
+// Compact：聚焦时在字段右端居中弹出按钮；每次 0.5。
 let compact = signal(25.0);
 fluent_number_box(
     Some(SharedString::from("Compact")),

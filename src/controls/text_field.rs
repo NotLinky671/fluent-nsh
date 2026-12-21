@@ -1,10 +1,13 @@
 //! Shared single-line Box visuals. Callers own the editor's behavior, trailing
 //! buttons, accessibility semantics and popup anchor. `joined` flattens the
 //! lower corners while a suggestion list touches the field.
+use crate::icons::{IconStyle, icon_variant};
 use crate::theme::Palette;
 use nsh_core::canvas::{CanvasGradient, FillRule};
 use nsh_core::element::{CanvasView, Input, Painter, canvas};
+use nsh_core::element::{ImageSrc, text as text_label};
 use nsh_core::prelude::*;
+use std::rc::Rc;
 
 /// `TextControlThemeMinHeight`: the field's height.
 pub(super) const FIELD_HEIGHT: f32 = 32.0;
@@ -27,14 +30,14 @@ pub(super) fn text_field(
     input: Input,
     focused: Signal<bool>,
     disabled: Prop<bool>,
-    right_inset: f32,
+    right_inset: impl Fn() -> f32 + 'static,
     joined: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let input = input
         .h_full()
         .w_full()
         .pl(px(TEXT_LEFT_INSET))
-        .pr(px(right_inset))
+        .pr(move || px(right_inset()))
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
         .text_size(px(14.0))
@@ -190,4 +193,98 @@ fn field_outline(
     .pointer_events(PointerEvents::None)
     .accessibility_elements_hidden(true)
     .on_layout(move |bounds: &Bounds<Points>| extent.set(bounds.size))
+}
+
+pub(super) const BUTTON_COLUMN: f32 = 32.0;
+const HELPER_BUTTON_GROUP: &str = "text-field-helper-button";
+const GLYPH_SIZE: f32 = 12.0;
+pub(super) enum HelperButton {
+    Clear,
+    Query,
+}
+
+pub(super) fn button(
+    p: Palette,
+    icon: Option<ImageSrc>,
+    label: SharedString,
+    disabled: Prop<bool>,
+    on_press: Rc<dyn Fn()>,
+    right: f32,
+    kind: HelperButton,
+) -> impl IntoElement {
+    let (height, inset_x, inset_y) = match kind {
+        HelperButton::Clear => (FIELD_HEIGHT, 0.0, 4.0), // AutoSuggestBoxDeleteButtonMargin
+        HelperButton::Query => (28.0, 1.0, 3.0),         // AutoSuggestBoxInnerButtonMargin
+    };
+    view()
+        .absolute()
+        .right(px(right))
+        .top(px((FIELD_HEIGHT - height) / 2.0))
+        .w(px(BUTTON_COLUMN))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_center()
+        .group_named(HELPER_BUTTON_GROUP)
+        .focusable(false)
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .disabled(disabled)
+        .disabled_style(|style| style.opacity(0.4))
+        .child(
+            view()
+                .absolute()
+                .left(px(inset_x))
+                .right(px(inset_x))
+                .top(px(inset_y))
+                .bottom(px(inset_y))
+                .rounded(px(FIELD_RADIUS))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .group_hover_named(HELPER_BUTTON_GROUP, move |style| {
+                    style.bg(move || {
+                        if disabled.get() {
+                            AdaptiveColor::TRANSPARENT
+                        } else {
+                            p.subtle_fill_hover
+                        }
+                    })
+                })
+                .group_active_named(HELPER_BUTTON_GROUP, move |style| {
+                    style.bg(move || {
+                        if disabled.get() {
+                            AdaptiveColor::TRANSPARENT
+                        } else {
+                            p.subtle_fill_pressed
+                        }
+                    })
+                }),
+        )
+        .on_press(move || {
+            if !disabled.get_untracked() {
+                on_press();
+            }
+        })
+        .child(match icon {
+            Some(icon) => svg(icon)
+                .size(px(GLYPH_SIZE))
+                .text_color(move || {
+                    if disabled.get() {
+                        p.disabled_text
+                    } else {
+                        p.muted
+                    }
+                })
+                .into_element(),
+            None => text_label("×")
+                .text_size(px(14.0))
+                .text_color(p.muted)
+                .into_element(),
+        })
+}
+
+pub(super) fn fluent_glyph(name: &str) -> Option<ImageSrc> {
+    icon_variant(name, GLYPH_SIZE as u16, IconStyle::Regular, None)
+        .and_then(|variant| variant.svg_markup().ok())
+        .map(|markup| ImageSrc::svg_markup(&markup))
 }

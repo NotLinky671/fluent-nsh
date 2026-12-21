@@ -886,7 +886,7 @@ def assert_disabled(probe):
 def assert_core(probe, case):
     """Everything that must hold in every appearance."""
     assert_inline_and_wheel(probe, case)
-    # Compact: focusing opens the flyout under the field's right edge.
+    # Compact: the flyout straddles the right end of the focused field.
     focus_field(probe, 'Compact')
     wait_popup(probe, 2, 'Compact: flyout buttons did not appear on focus')
     nodes = tree(probe)
@@ -902,13 +902,10 @@ def assert_core(probe, case):
         assert button['enabled'], f'Compact: {label} is disabled'
         assert abs(w - 36 * probe.scale) <= TOLERANCE, f'Compact: {label} width {w}'
         assert abs(h - 36 * probe.scale) <= TOLERANCE, f'Compact: {label} height {h}'
-        # Below the field, beside its right edge. The pair is stacked, so
-        # only the top button sits within the 6 DIP gap under the box.
-        assert y >= fy + fh, f'Compact: {label} must sit below the field'
         assert x + w <= fx + fw + TOLERANCE and x + w >= fx + fw - 12 * probe.scale, \
             f'Compact: {label} is not beside the right edge'
-    top = min(button['bounds'][1] for button in popup.values())
-    assert top - (fy + fh) <= 10 * probe.scale, 'Compact: the flyout is far below the field'
+    mid = (popup['Increase']['bounds'][1] + popup['Decrease']['bounds'][1] + h) / 2
+    assert abs(mid - (fy + fh / 2)) <= 4 * probe.scale, (mid, fy, fh)
     assert abs((popup['Decrease']['bounds'][1] - (popup['Increase']['bounds'][1]
                                                   + popup['Increase']['bounds'][3]))
                - 4 * probe.scale) <= TOLERANCE, 'Compact: flyout buttons need a 4 DIP gap'
@@ -942,10 +939,16 @@ def assert_core(probe, case):
     wait_edit(probe, 'Compact', '50')
     wait_readout(probe, 'Compact', '50', 4)
     wait_popup(probe, 2, 'Compact: Escape should not close the flyout')
+    clear = node_from(tree(probe), 'Clear text', BUTTON)
+    click_button(probe, clear)
+    wait_edit(probe, 'Compact', '')
+    wait_focus(probe, 'Compact')
+    key(probe.hwnd, ENTER)
+    wait_readout(probe, 'Compact', 'NaN', 5)
     click_field(probe, 'Wrap')
     wait_focus(probe, 'Wrap')
     wait_popup(probe, 0, 'Compact: pressing outside did not close the flyout')
-    wait_readout(probe, 'Compact', '50', 4)
+    wait_readout(probe, 'Compact', 'NaN', 5)
 
 
 def one_case(case, out):
