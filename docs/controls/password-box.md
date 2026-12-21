@@ -1,0 +1,99 @@
+# PasswordBox
+
+对应 WinUI 3 的 `PasswordBox`（上游模板快照 `144a053`）：默认遮住密码，聚焦且非空时在字段右端提供按住显示按钮，并支持始终隐藏与始终可见。字段复用本库的[共享单行输入外壳](../../src/controls/text_field.rs)，外观和交互按 PasswordBox 模板实现；源码在 [`src/controls/password_box.rs`](../../src/controls/password_box.rs)，独立样张在 [`showcase/src/bin/password_box.rs`](../../showcase/src/bin/password_box.rs)，Windows 原生探针在 [`scripts/windows/smoke_password_box.py`](../../scripts/windows/smoke_password_box.py)。
+
+## 入口与参数
+
+### `fluent_password_box`
+
+```rust
+fluent_password_box(
+    header: impl Into<Prop<Option<SharedString>>>,
+    password: Signal<String>,
+    settings: PasswordBoxSettings,
+    change: impl Fn(SharedString) + 'static,
+) -> View
+```
+
+`header` 是字段上方的标题，也作为输入框的无障碍名称；`None` 或空串不画标题，此时名称退回占位符。`password` 是调用方持有的当前值。`change` 在用户编辑后收到下一次文本；只有调用方把它写回 `password`，这次编辑才会保留。
+
+这是受控输入：一次被接受的编辑先更新本帧的草稿，并在渲染结束后等调用方写回；如果调用方不写回（或只写回一部分），下一帧重新以 `password` 为准。拒绝写回的调用方仍会为每次用户编辑收到 `change`，界面随后恢复旧值。程序化修改 `password` 会立即更新原生编辑器和遮罩状态，不调用 `change`。`change` 接收 `SharedString`，本实现不把它视为安全擦除或机密容器。
+
+字段横向铺满父容器，最小宽度 64 DIP。需要固定宽度时在外部加定宽视图：
+
+```rust
+view().w(px(300.0)).child(fluent_password_box(
+    Prop::bind(|| Some(SharedString::from("Password"))),
+    password,
+    PasswordBoxSettings::new(),
+    move |next| password.set(next.to_string()),
+))
+```
+
+标题可以绑定信号，切换为 `None` 或空串会隐藏标题并改变无障碍名称，不需要重建控件。
+
+### `PasswordBoxSettings`
+
+| 方法 | 类型 | 默认 | WinUI 属性与语义 |
+| --- | --- | --- | --- |
+| `placeholder` | `impl Into<Prop<SharedString>>` | `""` | `PlaceholderText`。值为空时显示；没有标题时也用作无障碍名称。 |
+| `reveal_mode` | `impl Into<Prop<PasswordRevealMode>>` | `Peek` | `PasswordRevealMode`：`Peek` 显示按住揭示按钮，`Hidden` 始终遮蔽且不要按钮，`Visible` 始终以普通文本显示且不要按钮。 |
+| `max_length` | `impl Into<Prop<u32>>` | `0` | `MaxLength`。零表示不限制，传入原生编辑器的无限值；正数限制 Unicode 标量值（Rust `char`）数量，NSH 不会在一个用户感知字符簇中间截断。 |
+| `disabled` | `impl Into<Prop<bool>>` | `false` | `IsEnabled=false`：不取焦点、不接受编辑，也不显示或响应揭示；值和标题切换为禁用配色。 |
+
+每个 `Prop` 都可以在运行时随信号变化。`PasswordRevealMode` 是 `Clone + Copy + Debug + Default + PartialEq + Eq` 的公开枚举。切换模式、禁用、清空值或失去焦点时，凡不再成立的揭示都会立即撤销；例如按住按钮时值被清空，按钮消失，稍后的松键不会把旧状态带回来。
+
+## 外观与布局
+
+| 项 | 值 | 说明 |
+| --- | --- | --- |
+| 最小宽度 / 默认宽度 | 64 DIP / 填满父容器 | 与共享字段的 `NumberBoxMinWidth` 下限一致。 |
+| 字段 | 高 32 DIP、圆角 4 DIP、1 DIP 描边 | 使用共享 `text_field` 外壳、主题配色与 2 DIP 聚焦底边。 |
+| 标题 | 14 DIP、行高 20 DIP、下间距 8 DIP | 未禁用用 `ink`，禁用用 `disabled_text`。 |
+| 文本 | 14 DIP 常规，左内边距 10 DIP；右内边距 6 DIP，显示揭示列时留 36 DIP | 字段有无投射到布局的揭示列由可用性决定；按钮列 30 DIP。 |
+| 揭示命中区 | 30 × 32 DIP，贴字段右侧，不进入 Tab 顺序 | 与输入区并列，不抢走原生编辑器的焦点、插入点或选区。 |
+| 揭示底板 | 26 × 24 DIP，左 0、上 4、右 4、下 4，圆角 4 DIP | 按模板 `Margin="0,4,4,4"` 从 30 DIP 列中扣除右、下留白。 |
+| 揭示图标 | 12 DIP，`fluent_glyph("eye")`，缺失时用内置 12 px SVG 眼睛 | 常态 `muted`，按住时 `ink_tertiary`；图标和底板不接收指针，也不单独进入无障碍树。 |
+| 揭示宽度门槛 | 字段自身宽度严格大于 `5em`；默认 14 DIP 字号即严格大于 70 DIP | 70 DIP 不显示，71 DIP 显示；事件缩放与 DPI 不影响 DIP 判定。 |
+
+字段的文字与占位符处于同一个原生输入节点；遮蔽由 NSH 输入框的受保护呈现状态负责，而不是把密码替换成 `•` 字符串。可见时显示原文本，遮蔽时原生编辑器只暴露受保护状态，不向无障碍树暴露密码字符。样张和探针只记录长度与回调次数，不打印密码。
+
+## 揭示与遮蔽
+
+`Peek` 的揭示按钮只在字段**可用、聚焦、非空且宽度超过门槛**时存在；`Hidden` 与 `Visible` 永不创建它。按住指针时，`on_press_down` 清除辅助技术持久揭示并进入按住状态，`on_press_up` 退出，按钮与遮罩在同一帧更新。指针松开后若字段仍满足条件，按钮回到「显示密码」状态。
+
+`Hidden` 无论按下或辅助技术开关都保持遮蔽。`Visible` 无论内部按下状态都显示明文。`Peek` 仅在按钮可用且「按住」或「辅助技术持久揭示」之一成立时显示明文；其余情况一律遮蔽。模态检查由纯函数 `password_is_masked` 集中实现，按住、辅助技术、失焦、禁用、清空、宽度不足和模式切换都由它约束。
+
+指针揭示是**按住时有效**：离开按钮但尚未松键时状态仍持续到 `on_press_up`，随后再次遮蔽。`on_press` 只在事件没有指针位置（`clicks == 0`，即 UI Automation `Invoke`）时切换独立的辅助技术持久揭示；物理点击的提交不改变结果。持久揭示可以再次 `Invoke` 关闭，也会在失焦、禁用、清空、宽度不足或离开 `Peek` 时撤销。这个持久开关是本库为没有指针按住概念的辅助技术动作提供的约定，不等同于鼠标按住。
+
+按钮底板只在组悬停或按下时绘制：悬停且没有按住或持久揭示时用 `subtle_fill_hover`，按住或持久揭示时用 `subtle_fill_pressed`，组激活也用 `subtle_fill_pressed`。没有悬停、按下或持久揭示时不画底板。它使用即时状态切换，没有补间；WinUI PasswordBox 模板本身也没有为揭示按钮声明视觉过渡，因此减少动效下没有额外差异。
+
+## 状态矩阵
+
+| 状态 | 文字 | 揭示按钮 | 底色 / 边框 |
+| --- | --- | --- | --- |
+| 可用、未聚焦、Peek | 无值用 `muted` 占位符；有值遮蔽 | 省略 | 共享字段静止状态。 |
+| 可用、聚焦、Peek、有值且 >70 DIP | 默认遮蔽；按住或持久揭示时显示原文 | 显示「Show password」；按住或持久揭示时「Hide password」 | 共享字段聚焦状态；按钮底板/图标见上。 |
+| 可用、聚焦、Peek、空或 ≤70 DIP | 空显示占位符；有值保持遮蔽 | 省略 | 同共享字段。 |
+| Hidden | 始终遮蔽；空值时占位符 | 始终省略 | 同共享字段。 |
+| Visible | 始终显示原文 | 始终省略 | 同共享字段。 |
+| 禁用 | `disabled_text`；有值仍遮蔽 | 省略、不能聚焦 | 共享字段禁用状态。 |
+| 物理按住后松开 / 失去焦点 | 恢复遮蔽 | 可用时回到「Show password」；失焦后整个按钮省略 | 恢复相应常态。 |
+| 辅助技术 `Invoke` | 在遮蔽与明文之间切换，直到再次 `Invoke` 或揭示条件失效 | 可用时名称随之切换 | 悬停时持久揭示用 `subtle_fill_pressed`。 |
+
+## 无障碍与输入
+
+- 标题非空时作为输入框的可访问名称；没有标题时退回占位符。标题可动态变化。
+- 揭示命中区使用 `Button` 角色，默认名称 `Show password`，按住或持久揭示时为 `Hide password`，使用 `on_press_down` / `on_press_up` / `on_press` 响应指针与辅助技术动作，且 `focusable(false)`，不会成为额外 Tab 停点。
+- 遮蔽时原生输入框向 UI Automation 暴露密码受保护状态；样张快照只含状态、长度和按钮名称，不记录真实输入。输入提示、焦点、文本选区与插入点由原生单行输入框负责。
+- 字段由 `text_field` 共享聚焦环和焦点底边；Enter、方向键、输入法、选择与原生编辑行为沿用该输入框。
+- `Disabled` 同时设原生 `focusable(false)` 与 `disabled`；即使通过程序化写入有值，也不显示揭示按钮。
+
+## 安全边界与已知偏差
+
+- **不是机密存储**：`Signal<String>`、草稿与 `change` 提案都是普通 Rust 字符串/共享字符串；不加密、不锁页、不在丢弃时清零，也可能出现在内存转储、应用日志或调用方自己的状态里。需要这些保证的应用必须使用自己的安全内存层，并避免把密码写进日志或调试 UI。遮蔽只保证本控件的原生绘制与无障碍呈现不公开明文，不保护程序化状态或调用方输入。
+- 默认值是 `Peek`、空占位符、无长度上限和启用，与 WinUI 一致。最高长度按原生编辑器使用的 NSH 0.9 文本模型计 `char`，不是 UTF-16 单元；该模型的单元测试覆盖代理对、组合重音与 ZWJ 字符簇不被截断。本 PasswordBox 原生探针验证 ASCII 输入到上限后不再增加长度和 `change` 次数，未单独用 UI Automation 复测这些非 ASCII 边界或输入法组字。
+- 上游没有针对揭示按钮的视觉过渡；本库只实现模板中的 Button / PointerOver / Pressed 状态。样张在减少动效外观下通过，说明行为不依赖补间，而不是额外添加一套动画。
+- 这是字段的公开 API 子集：提供 `Header`、`Password`、`PlaceholderText`、`PasswordRevealMode`、`MaxLength`、`IsEnabled` 及 `change` 提案，没有暴露模板选择器、光标属性、撤销历史或 WinUI 的其它附加事件。修改密码的请求由调用方写回控制；不提供 `PasswordChanging` 取消委托。
+- 通过辅助技术 `Invoke` 切换的持久揭示是本库明确的辅助功能约定；原生 WinUI 的鼠标 / 触控语义仍是按住显示、松开隐藏。触摸、真实系统高对比度（探针用高对比度预览主题）和 macOS 未在本机实测。
+- 实现复用 NSH 的原生单行编辑器与本库共享的 `text_field`，不是复制 XAML 模板引擎；几何、颜色令牌与可访问状态按快照和本库主题系统实现，像素验收范围见 [Windows 验证记录](../validation-windows.md#password-box)。

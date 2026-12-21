@@ -13,6 +13,7 @@ mod interaction;
 mod menu;
 mod menu_state;
 mod number_box;
+mod password_box;
 mod radio;
 mod selection_pill;
 mod slider;
@@ -38,6 +39,7 @@ pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
 pub use self::number_box::{
     NumberBoxSettings, NumberBoxSpinButtonPlacement, NumberBoxValidationMode, fluent_number_box,
 };
+pub use self::password_box::{PasswordBoxSettings, PasswordRevealMode, fluent_password_box};
 pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };
