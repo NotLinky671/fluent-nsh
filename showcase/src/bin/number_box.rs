@@ -6,8 +6,8 @@
 //! drives.
 
 use fluent_nsh::{
-    controls::{NumberBoxSettings, NumberBoxValidationMode, fluent_number_box},
-    theme::{FluentTheme, Palette},
+    controls::{NumberBoxSettings, NumberBoxValidationMode, fluent_number_box, fluent_switch},
+    theme::{Appearance, FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
 use fluent_nsh_showcase::{specimen, specimen_theme_with_appearance};
@@ -440,7 +440,7 @@ fn probe_page(palette: Palette) -> impl IntoElement {
 
 #[component]
 fn NumberBoxSpecimen() -> impl IntoElement {
-    let (theme, _appearance) = specimen_theme_with_appearance();
+    let (theme, appearance) = specimen_theme_with_appearance();
     fluent_window(
         "main",
         "NumberBox",
@@ -451,7 +451,26 @@ fn NumberBoxSpecimen() -> impl IntoElement {
             if std::env::args().any(|arg| arg == "--probe") {
                 return probe_page(palette).into_element();
             }
-            specimen(gallery(palette)).into_element()
+            let theme_switch = fluent_switch(
+                "Dark theme",
+                computed(dark),
+                palette.high_contrast,
+                move |checked| {
+                    appearance.set(if checked {
+                        Appearance::Dark
+                    } else {
+                        Appearance::Light
+                    });
+                },
+            );
+            specimen(
+                view()
+                    .flex_col()
+                    .gap(px(24.0))
+                    .child(theme_switch)
+                    .child(gallery(palette)),
+            )
+            .into_element()
         },
     )
 }
