@@ -28,12 +28,19 @@ const FIELD_GROUP: &str = "fluent-text-field";
 pub(super) fn text_field(
     p: Palette,
     input: Input,
+    text: impl Fn() -> String + 'static,
     focused: Signal<bool>,
     disabled: Prop<bool>,
     right_inset: impl Fn() -> f32 + 'static,
     joined: impl Fn() -> bool + Copy + 'static,
 ) -> View {
+    // Windows RichEdit uses the editor foreground for highlighted text too.
+    // Only switch it when no unselected glyphs would change color.
+    let selection = signal((0u32, 0u32));
     let input = input
+        .on_selection_change(move |s: &nsh_core::element::Selection| {
+            selection.set((s.start, s.end))
+        })
         .h_full()
         .w_full()
         .pl(px(TEXT_LEFT_INSET))
@@ -44,6 +51,12 @@ pub(super) fn text_field(
         .text_color(move || {
             if disabled.get() {
                 p.disabled_text
+            } else if focused.get()
+                && selection.get().0 == 0
+                && selection.get().1 > 0
+                && selection.get().1 as usize == text().encode_utf16().count()
+            {
+                p.on_accent
             } else {
                 p.ink
             }

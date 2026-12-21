@@ -430,6 +430,7 @@ pub fn fluent_auto_suggest_box(
     let field = text_field(
         p,
         input,
+        move || text.get(),
         focused,
         disabled,
         move || right_inset,

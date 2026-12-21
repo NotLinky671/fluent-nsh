@@ -574,7 +574,6 @@ pub fn fluent_number_box(
             .placeholder(move || settings.placeholder.get().to_string())
             .disabled(move || settings.disabled.get())
             .focusable(move || !settings.disabled.get())
-            .select_text_on_focus(true)
             // NSH's input still takes the caret from a press while disabled;
             // a read-only field (how the base pickers mark theirs) keeps the
             // disabled box from being edited and the focus handler below
@@ -605,6 +604,13 @@ pub fn fluent_number_box(
                     return;
                 }
                 focused.set(true);
+                // RichEdit's select-all (-1) includes the paragraph end.
+                let end = display_text().encode_utf16().count() as u32;
+                after_answer(move || {
+                    if focused.get_untracked() {
+                        anchor.set_selection(0, end);
+                    }
+                });
                 if settings.spin_button_placement.get_untracked()
                     == NumberBoxSpinButtonPlacement::Compact
                 {
@@ -749,6 +755,7 @@ pub fn fluent_number_box(
     let field = text_field(
         p,
         input,
+        display_text,
         focused,
         settings.disabled,
         move || right_inset() + if show_clear() { BUTTON_COLUMN } else { 0.0 },
