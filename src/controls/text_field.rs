@@ -1,0 +1,193 @@
+//! Shared single-line Box visuals. Callers own the editor's behavior, trailing
+//! buttons, accessibility semantics and popup anchor. `joined` flattens the
+//! lower corners while a suggestion list touches the field.
+use crate::theme::Palette;
+use nsh_core::canvas::{CanvasGradient, FillRule};
+use nsh_core::element::{CanvasView, Input, Painter, canvas};
+use nsh_core::prelude::*;
+
+/// `TextControlThemeMinHeight`: the field's height.
+pub(super) const FIELD_HEIGHT: f32 = 32.0;
+/// `ControlCornerRadius`.
+pub(super) const FIELD_RADIUS: f32 = 4.0;
+const FIELD_BORDER: f32 = 1.0;
+const FOCUSED_FIELD_BORDER: f32 = 2.0;
+// The WinUI stroke's outside arc is slightly wider than its nominal radius.
+// A half-stroke outset matches the observed cap without changing layout.
+const FIELD_OUTER_RADIUS: f32 = FIELD_RADIUS + FIELD_BORDER / 2.0;
+/// `TextControlElevationBorderBrush`: the strong bottom stop is reached 1 DIP
+/// above the bottom edge and fades to the soft stop 2 DIP above it.
+const FIELD_GRADIENT_FADE: f32 = 1.0;
+/// `TextControlThemePadding` left.
+const TEXT_LEFT_INSET: f32 = 10.0;
+const FIELD_GROUP: &str = "fluent-text-field";
+
+pub(super) fn text_field(
+    p: Palette,
+    input: Input,
+    focused: Signal<bool>,
+    disabled: Prop<bool>,
+    right_inset: f32,
+    joined: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let input = input
+        .h_full()
+        .w_full()
+        .pl(px(TEXT_LEFT_INSET))
+        .pr(px(right_inset))
+        .border(px(0.0))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .text_size(px(14.0))
+        .text_color(move || {
+            if disabled.get() {
+                p.disabled_text
+            } else {
+                p.ink
+            }
+        })
+        .placeholder_color(move || {
+            if disabled.get() {
+                color(p.disabled_text)
+            } else {
+                color(p.muted)
+            }
+        })
+        .caret_color(move || color(p.ink))
+        .selection_color(move || color(p.focus));
+    // The rounded fill and border live on a non-interactive underlay so the
+    // focused 2 DIP bottom edge does not move the input or its text.
+    let chrome = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .rounded(px(FIELD_OUTER_RADIUS))
+        .style_when(joined, |s| s.rounded_bl(px(0.0)).rounded_br(px(0.0)))
+        .bg(move || {
+            if disabled.get() {
+                p.control_fill_disabled
+            } else if focused.get() {
+                p.surface
+            } else {
+                p.control_fill
+            }
+        })
+        .group_hover_named(FIELD_GROUP, move |style| {
+            style.bg(move || {
+                if disabled.get() {
+                    p.control_fill_disabled
+                } else if focused.get() {
+                    p.surface
+                } else {
+                    p.control_fill_hover
+                }
+            })
+        });
+
+    view()
+        .relative()
+        .flex()
+        .flex_row()
+        .w_full()
+        .h(px(FIELD_HEIGHT))
+        .p(px(FIELD_BORDER))
+        .group_named(FIELD_GROUP)
+        .child(chrome)
+        .child(field_outline(p, focused, disabled, joined))
+        .child(input)
+}
+
+/// Fill a single even-odd ring with WinUI's vertical brush. Neither the
+/// elevation fade nor the focus accent has a separate corner tile: the same
+/// outer arc clips the brush at every height, including its strongest rows.
+fn field_outline(
+    palette: Palette,
+    focused: Signal<bool>,
+    disabled: Prop<bool>,
+    joined: impl Fn() -> bool + 'static,
+) -> CanvasView {
+    let extent = signal(size(px(0.0), px(0.0)));
+    canvas(move || {
+        let extent = extent.get();
+        let (w, h) = (extent.width.0, extent.height.0);
+        let disabled = disabled.get();
+        let focused = focused.get() && !disabled;
+        // XAML layout rounding puts the one-DIP border on two device pixels
+        // at 150%, rather than blending the second row with the field fill.
+        // Snap only the paint insets; the control's layout stays in DIPs.
+        let side = round_to_nearest_pixel(px(FIELD_BORDER));
+        let bottom = round_to_nearest_pixel(px(if focused {
+            FOCUSED_FIELD_BORDER
+        } else {
+            FIELD_BORDER
+        }));
+        if w <= 2.0 * side.0 || h <= side.0 + bottom.0 {
+            return Painter::new();
+        }
+        let radius = px(FIELD_OUTER_RADIUS);
+        let outer = Bounds::new(point(px(0.0), px(0.0)), extent);
+        let inner = Bounds::new(
+            point(side, side),
+            size(px(w) - side * 2.0, px(h) - bottom - side),
+        );
+        let top_radius = radius - side;
+        let outer_bottom = if joined() { px(0.0) } else { radius };
+        let bottom_radius = (outer_bottom - bottom).max(px(0.0));
+        let ring = Painter::new()
+            .round_rect_corners(
+                outer,
+                Corners {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_left: outer_bottom,
+                    bottom_right: outer_bottom,
+                },
+            )
+            .round_rect_corners(
+                inner,
+                Corners {
+                    top_left: top_radius,
+                    top_right: top_radius,
+                    bottom_left: bottom_radius,
+                    bottom_right: bottom_radius,
+                },
+            );
+        let vertical =
+            |start, end| CanvasGradient::linear(point(px(0.0), px(start)), point(px(0.0), px(end)));
+        let soft = color(if palette.high_contrast {
+            palette.ink
+        } else {
+            Palette::CONTROL_EDGE
+        });
+        let paint = if focused {
+            let accent = color(palette.focus);
+            let split = h - bottom.0;
+            ring.fill_style(
+                vertical(split - 1.0, split + 1.0)
+                    .add_color_stop(percentage(0.0), soft)
+                    .add_color_stop(percentage(0.5), soft)
+                    .add_color_stop(percentage(0.5), accent)
+                    .add_color_stop(percentage(1.0), accent),
+            )
+        } else if palette.high_contrast || disabled {
+            ring.fill_color(soft)
+        } else {
+            let soft = color(Palette::TEXT_FIELD_EDGE);
+            let strong = color(Palette::TEXT_FIELD_EDGE_STRONG);
+            let fade = 2.0 * FIELD_GRADIENT_FADE;
+            let strong_at = round_to_nearest_pixel(px(FIELD_GRADIENT_FADE)).0;
+            ring.fill_style(
+                vertical(h - fade, h)
+                    .add_color_stop(percentage(0.0), soft)
+                    .add_color_stop(percentage(1.0 - strong_at / fade), strong)
+                    .add_color_stop(percentage(1.0), strong),
+            )
+        };
+        paint.fill_with(FillRule::EvenOdd)
+    })
+    .absolute()
+    .inset_0()
+    .pointer_events(PointerEvents::None)
+    .accessibility_elements_hidden(true)
+    .on_layout(move |bounds: &Bounds<Points>| extent.set(bounds.size))
+}

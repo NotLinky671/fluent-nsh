@@ -53,7 +53,7 @@ AutoSuggestItem::new("Birman")
 | 字段高度 | 32 DIP | `TextControlThemeMinHeight`。 |
 | 字段最小宽度 | 64 DIP | `TextControlThemeMinWidth`。 |
 | 字段圆角 | 4 DIP | `ControlCornerRadius`。 |
-| 字段边框 | 1 DIP：顶／左右 `CONTROL_EDGE`，底 `CONTROL_EDGE_STRONG` | `TextControlBorderThemeThickness=1`；`TextControlElevationBorderBrush` 的渐变让底边比其它三边深。 |
+| 字段边框 | 1 DIP：顶／左右 `TEXT_FIELD_EDGE`，底 `TEXT_FIELD_EDGE_STRONG` | 与 NumberBox 共用 [`text_field`](../../src/controls/text_field.rs)，在同一个圆角环内绘制底部渐变；展开建议时只切平下角。 |
 | 字段内边距 | 左 10 DIP，右预留清除按钮 32 DIP 和外侧 4 DIP。有查询按钮时再预留 34 DIP | 模板 `TextControlThemePadding=10,5,6,6` 的左值、按钮列宽及查询按钮的 2 DIP 左外边距。 |
 | 正文 | 14 DIP，常规 `ink`，占位 `muted`，禁用 `disabled_text` | `ControlContentThemeFontSize`。 |
 | 建议列表宽度 | 与字段等宽 | 模板 `ListView` 随 `Popup` 伸展到字段宽度。 |
@@ -80,7 +80,7 @@ AutoSuggestItem::new("Birman")
 | 状态 | 字段 | 建议行 |
 | --- | --- | --- |
 | 静止 | `control_fill`，顶／左右 `CONTROL_EDGE`，底 `CONTROL_EDGE_STRONG` | 透明，文字 `ink` |
-| 悬停 | 字段不变 | 指针所在行 `subtle_fill_hover` |
+| 悬停 | 未聚焦且启用时为 `control_fill_hover` | 指针所在行 `subtle_fill_hover` |
 | 焦点 | `surface`，左右与顶边不变，底边 2 DIP `focus` | 键盘高亮行 `subtle_fill_hover` + 强调色 Pill |
 | 按下 | 字段不变 | 行 `subtle_fill_pressed`（由 NSH 的 hover/press 链叠加）；已高亮行的 Pill 纵向缩到 0.625 |
 | 禁用 | `control_fill_disabled`，文字 `disabled_text`，四边 `CONTROL_EDGE`，按钮不响应 | 控件禁用时收起列表。单独禁用的建议行仍可显示，且不可高亮或点击。 |
@@ -92,7 +92,7 @@ AutoSuggestItem::new("Birman")
 
 | 状态 | 顶边 | 底边 | 左右 | 按钮 |
 | --- | --- | --- | --- | --- |
-| 静止 / 悬停 | `CONTROL_EDGE` | `CONTROL_EDGE_STRONG`，1 DIP | `CONTROL_EDGE` | 图标 `muted`，底板静止透明、悬停 `subtle_fill_hover`、按下 `subtle_fill_pressed` |
+| 静止 / 悬停 | `TEXT_FIELD_EDGE` | `TEXT_FIELD_EDGE_STRONG`，1 DIP | `TEXT_FIELD_EDGE` | 图标 `muted`，底板静止透明、悬停 `subtle_fill_hover`、按下 `subtle_fill_pressed` |
 | 焦点 | `CONTROL_EDGE` | `focus`，2 DIP | `CONTROL_EDGE` | 同上 |
 | 禁用 | `CONTROL_EDGE` | `CONTROL_EDGE` | `CONTROL_EDGE` | `disabled_text`，不响应 |
 | 高对比度 | `ink` | `ink`（聚焦 2 DIP） | `ink` | 主题前景色 |

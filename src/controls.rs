@@ -18,6 +18,7 @@ mod selection_pill;
 mod slider;
 mod split_button;
 mod switch;
+mod text_field;
 mod toggle_input;
 mod toggle_switch;
 

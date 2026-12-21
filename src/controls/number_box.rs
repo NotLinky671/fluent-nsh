@@ -14,9 +14,9 @@
 
 use std::rc::Rc;
 
-use nsh_core::canvas::{CanvasGradient, FillRule};
+use super::text_field::{FIELD_HEIGHT, FIELD_RADIUS, text_field};
 use nsh_core::element::after_render;
-use nsh_core::element::{AnyElement, CanvasView, Painter, canvas, input, text as text_label};
+use nsh_core::element::{AnyElement, input, text as text_label};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue};
@@ -25,22 +25,10 @@ use crate::theme::{FluentTheme, Palette};
 
 /// `NumberBoxMinWidth`.
 const MIN_WIDTH: f32 = 120.0;
-/// `TextControlThemeMinHeight`: the field's height.
-const FIELD_HEIGHT: f32 = 32.0;
-/// `ControlCornerRadius`.
-const FIELD_RADIUS: f32 = 4.0;
-const FIELD_BORDER: f32 = 1.0;
-const FOCUSED_FIELD_BORDER: f32 = 2.0;
-// The WinUI stroke's outside arc is slightly wider than its nominal radius.
-// A half-stroke outset matches the observed cap without changing layout.
-const FIELD_OUTER_RADIUS: f32 = FIELD_RADIUS + FIELD_BORDER / 2.0;
 /// `TextBoxTopHeaderMargin`'s bottom edge.
 const HEADER_GAP: f32 = 8.0;
 /// `OverlayCornerRadius`.
 const POPUP_RADIUS: f32 = 8.0;
-/// `TextControlElevationBorderBrush`: the strong bottom stop is reached 1 DIP
-/// above the bottom edge and fades to the soft stop 2 DIP above it.
-const FIELD_GRADIENT_FADE: f32 = 1.0;
 /// The popup grid's padding, from the template (`Padding="6"` on the root).
 const POPUP_PADDING: f32 = 6.0;
 /// `NumberBoxPopupSpinButtonStyle` Width/Height.
@@ -61,14 +49,11 @@ const INLINE_INSET: f32 = 72.0;
 const COMPACT_INSET: f32 = 20.0;
 /// `TextControlThemePadding` right.
 const TEXT_INSET: f32 = 6.0;
-/// `TextControlThemePadding` left.
-const TEXT_LEFT_INSET: f32 = 10.0;
 const GLYPH_SIZE: f32 = 12.0;
 const POPUP_GLYPH_SIZE: f32 = 16.0;
 /// The inline buttons' local `FontSize="{TemplateBinding FontSize}"`: the
 /// control's 14 DIP default, not the 12 DIP in `NumberBoxSpinButtonStyle`.
 const INLINE_GLYPH_SIZE: f32 = 14.0;
-const FIELD_GROUP: &str = "fluent-number-box-field";
 const INLINE_UP_GROUP: &str = "fluent-number-box-inline-up";
 const INLINE_DOWN_GROUP: &str = "fluent-number-box-inline-down";
 const POPUP_UP_GROUP: &str = "fluent-number-box-popup-up";
@@ -651,61 +636,7 @@ pub fn fluent_number_box(
                 // WinUI steps up for a positive delta and down for a negative one.
                 wheel_step(if y < 0.0 { amount } else { -amount });
             })
-            .h_full()
-            .w_full()
-            .pl(px(TEXT_LEFT_INSET))
-            .pr(px(right_inset()))
-            .border(px(0.0))
-            .bg(AdaptiveColor::TRANSPARENT)
-            .text_size(px(14.0))
-            .text_color(move || {
-                if settings.disabled.get() {
-                    p.disabled_text
-                } else {
-                    p.ink
-                }
-            })
-            .placeholder_color(move || {
-                if settings.disabled.get() {
-                    color(p.disabled_text)
-                } else {
-                    color(p.muted)
-                }
-            })
-            .caret_color(move || color(p.ink))
-            .selection_color(move || color(p.focus))
     };
-
-    // The rounded fill and border live on a non-interactive underlay so the
-    // focused 2 DIP bottom edge does not move the input or its text.
-    let chrome = view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::None)
-        .accessibility_elements_hidden(true)
-        .rounded(px(FIELD_OUTER_RADIUS))
-        .bg(move || {
-            if settings.disabled.get() {
-                p.control_fill_disabled
-            } else if focused.get() {
-                p.surface
-            } else {
-                p.control_fill
-            }
-        })
-        .group_hover_named(FIELD_GROUP, move |style| {
-            style.bg(move || {
-                if settings.disabled.get() {
-                    p.control_fill_disabled
-                } else if focused.get() {
-                    p.surface
-                } else {
-                    p.control_fill_hover
-                }
-            })
-        });
-
-    let outline = field_outline(p, move || focused.get(), move || settings.disabled.get());
 
     let header_element = when(
         move || header.get().is_some_and(|text| !text.is_empty()),
@@ -793,55 +724,47 @@ pub fn fluent_number_box(
         },
     );
 
-    let field = view()
-        .element_ref(&field_anchor)
-        .relative()
-        .flex()
-        .flex_row()
-        .w_full()
-        .min_w(px(MIN_WIDTH))
-        .h(px(FIELD_HEIGHT))
-        .p(px(FIELD_BORDER))
-        .group_named(FIELD_GROUP)
-        .role(AccessibilityRole::Spinbutton)
-        .optional_label(move || Some(accessible_label()))
-        .accessibility_value(move || {
-            let current = shown();
-            if current.is_nan() {
-                return None;
-            }
-            let (low, high) = range();
-            Some(AccessibilityValue {
-                min: Some(to_f32(low)),
-                max: Some(to_f32(high)),
-                now: Some(to_f32(current)),
-                text: None,
-            })
+    let field = text_field(p, input, focused, settings.disabled, right_inset(), || {
+        false
+    })
+    .element_ref(&field_anchor)
+    .min_w(px(MIN_WIDTH))
+    .role(AccessibilityRole::Spinbutton)
+    .optional_label(move || Some(accessible_label()))
+    .accessibility_value(move || {
+        let current = shown();
+        if current.is_nan() {
+            return None;
+        }
+        let (low, high) = range();
+        Some(AccessibilityValue {
+            min: Some(to_f32(low)),
+            max: Some(to_f32(high)),
+            now: Some(to_f32(current)),
+            text: None,
         })
-        .accessibility_actions(vec![
-            AccessibilityActionDef {
-                name: "increment".into(),
-                label: None,
-            },
-            AccessibilityActionDef {
-                name: "decrement".into(),
-                label: None,
-            },
-        ])
-        .on_accessibility_action(move |name: &str| match name {
-            "increment" => a11y_step(settings.small_change.get_untracked()),
-            "decrement" => a11y_step(-settings.small_change.get_untracked()),
-            _ => {}
-        })
-        .disabled(move || settings.disabled.get())
-        // The text field is the single tab stop; the Spinner role on this
-        // wrapper would otherwise be a second, chrome-less focus stop.
-        .focusable(false)
-        .child(chrome)
-        .child(outline)
-        .child(input)
-        .child(compact_indicator)
-        .child(inline_buttons);
+    })
+    .accessibility_actions(vec![
+        AccessibilityActionDef {
+            name: "increment".into(),
+            label: None,
+        },
+        AccessibilityActionDef {
+            name: "decrement".into(),
+            label: None,
+        },
+    ])
+    .on_accessibility_action(move |name: &str| match name {
+        "increment" => a11y_step(settings.small_change.get_untracked()),
+        "decrement" => a11y_step(-settings.small_change.get_untracked()),
+        _ => {}
+    })
+    .disabled(move || settings.disabled.get())
+    // The text field is the single tab stop; the Spinner role on this
+    // wrapper would otherwise be a second, chrome-less focus stop.
+    .focusable(false)
+    .child(compact_indicator)
+    .child(inline_buttons);
 
     let popup_button_pressed = Rc::new(move |pressed: bool| popup_pressed.set(pressed));
     let popup_up_enabled = up_enabled_flag.clone();
@@ -952,89 +875,6 @@ fn up_enabled(value: f64, settings: NumberBoxSettings, up: bool) -> bool {
         settings.wrap.get_untracked(),
         settings.validation_mode.get_untracked(),
     )
-}
-
-/// Fill a single even-odd ring with WinUI's vertical brush. Neither the
-/// elevation fade nor the focus accent has a separate corner tile: the same
-/// outer arc clips the brush at every height, including its strongest rows.
-fn field_outline(
-    palette: Palette,
-    focused: impl Fn() -> bool + 'static,
-    disabled: impl Fn() -> bool + 'static,
-) -> CanvasView {
-    let extent = signal(size(px(0.0), px(0.0)));
-    canvas(move || {
-        let extent = extent.get();
-        let (w, h) = (extent.width.0, extent.height.0);
-        let disabled = disabled();
-        let focused = focused() && !disabled;
-        // XAML layout rounding puts the one-DIP border on two device pixels
-        // at 150%, rather than blending the second row with the field fill.
-        // Snap only the paint insets; the control's layout stays in DIPs.
-        let side = round_to_nearest_pixel(px(FIELD_BORDER));
-        let bottom = round_to_nearest_pixel(px(if focused {
-            FOCUSED_FIELD_BORDER
-        } else {
-            FIELD_BORDER
-        }));
-        if w <= 2.0 * side.0 || h <= side.0 + bottom.0 {
-            return Painter::new();
-        }
-        let radius = px(FIELD_OUTER_RADIUS);
-        let outer = Bounds::new(point(px(0.0), px(0.0)), extent);
-        let inner = Bounds::new(
-            point(side, side),
-            size(px(w) - side * 2.0, px(h) - bottom - side),
-        );
-        let top_radius = radius - side;
-        let bottom_radius = radius - bottom;
-        let ring = Painter::new().round_rect(outer, radius).round_rect_corners(
-            inner,
-            Corners {
-                top_left: top_radius,
-                top_right: top_radius,
-                bottom_left: bottom_radius,
-                bottom_right: bottom_radius,
-            },
-        );
-        let vertical =
-            |start, end| CanvasGradient::linear(point(px(0.0), px(start)), point(px(0.0), px(end)));
-        let soft = color(if palette.high_contrast {
-            palette.ink
-        } else {
-            Palette::CONTROL_EDGE
-        });
-        let paint = if focused {
-            let accent = color(palette.focus);
-            let split = h - bottom.0;
-            ring.fill_style(
-                vertical(split - 1.0, split + 1.0)
-                    .add_color_stop(percentage(0.0), soft)
-                    .add_color_stop(percentage(0.5), soft)
-                    .add_color_stop(percentage(0.5), accent)
-                    .add_color_stop(percentage(1.0), accent),
-            )
-        } else if palette.high_contrast || disabled {
-            ring.fill_color(soft)
-        } else {
-            let soft = color(Palette::TEXT_FIELD_EDGE);
-            let strong = color(Palette::TEXT_FIELD_EDGE_STRONG);
-            let fade = 2.0 * FIELD_GRADIENT_FADE;
-            let strong_at = round_to_nearest_pixel(px(FIELD_GRADIENT_FADE)).0;
-            ring.fill_style(
-                vertical(h - fade, h)
-                    .add_color_stop(percentage(0.0), soft)
-                    .add_color_stop(percentage(1.0 - strong_at / fade), strong)
-                    .add_color_stop(percentage(1.0), strong),
-            )
-        };
-        paint.fill_with(FillRule::EvenOdd)
-    })
-    .absolute()
-    .inset_0()
-    .pointer_events(PointerEvents::None)
-    .accessibility_elements_hidden(true)
-    .on_layout(move |bounds: &Bounds<Points>| extent.set(bounds.size))
 }
 
 /// One spin button: a hit target over a group-styled underlay, with the glyph

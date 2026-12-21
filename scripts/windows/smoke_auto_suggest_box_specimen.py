@@ -24,6 +24,8 @@ from smoke_windows import (
     u,
 )
 
+from text_field_pixels import assert_outline
+
 BASIC = 'Type a cat breed'
 SEARCH = 'Type a control name'
 SUBMIT = 'Submit query'
@@ -73,13 +75,23 @@ def basic_and_search(probe, hwnd):
     assert has(probe, BASIC, 'Edit'), 'the basic field is missing'
     assert has(probe, SEARCH, 'Edit'), 'the search field is missing'
     assert has(probe, SUBMIT, 'Button'), 'the query button is missing'
-    capture(hwnd).save(probe.out / 'light.png')
+    def check_field(name, focused, joined=False):
+        x, y, width, height = node(probe, BASIC, 'Edit')['bounds']
+        scale = height / 30
+        inset = int(scale)
+        box = (x - inset, y - inset, width + round(2 * scale), round(32 * scale))
+        frame = capture(hwnd, output_size=None)
+        frame.save(probe.out / f'{name}.png')
+        assert_outline(frame, box, helpers.client_origin(hwnd), scale, focused=focused,
+                       elevation=not focused, where=name, joined=joined)
+
+    check_field('light', False)
     focus(probe, BASIC)
-    capture(hwnd).save(probe.out / 'focused.png')
+    check_field('focused', True)
     probe.type_text('bri')
     eventually(lambda: {'British Longhair', 'British Shorthair'} <= set(rows(probe)),
                'typing did not filter the cat suggestions')
-    capture(hwnd).save(probe.out / 'basic-open.png')
+    check_field('basic-open', True, joined=True)
     time.sleep(0.5)
 
     probe.key(0x28)  # ArrowDown writes the first suggestion into the field
