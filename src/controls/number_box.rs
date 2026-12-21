@@ -557,7 +557,7 @@ pub fn fluent_number_box(
     };
     let right_inset = move || match settings.spin_button_placement.get() {
         NumberBoxSpinButtonPlacement::Hidden => TEXT_INSET,
-        NumberBoxSpinButtonPlacement::Compact if popup_open.get() => {
+        NumberBoxSpinButtonPlacement::Compact if focused.get() => {
             TEXT_INSET + POPUP_SPIN + 2.0 * (POPUP_PADDING + 1.0)
         }
         NumberBoxSpinButtonPlacement::Compact => TEXT_INSET + COMPACT_INSET,

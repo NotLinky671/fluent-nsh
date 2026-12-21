@@ -893,6 +893,19 @@ def assert_core(probe, case):
     field = node_from(nodes, 'Compact', SPINNER)
     fx, fy, fw, fh = field['bounds']
     popup = {b['name']: b for b in popup_buttons(nodes)}
+    # The SVG can finish loading after the button appears in UIA.
+    cx, cy, cw, ch = node_from(nodes, 'Clear text', BUTTON)['bounds']
+    assert cx + cw <= popup['Increase']['bounds'][0] - 6 * probe.scale, 'Clear button behind popup'
+    ox, oy = helpers.client_origin(probe.hwnd)
+
+    def clear_visible():
+        image = probe.capture('compact-open')
+        tile = image.crop((cx - ox + cw // 4, cy - oy + ch // 4,
+                           cx - ox + 3 * cw // 4, cy - oy + 3 * ch // 4))
+        low, high = tile.convert('L').getextrema()
+        return high - low > 30
+
+    poll(probe, clear_visible, 'Compact: clear glyph not visible')
     frame = probe.capture('compact-open')
     assert_outline(frame, field['bounds'], helpers.client_origin(probe.hwnd), probe.scale,
                    focused=True, elevation=False, where=f'{case} Compact focus')
