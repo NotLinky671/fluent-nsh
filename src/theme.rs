@@ -99,6 +99,17 @@ pub(crate) const fn edge(light: Hsla, dark: Hsla) -> AdaptiveColor {
     AdaptiveColor { light, dark }
 }
 
+/// The alpha a translucent stroke needs on top of `soft` so that the two
+/// together composite to `strong`: `(strong - soft) / (1 - soft)`.
+const fn remainder_to(soft: Hsla, strong: Hsla) -> Hsla {
+    Hsla {
+        h: strong.h,
+        s: strong.s,
+        l: strong.l,
+        a: (strong.a - soft.a) / (1.0 - soft.a),
+    }
+}
+
 // WinUI's Composition ThemeShadow recipe uses half the Z translation as
 // elevation. Keep its two layers in paint order (the first is on top).
 fn theme_shadow_layers(translation_z: f32, dark: bool, opacity: f32) -> Vec<BoxShadow> {
@@ -182,6 +193,32 @@ impl Palette {
     /// The strong end, `ControlStrokeColorSecondary` (16.1 % black, 9.4 %
     /// white), composited on the page base: 204 in light, 53 in dark.
     pub(crate) const CONTROL_EDGE_STRONG: AdaptiveColor = AdaptiveColor::rgb(0xb6b6b6, 0x353535);
+    /// `TextControlElevationBorderBrush`'s upper stop,
+    /// `ControlStrokeColorDefault` (light `#0F000000`, dark `#12FFFFFF`), kept
+    /// as the raw alpha the WinUI brush declares. A text field fades this stop
+    /// into the strong one at its bottom edge; the opaque
+    /// [`Palette::CONTROL_EDGE`] is the approximation for borders that cannot
+    /// carry the gradient.
+    pub(crate) const TEXT_FIELD_EDGE: AdaptiveColor = edge(shade(15.0 / 255.0), veil(18.0 / 255.0));
+    /// `TextControlElevationBorderBrush`'s lower stop,
+    /// `ControlStrongStrokeColorDefault` (light `#72000000`, dark `#8BFFFFFF`).
+    pub(crate) const TEXT_FIELD_EDGE_STRONG: AdaptiveColor =
+        edge(shade(114.0 / 255.0), veil(139.0 / 255.0));
+    /// The extra stroke alpha the elevation fade adds over the soft
+    /// [`Palette::TEXT_FIELD_EDGE`] at the bottom edge of a text field: the
+    /// strong stop with the soft stroke's share removed, so the soft ring and
+    /// this layer composited on top land exactly on
+    /// [`Palette::TEXT_FIELD_EDGE_STRONG`].
+    pub(crate) const TEXT_FIELD_EDGE_FADE: AdaptiveColor = edge(
+        remainder_to(
+            Self::TEXT_FIELD_EDGE.light,
+            Self::TEXT_FIELD_EDGE_STRONG.light,
+        ),
+        remainder_to(
+            Self::TEXT_FIELD_EDGE.dark,
+            Self::TEXT_FIELD_EDGE_STRONG.dark,
+        ),
+    );
     pub(crate) const ACCENT_EDGE: AdaptiveColor = edge(veil(20.0 / 255.0), veil(20.0 / 255.0));
     pub(crate) const ACCENT_EDGE_STRONG: AdaptiveColor =
         edge(shade(102.0 / 255.0), shade(35.0 / 255.0));
@@ -684,6 +721,33 @@ mod tests {
         assert_eq!(Palette::CONTROL_EDGE_STRONG.light.to_hex(), "#B6B6B6");
         assert_eq!(Palette::CONTROL_EDGE.dark.to_hex(), "#303030");
         assert_eq!(Palette::CONTROL_EDGE_STRONG.dark.to_hex(), "#353535");
+        // The text field's gradient brush keeps the raw theme alphas of
+        // `TextControlElevationBorderBrush`.
+        assert_eq!(Palette::TEXT_FIELD_EDGE.light.a, 15.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE.dark.a, 18.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.light.a, 114.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.dark.a, 139.0 / 255.0);
+        // The fade layer adds only what the soft ring still misses, so the
+        // two translucent layers composite back to the strong stop.
+        assert_eq!(Palette::TEXT_FIELD_EDGE_FADE.light.a, 99.0 / 240.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_FADE.dark.a, 121.0 / 237.0);
+        let over = |soft: f32, add: f32| 1.0 - (1.0 - soft) * (1.0 - add);
+        assert!(
+            (over(
+                Palette::TEXT_FIELD_EDGE.light.a,
+                Palette::TEXT_FIELD_EDGE_FADE.light.a
+            ) - Palette::TEXT_FIELD_EDGE_STRONG.light.a)
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            (over(
+                Palette::TEXT_FIELD_EDGE.dark.a,
+                Palette::TEXT_FIELD_EDGE_FADE.dark.a
+            ) - Palette::TEXT_FIELD_EDGE_STRONG.dark.a)
+                .abs()
+                < 1e-6
+        );
     }
 
     #[test]

@@ -15,10 +15,13 @@
 use std::rc::Rc;
 
 use nsh_core::element::after_render;
-use nsh_core::element::{AnyElement, input, text as text_label};
+use nsh_core::element::{AnyElement, Style, input, text as text_label};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
-use nsh_core::{AccessibilityActionDef, AccessibilityValue};
+use nsh_core::{
+    AccessibilityActionDef, AccessibilityValue, Gradient, GradientKind, PropertyValue, StyleDecl,
+    StyleKey,
+};
 
 use crate::theme::{FluentTheme, Palette};
 
@@ -33,6 +36,15 @@ const FIELD_BORDER: f32 = 1.0;
 const HEADER_GAP: f32 = 8.0;
 /// `OverlayCornerRadius`.
 const POPUP_RADIUS: f32 = 8.0;
+/// `TextControlElevationBorderBrush`: the strong bottom stop is reached 1 DIP
+/// above the bottom edge and fades to the soft stop 2 DIP above it.
+const FIELD_GRADIENT_FADE: f32 = 1.0;
+/// The radial mask of a corner disc: the 1 DIP stroke spans radius 3..4 DIP of
+/// the 4 DIP corner radius. The inner edge gets a 0.1 DIP feather; the outer
+/// edge is the quarter-disc clip itself. Fractions are of the farthest corner
+/// (4√2 DIP) of the 8 DIP disc.
+const FIELD_ARC_INNER: f32 = 3.0 / (FIELD_RADIUS * std::f32::consts::SQRT_2);
+const FIELD_ARC_FEATHER: f32 = 3.1 / (FIELD_RADIUS * std::f32::consts::SQRT_2);
 /// The popup grid's padding, from the template (`Padding="6"` on the root).
 const POPUP_PADDING: f32 = 6.0;
 /// `NumberBoxPopupSpinButtonStyle` Width/Height.
@@ -680,8 +692,10 @@ pub fn fluent_number_box(
         .border_color(move || {
             if p.high_contrast {
                 p.ink
-            } else {
+            } else if focused.get() || settings.disabled.get() {
                 Palette::CONTROL_EDGE
+            } else {
+                Palette::TEXT_FIELD_EDGE
             }
         })
         .border_b(move || {
@@ -699,7 +713,7 @@ pub fn fluent_number_box(
             } else if p.high_contrast {
                 p.ink
             } else {
-                Palette::CONTROL_EDGE_STRONG
+                Palette::TEXT_FIELD_EDGE
             }
         })
         .bg(move || {
@@ -722,6 +736,61 @@ pub fn fluent_number_box(
                 }
             })
         });
+
+    // WinUI paints the field border with `TextControlElevationBorderBrush`: a
+    // vertical gradient that stays at the soft `ControlStrokeColorDefault`
+    // stop except over the bottom 2 DIP, where it reaches
+    // `ControlStrongStrokeColorDefault`. NSH strokes one colour per side and
+    // splits a rounded corner along its diagonal, so the soft ring stays the
+    // chrome's uniform border and the fade is added over it as a
+    // transparent-to-strong gradient: a 2 DIP band along the bottom edge and
+    // a disc per bottom corner, masked to the 1 DIP arc ring. The added alpha
+    // is the strong stop minus the soft stroke's share, so both layers
+    // composite to the strong stop. Focus, disabled and high contrast keep
+    // the flat strokes drawn by the chrome.
+    let elevation_stroke = when(
+        move || !p.high_contrast && !focused.get() && !settings.disabled.get(),
+        move || {
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .child(
+                    view()
+                        .absolute()
+                        .bottom(px(0.0))
+                        .left(px(FIELD_RADIUS))
+                        .right(px(FIELD_RADIUS))
+                        .h(px(FIELD_GRADIENT_FADE * 2.0))
+                        .inline_style(move || {
+                            let gradient = Gradient {
+                                kind: GradientKind::Linear { angle: deg(180.0) },
+                                stops: vec![
+                                    (transparent_black(), px(0.0)).into(),
+                                    (
+                                        color(Palette::TEXT_FIELD_EDGE_FADE),
+                                        px(FIELD_GRADIENT_FADE),
+                                    )
+                                        .into(),
+                                    (
+                                        color(Palette::TEXT_FIELD_EDGE_FADE),
+                                        px(FIELD_GRADIENT_FADE * 2.0),
+                                    )
+                                        .into(),
+                                ],
+                                repeating: false,
+                            };
+                            Style::from_decls([StyleDecl::Set(
+                                StyleKey::BackgroundImage,
+                                PropertyValue::Gradients(vec![gradient].into()),
+                            )])
+                        }),
+                )
+                .child(field_corner(false))
+                .child(field_corner(true))
+        },
+    );
 
     let header_element = when(
         move || header.get().is_some_and(|text| !text.is_empty()),
@@ -854,6 +923,7 @@ pub fn fluent_number_box(
         // wrapper would otherwise be a second, chrome-less focus stop.
         .focusable(false)
         .child(chrome)
+        .child(elevation_stroke)
         .child(input)
         .child(compact_indicator)
         .child(inline_buttons);
@@ -967,6 +1037,75 @@ fn up_enabled(value: f64, settings: NumberBoxSettings, up: bool) -> bool {
         settings.wrap.get_untracked(),
         settings.validation_mode.get_untracked(),
     )
+}
+
+/// One of the two bottom corners of the field's elevation fade.
+///
+/// WinUI's `TextControlElevationBorderBrush` is a vertical gradient: the
+/// strong stop sits on the field's bottom edge and fades to the soft stop 2
+/// DIP higher. NSH strokes a border in one colour per side, so the chrome
+/// draws the whole ring at the soft stop and this corner adds the rest of
+/// the fade: an 8 DIP disc whose background is transparent down to its 6th
+/// DIP (the field's last 2 DIP when the disc sits 4 DIP above the bottom),
+/// then ramps to the added alpha and holds it to the bottom edge. A radial
+/// mask keeps only the 1 DIP ring of the corner arc and the quarter-disc
+/// clip (`rounded_bl` / `rounded_br` + `overflow_hidden`) the corner itself.
+/// The mask feather at the ring's inner edge antialiases it; the wrapper's
+/// quarter-disc clip is the outer one.
+fn field_corner(right: bool) -> View {
+    let disc = view()
+        .absolute()
+        .top(px(-FIELD_RADIUS))
+        .left(px(if right { -FIELD_RADIUS } else { 0.0 }))
+        .w(px(FIELD_RADIUS * 2.0))
+        .h(px(FIELD_RADIUS * 2.0))
+        .rounded(px(FIELD_RADIUS))
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .mask_radial(move || {
+            let stops: Vec<ColorStop> = vec![
+                (transparent_black(), percentage(0.0)).into(),
+                (transparent_black(), percentage(FIELD_ARC_INNER)).into(),
+                (black(), percentage(FIELD_ARC_FEATHER)).into(),
+                (black(), percentage(1.0)).into(),
+            ];
+            stops
+        })
+        .inline_style(move || {
+            let top = FIELD_RADIUS * 2.0;
+            let gradient = Gradient {
+                kind: GradientKind::Linear { angle: deg(180.0) },
+                stops: vec![
+                    (transparent_black(), px(0.0)).into(),
+                    (transparent_black(), px(top - FIELD_GRADIENT_FADE * 2.0)).into(),
+                    (
+                        color(Palette::TEXT_FIELD_EDGE_FADE),
+                        px(top - FIELD_GRADIENT_FADE),
+                    )
+                        .into(),
+                    (color(Palette::TEXT_FIELD_EDGE_FADE), px(top)).into(),
+                ],
+                repeating: false,
+            };
+            Style::from_decls([StyleDecl::Set(
+                StyleKey::BackgroundImage,
+                PropertyValue::Gradients(vec![gradient].into()),
+            )])
+        });
+    let wrapper = view()
+        .absolute()
+        .bottom(px(0.0))
+        .w(px(FIELD_RADIUS))
+        .h(px(FIELD_RADIUS))
+        .overflow_hidden()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true);
+    let wrapper = if right {
+        wrapper.right(px(0.0)).rounded_br(px(FIELD_RADIUS))
+    } else {
+        wrapper.left(px(0.0)).rounded_bl(px(FIELD_RADIUS))
+    };
+    wrapper.child(disc)
 }
 
 /// One spin button: a hit target over a group-styled underlay, with the glyph
