@@ -435,6 +435,7 @@ pub fn fluent_auto_suggest_box(
         disabled,
         move || right_inset,
         move || open.get(),
+        None,
     )
     .element_ref(&field_anchor)
     .items_center()
