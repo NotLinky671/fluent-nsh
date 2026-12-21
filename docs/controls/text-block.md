@@ -64,7 +64,7 @@ fluent_text_block(
 
 位置值的覆盖规则与 XAML 的本地值优先于样式 setter 相同：给了 `font_size`、`font_weight`、`wrapping` 或 `trimming`，就覆盖所选样式的那一项，其余项仍来自样式。`foreground` 收 `AdaptiveColor`，所以调用方给的主题颜色会随外观切换，而不是固定一个亮色。`selection_color` 对应 WinUI 的 `SelectionHighlightColor`，NSH 的选择色只接受一个具体 `Hsla`，因此它不随主题自动换色。
 
-展开时字距按 WinUI 单位换算：`CharacterSpacing / 1000 × FontSize`（DIP）。非有限值按 0 处理。`LineHeight` 为正的有限值时才应用，`0`、负值和非有限值都回到自然行高。`max_lines` 为 `0` 表示不限；非自动换行的块无论 `max_lines` 是多少都只有一行。
+展开时字距按 WinUI 单位换算：`CharacterSpacing / 1000 × FontSize`（DIP）。非有限值按 0 处理。`LineHeight` 为正的有限值时才应用，`0`、负值和非有限值都回到自然行高。`max_lines` 为 `0` 表示不限。显式换行（`\n`、`\r`、`\u{2029}`）本身是行：非自动换行的块只要没有显式换行就只有一行；有显式换行时由 `max_lines` 限制显示的行数（`0` 显示全部），`NoWrap` 也一样。
 
 ```rust
 use fluent_nsh::controls::{TextBlockSettings, TextBlockStyle, fluent_text_block};
@@ -86,7 +86,7 @@ let mono = fluent_text_block(
 
 ## 枚举与语义
 
-- `TextWrapping`：`NoWrap` 不换行，超出槽位的部分按 `TextTrimming` 截断或裁剪；`Wrap` 在词边界断开，词太长时在词内断开；`WrapWholeWords` 在本版本与 `Wrap` 相同（见[已知偏差](#已知偏差)）。
+- `TextWrapping`：`NoWrap` 不自动换行，单行超出槽位的部分按 `TextTrimming` 截断（`CharacterEllipsis` / `WordEllipsis`）或裁剪（`None` / `Clip`）；带显式换行的 `NoWrap` 文本保留各硬行并按 `max_lines` 计数，NSH 0.9.0 下超长的硬行仍可能折行（见[已知偏差](#已知偏差)）。`Wrap` 在词边界断开，词太长时在词内断开；`WrapWholeWords` 在本版本与 `Wrap` 相同（见[已知偏差](#已知偏差)）。
 - `TextTrimming`：`None` 与 `Clip` 都裁剪且不加省略号；`CharacterEllipsis` 与 `WordEllipsis` 都画尾部省略号（NSH 0.9.0 按字符截，不按整词）。
 - `TextAlignment`：`Left`、`Center`、`Right`、`Justify`，决定行在文本槽内的水平对齐。
 - `FontStyle`：`Normal`、`Italic`。WinUI 的 `Oblique` 在 NSH 0.9.0 不可用。
@@ -95,7 +95,7 @@ let mono = fluent_text_block(
 
 ## 无障碍与选择
 
-块本身在 UI Automation 中是一个启用的 `ControlType.Text` 节点，名称就是文本内容，不可获得焦点（`focusable == false`）。它不进入 Tab 顺序，鼠标与键盘都不会把焦点移到它上面。设置了 `selectable(true)` 的块交给 NSH 的文本选择处理：按住并在文字上拖动会在文字后面画出选择高亮，松开后选择保留；选择与复制行为由 NSH 的文本选择层负责，本库不另加菜单。`selection_color` 改变的是这条高亮的颜色。
+块本身在 UI Automation 中是一个启用的 `ControlType.Text` 节点，名称就是文本内容，不可获得焦点（`focusable == false`）。它不进入 Tab 顺序，鼠标与键盘都不会把焦点移到它上面。设置了 `selectable(true)` 的块交给 NSH 的文本选择处理：按住并在文字上拖动会在文字后面画出选择高亮，松开后选择保留；选择与复制行为由 NSH 的文本选择层负责，本库不另加菜单。`selection_color` 改变的是这条高亮的颜色。本库对每个块都显式写出斜体与可选状态，因此它们不会从外层继承：`FontStyle::Normal` 会清掉祖先的斜体，`selectable(false)` 会清掉祖先的可选样式，所以可选择的父视图里可以放一个不可选择的块（NSH 的 `view().selectable(true)` 让子块共享一个可选区，样张里的分组选择示例即如此）。父容器上的 `view().selectable(true)` 仍然决定整组文本能否被一起拖动选择；`selectable(true)` 的块用 `selection_color` 指定自己的高亮色。
 
 ## 动效
 
@@ -114,13 +114,16 @@ TextBlock 本身没有 WinUI 模板动画，也没有状态转换：它的外观
 - **部分属性不是响应式的**：`font_weight`、`font_style`、`wrapping`、`alignment`、`style`、`selectable` 在 NSH 里是构造时样式，改值需要重建元素；响应式的是表中标「是」的字段。
 - **选择高亮**：`selection_color` 是单一 `Hsla`，不会像 `AdaptiveColor` 那样在深浅色间自动切换；未设置时颜色和复制菜单由 NSH 平台选择层决定。
 - **`LineStackingStrategy` / `TextLineBounds`**：没有单独公开；行高以 `LineHeight` 的数值近似，未提供 `MaxHeight` 的完整语义。
+- **`NoWrap` 的硬行宽度**：NSH 0.9.0 只在单行布局里同时禁止折行并在槽位边缘截断（`nsh-core` 的 `no_wrap` 只在 `max_lines == 0` 时保留，而单行截断走 `max_lines == 1` 布局）。因此单行 `NoWrap` 文本按槽位宽度截断或裁剪；含显式换行的 `NoWrap` 文本在 `max_lines` 为正时交给 NSH 的限行布局，超过槽位宽度的硬行会按词折行而不是被截断，`max_lines == 0` 时按自然宽度排版、不在槽位边缘截断。需要严格单行截断时请勿在 `NoWrap` 文本里放显式换行。
 
 ## 验证
 
 [独立探针](../../scripts/windows/smoke_text_block.py) 只在测试自己启动的窗口上通过窗口消息和 UIA 工作（不移动系统光标、不抢焦点、不加屏蔽关闭的样式）；它覆盖：
 
 - 十个样式的盒高与盒宽，以及所有样例节点的 UIA 角色、启用状态、不可聚焦性；命名样式与裸样式的换行、字符省略号、裁剪、`MaxLines`（含 0 不限行）、`WrapWholeWords` 单行示例。
+- `NoWrap` 的显式换行：三行文本在 `MaxLines` 不限 / 2 / 1 下分别显示 3 / 2 / 1 行，后两者以省略号收尾，且不超出 340 DIP 的列。
 - 字重（Normal / Semibold / Bold 三档墨迹密度递增）、斜体、`CharacterSpacing` 宽度变化、`FontFamily`、强调色 `foreground`、内边距四边留白。
+- 斜体祖先里的 `FontStyle::Normal` 恢复为正体（像素笔画斜率），同一可选视图里 `selectable(false)` 的块不被分组拖动选中。
 - 选择高亮的颜色变化（拖动前后暖色像素计数与主色）。
 - 左 / 中 / 右 / 两端对齐的行列分布。
 - 响应式内容的展开与收起帧序列、四种外观（浅色、深色、高对比度预览、浅色减少动效）下的角色、强调色与选择高亮。

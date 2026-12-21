@@ -22,6 +22,10 @@ const LINE_HEIGHT_SAMPLE: &str =
     "A wrapped sentence inside a narrow column that occupies two lines.";
 const LONG_ONE: &str = "The quick brown fox jumps over the lazy dog and then keeps on running past the edge of the window";
 const LONG_TWO: &str = "A much longer paragraph that is meant to occupy at least three lines inside a narrow three hundred DIP column so its second line can be seen to end cleanly when the maximum line count is two";
+const EXPLICIT_LINES: &str = "First explicit line\nSecond explicit line\nThird explicit line";
+const STYLE_RESET_SAMPLE: &str = "Style reset upright: llllllllllllllllllllllllll";
+const GROUP_SELECTABLE: &str = "Group selection · enabled block";
+const GROUP_EXCLUDED: &str = "Group selection · disabled block";
 
 const ROLES: [(TextBlockStyle, &str, &str); 10] = [
     (
@@ -144,6 +148,35 @@ fn wrapping_cases(palette: Palette) -> impl IntoElement {
                 .wrapping(TextWrapping::WrapWholeWords)
                 .max_lines(1_u32)
                 .trimming(TextTrimming::WordEllipsis),
+        ))
+        // Explicit newlines are lines of their own: NoWrap must keep them and
+        // MaxLines must count them. MaxLines 0 shows all three, 2 cuts after
+        // the second line and 1 cuts after the first.
+        .child(specimen_case(
+            palette,
+            "NoWrap, three explicit lines, no limit",
+            EXPLICIT_LINES,
+            TextBlockSettings::new()
+                .wrapping(TextWrapping::NoWrap)
+                .trimming(TextTrimming::None),
+        ))
+        .child(specimen_case(
+            palette,
+            "NoWrap, explicit lines, max 2 lines, CharacterEllipsis",
+            EXPLICIT_LINES,
+            TextBlockSettings::new()
+                .wrapping(TextWrapping::NoWrap)
+                .max_lines(2_u32)
+                .trimming(TextTrimming::CharacterEllipsis),
+        ))
+        .child(specimen_case(
+            palette,
+            "NoWrap, explicit lines, max 1 line, CharacterEllipsis",
+            EXPLICIT_LINES,
+            TextBlockSettings::new()
+                .wrapping(TextWrapping::NoWrap)
+                .max_lines(1_u32)
+                .trimming(TextTrimming::CharacterEllipsis),
         ))
         .child(specimen_case(
             palette,
@@ -308,6 +341,36 @@ fn TextBlockSpecimen() -> impl IntoElement {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .font_style(FontStyle::Italic),
                             ))
+                            // Both children inherit italic from the same
+                            // parent: the first one's Normal style must reset
+                            // it, the second one's Italic style keeps it.
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(4.0))
+                                    .child(caption(
+                                        palette,
+                                        "Normal (first) and Italic (second) inside an italic parent",
+                                    ))
+                                    .child(
+                                        view()
+                                            .italic()
+                                            .flex_col()
+                                            .items_start()
+                                            .gap(px(4.0))
+                                            .child(fluent_text_block(
+                                                STYLE_RESET_SAMPLE,
+                                                TextBlockSettings::new().font_size(24.0),
+                                            ))
+                                            .child(fluent_text_block(
+                                                STYLE_RESET_SAMPLE,
+                                                TextBlockSettings::new()
+                                                    .font_size(24.0)
+                                                    .font_style(FontStyle::Italic),
+                                            )),
+                                    ),
+                            )
                             // Same string with and without tracking: the UIA width
                             // difference is the painted character spacing.
                             .child(specimen_case(
@@ -353,7 +416,26 @@ fn TextBlockSpecimen() -> impl IntoElement {
                                 TextBlockSettings::new()
                                     .selectable(true)
                                     .selection_color(hsla(0.08, 1.0, 0.55, 1.0)),
-                            )),
+                            ))
+                            // A selectable view lets its texts be selected
+                            // together. The enabled block opts in; the disabled
+                            // block keeps selectable(false) and stays out.
+                            .child(
+                                view()
+                                    .selectable(true)
+                                    .selection_color(hsla(0.08, 1.0, 0.55, 1.0))
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(6.0))
+                                    .child(fluent_text_block(
+                                        GROUP_SELECTABLE,
+                                        TextBlockSettings::new().selectable(true),
+                                    ))
+                                    .child(fluent_text_block(
+                                        GROUP_EXCLUDED,
+                                        TextBlockSettings::new().selectable(false),
+                                    )),
+                            ),
                     ))
                     .child(section(palette, "Alignment", alignment_cases()))
                     .child(section(

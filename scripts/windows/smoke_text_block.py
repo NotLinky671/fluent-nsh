@@ -86,6 +86,10 @@ CONSOLAS_SAMPLE = 'Consolas monospace 16'
 ACCENT_SAMPLE = 'Accent text'
 PADDED_SAMPLE = 'Padded text'
 SELECTABLE = 'Selectable text: drag across this sentence to copy it'
+EXPLICIT_LINES = 'First explicit line\nSecond explicit line\nThird explicit line'
+STYLE_RESET_SAMPLE = 'Style reset upright: llllllllllllllllllllllllll'
+GROUP_SELECTABLE = 'Group selection · enabled block'
+GROUP_EXCLUDED = 'Group selection · disabled block'
 
 LEFT = ('Left aligned text inside a fixed-width column that wraps onto '
         'another line')
@@ -247,6 +251,24 @@ def reveal(probe, name, count=1, role='Text'):
     raise AssertionError(f'could not scroll {count} × {name!r} into view')
 
 
+def reveal_adjacent(probe, first, second, role='Text'):
+    """Reveal `first`, then nudge the page until `second` (right below it) is
+    inside the client area too.  Both nodes come from the same settled tree."""
+    reveal(probe, first, role=role)
+    for notches in (0, 1, 1, 1, 1, 1, 1):
+        if notches:
+            wheel(probe, notches)
+        time.sleep(0.25)
+        tree = read_tree(probe)
+        if tree is None:
+            continue
+        one = named(tree, first, role)
+        two = named(tree, second, role)
+        if one and two and inside(probe, one[0], 1) and inside(probe, two[0], 1):
+            return one[0], two[0]
+    raise AssertionError(f'could not bring {second!r} next to {first!r} into view')
+
+
 def check_tree(probe):
     """Every sample is a non-empty enabled non-focusable UIA Text node.
 
@@ -260,6 +282,8 @@ def check_tree(probe):
     expected.update({
         NOWRAP_ELLIPSIS: 1, NOWRAP_CLIP: 1, WRAP_ELLIPSIS: 1, WRAP_CLIP: 1,
         WRAP_UNLIMITED: 1, BODY_STYLE: 1, WHOLE_WORDS: 1, LINE_HEIGHT_SAMPLE: 2,
+        EXPLICIT_LINES: 3, STYLE_RESET_SAMPLE: 2, GROUP_SELECTABLE: 1,
+        GROUP_EXCLUDED: 1,
         WEIGHT_SAMPLE: 3, ITALIC_SAMPLE: 1, SPACING_SAMPLE: 2,
         CONSOLAS_SAMPLE: 1, ACCENT_SAMPLE: 1, PADDED_SAMPLE: 1, SELECTABLE: 1,
         LEFT: 1, CENTER: 1, RIGHT: 1, JUSTIFY: 1, REACTIVE_STANDARD: 1,
@@ -347,6 +371,41 @@ def ink_rows(cropped, background, threshold=60.0):
     for y in range(height):
         rows.append(any(abs(lum(px[x, y]) - page) > threshold for x in range(width)))
     return rows
+
+
+def right_stem_lean(cropped, background):
+    """Least-squares slant of the rightmost ink edge: pixels right per pixel
+    down, positive when the top of the stroke leans right (italic).
+
+    STYLE_RESET_SAMPLE ends in a long run of lowercase 'l' stems.  Only rows
+    whose rightmost ink reaches the last 8% of the painted width can be the
+    last stem: descender rows (y, p, g) have no ink there.  On an upright face
+    that edge is vertical (slope 0); on an italic face it slants right toward
+    the top (slope about tan of the italic angle).
+    """
+    width, height = cropped.size
+    px = cropped.load()
+    page = lum(background)
+    rows = []
+    for y in range(height):
+        xs = [x for x in range(width) if abs(lum(px[x, y]) - page) > 60.0]
+        if xs:
+            rows.append((y, max(xs)))
+    if not rows:
+        return None
+    rightmost_x = max(x for _, x in rows)
+    limit = rightmost_x - max(2, round(0.08 * width))
+    stems = [(y, x) for y, x in rows if x >= limit]
+    if len(stems) < 6:
+        return None
+    n = len(stems)
+    mean_y = sum(y for y, _ in stems) / n
+    mean_x = sum(x for _, x in stems) / n
+    variance_y = sum((y - mean_y) ** 2 for y, _ in stems)
+    if variance_y == 0:
+        return None
+    slope = (sum((y - mean_y) * (x - mean_x) for y, x in stems) / variance_y)
+    return -slope
 
 
 def spans(flags):
@@ -517,6 +576,47 @@ def check_wrapping(probe, theme, state):
         f'{theme}: WrapWholeWords MaxLines=1 is {whole["h"]} px tall, not one line {one_line}')
     assert whole['w'] <= column, f'{theme}: WrapWholeWords overflows: {whole["w"]} > {column}'
 
+    # Explicit newlines are lines of their own even with NoWrap: MaxLines 0
+    # shows all three, MaxLines 2 cuts after the second line (ellipsis) and
+    # MaxLines 1 cuts after the first.
+    all_three_node, two_lines_node, one_line_node = reveal(probe, EXPLICIT_LINES, count=3)
+    explicit = {
+        'all three': (measure(probe, all_three_node, background), 3, False),
+        'max 2': (measure(probe, two_lines_node, background), 2, True),
+        'max 1': (measure(probe, one_line_node, background), 1, True),
+    }
+    for label, (measured, bands, ellipsis) in explicit.items():
+        rows = span_rows(measured['cropped'], background)
+        assert len(rows) == bands, (
+            f'{theme}: NoWrap explicit-newline text ({label}) shows {len(rows)} line band(s) '
+            f'{rows}, expected {bands}')
+        assert measured['w'] <= column, (
+            f'{theme}: NoWrap explicit-newline text ({label}) overflows: '
+            f'{measured["w"]} > {column}')
+        painted_ellipsis = ends_with_ellipsis(measured, background, scale, one_line)
+        assert painted_ellipsis is ellipsis, (
+            f'{theme}: NoWrap explicit-newline text ({label}) expected ellipsis='
+            f'{ellipsis}, measured {painted_ellipsis}; last runs '
+            f'{spans([c > 0 for c in measured["cols"]])[-4:]}')
+    three_h = explicit['all three'][0]['h']
+    two_h = explicit['max 2'][0]['h']
+    one_h = explicit['max 1'][0]['h']
+    assert 2.6 * one_line <= three_h <= 3.4 * one_line, (
+        f'{theme}: three explicit NoWrap lines measure {three_h} px against one line '
+        f'{one_line}: newlines were lost or wrapped')
+    assert 1.7 * one_line <= two_h <= 2.7 * one_line, (
+        f'{theme}: two explicit lines with MaxLines=2 measure {two_h} px against one line '
+        f'{one_line}')
+    assert one_h <= 1.3 * one_line, (
+        f'{theme}: one explicit line with MaxLines=1 measures {one_h} px against one line '
+        f'{one_line}')
+    assert three_h > two_h > one_h, (
+        f'{theme}: MaxLines did not decrease the height of explicit lines: '
+        f'{three_h} / {two_h} / {one_h}')
+    report(f'[{theme}] explicit newlines with NoWrap: heights unlimited/max2/max1='
+           f'{three_h}/{two_h}/{one_h}px, last-line ellipsis for the two limited blocks')
+    state['explicit_lines'] = {'three': three_h, 'two': two_h, 'one': one_h}
+
     body_style = measure(probe, reveal(probe, BODY_STYLE)[0], background)
     unlimited = measure(probe, reveal(probe, WRAP_UNLIMITED)[0], background)
     for name, measured in (('Body style', body_style), ('Wrap unlimited', unlimited)):
@@ -612,6 +712,25 @@ def check_formatting(probe, theme, state):
     assert sum(cols) / (cropped.width * cropped.height) > ital * 0.9, (
         f'{theme}: italic semibold text is sparsely painted')
 
+    # Both of these sit in the same italic parent view.  Their FontStyle
+    # values must be applied explicitly: Normal resets the inherited slant to
+    # an upright face, Italic keeps it slanting.
+    upright_node, slanted_node = reveal(probe, STYLE_RESET_SAMPLE, count=2)
+    upright = right_stem_lean(node_crop(probe, upright_node, background)[0], background)
+    slanted = right_stem_lean(node_crop(probe, slanted_node, background)[0], background)
+    assert upright is not None and slanted is not None, (
+        f'{theme}: the style reset sample has too few stem rows to measure: '
+        f'{upright}, {slanted}')
+    assert abs(upright) <= 0.04, (
+        f'{theme}: a Normal FontStyle block inside an italic parent still leans '
+        f'(stem slope {upright:+.3f} px/px); inherited italic was not reset')
+    assert slanted >= 0.09, (
+        f'{theme}: the Italic sibling inside the italic parent does not lean '
+        f'(stem slope {slanted:+.3f} px/px)')
+    report(f'[{theme}] FontStyle reset: upright stem lean={upright:+.3f} px/px, '
+           f'italic={slanted:+.3f} px/px')
+    state['style_reset'] = {'normal_lean': upright, 'italic_lean': slanted}
+
     base, spaced = reveal(probe, SPACING_SAMPLE, count=2)
     base = measure(probe, base, background)
     spaced = measure(probe, spaced, background)
@@ -694,6 +813,41 @@ def check_formatting(probe, theme, state):
     report(f'[{theme}] selection: warm pixels {count_warm(crop(before, box))} -> '
            f'{highlighted}, dominant band colour={band}')
     state['selection_band'] = band
+
+    # A selectable view selects across its texts.  The enabled block opted in
+    # (select_text); the excluded block kept selectable(false) (select_none),
+    # so a drag on it must not paint any highlight and a drag on the enabled
+    # block must not leak into it.
+    enabled_node, excluded_node = reveal_adjacent(probe, GROUP_SELECTABLE, GROUP_EXCLUDED)
+    enabled_box = local_box(probe, enabled_node)
+    excluded_box = local_box(probe, excluded_node)
+    before = frame(probe)
+    assert count_warm(crop(before, enabled_box)) == 0 and count_warm(crop(before, excluded_box)) == 0, (
+        f'{theme}: a group selection block is highlighted before any drag')
+    drag(probe, excluded_box, start_in=10 * scale, end_in=10 * scale)
+    time.sleep(0.3)
+    after_excluded_drag = frame(probe)
+    warm_enabled, warm_excluded = (
+        count_warm(crop(after_excluded_drag, enabled_box)),
+        count_warm(crop(after_excluded_drag, excluded_box)))
+    assert warm_enabled == 0 and warm_excluded == 0, (
+        f'{theme}: dragging the non-selectable block inside a selectable view painted '
+        f'{warm_enabled} warm pixels on the enabled block and {warm_excluded} on the '
+        f'excluded block; selectable(false) did not reset the inherited selection')
+    drag(probe, enabled_box, start_in=8 * scale, end_in=8 * scale)
+    time.sleep(0.35)
+    after_enabled_drag = frame(probe)
+    group_warm = count_warm(crop(after_enabled_drag, enabled_box))
+    leaked_warm = count_warm(crop(after_enabled_drag, excluded_box))
+    assert group_warm > 500, (
+        f'{theme}: dragging the enabled block of the selectable view painted only '
+        f'{group_warm} warm pixels')
+    assert leaked_warm == 0, (
+        f'{theme}: the selectable view highlight leaked {leaked_warm} warm pixels into '
+        f'the non-selectable block beside it')
+    report(f'[{theme}] group selection: non-selectable drag warm=0/0; enabled drag warm='
+           f'{group_warm}, excluded={leaked_warm}')
+    state['group_selection'] = {'enabled_warm': group_warm, 'excluded_warm': leaked_warm}
 
 
 def span_rows(cropped, background, threshold=60.0):

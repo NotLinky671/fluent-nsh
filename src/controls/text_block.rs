@@ -200,7 +200,8 @@ pub struct TextBlockSettings {
     /// `FontFamily`. `None` keeps the inherited font (the Fluent window sets
     /// `Segoe UI`). Reactive.
     pub font_family: Option<Prop<SharedString>>,
-    /// `FontStyle`. Defaults to [`FontStyle::Normal`]. Static.
+    /// `FontStyle`. Defaults to [`FontStyle::Normal`], which is set
+    /// explicitly so an italic ancestor cannot slant the glyphs. Static.
     pub font_style: FontStyle,
     /// `Foreground`. `None` uses the theme's primary text colour
     /// ([`Palette::ink`](crate::theme::Palette::ink)), which follows light,
@@ -226,7 +227,8 @@ pub struct TextBlockSettings {
     /// `Padding` in DIPs, one value per edge. Reactive.
     pub padding: Prop<Edges<f32>>,
     /// `IsTextSelectionEnabled`: the user can drag-select and copy the text
-    /// (via the context menu). Static.
+    /// (via the context menu). Static. `false` is set explicitly, so the
+    /// block stays out of a selectable ancestor's shared selection.
     pub selectable: bool,
     /// `SelectionHighlightColor`: the highlight drawn behind selected text.
     /// `None` keeps NSH's platform selection colour. NSH takes a single
@@ -370,19 +372,39 @@ impl TextBlockSettings {
     }
 }
 
-/// The number of lines the text engine is allowed to lay out for a
-/// combination of wrapping and `MaxLines`.
+/// The `MaxLines` value NSH needs for a combination of wrapping, `MaxLines`
+/// and whether the text contains an explicit line break.
 ///
-/// WinUI's `MaxLines` counts wrapped lines and `0` means no limit; a
-/// non-wrapping `TextBlock` is one line regardless. NSH only trims or clips
-/// when it is given a positive line limit, and it treats `max_lines == 1` as
-/// single-line text (`DWRITE_WORD_WRAPPING_NO_WRAP`), so `NoWrap` is expressed
-/// as one line.
-fn effective_line_count(wrapping: TextWrapping, max_lines: u32) -> u32 {
+/// WinUI counts every line — lines produced by wrapping and lines ended by
+/// an explicit newline — against `MaxLines`, and `0` means no limit. NSH
+/// 0.9.0 keeps `no_wrap` only while no positive line limit is set
+/// (`nsh-core-0.9.0/src/core/mod.rs:12123`: `no_wrap: max_lines == 0 &&
+/// no_wrap.unwrap_or(false)`), and only a positive limit makes its layout
+/// trim at the slot edge. Two consequences shape this mapping:
+///
+/// * A `NoWrap` block without any explicit line break can only ever show one
+///   line, so handing `1` to NSH is exact for every `MaxLines` value. It is
+///   also the only way NSH clamps and ellipsizes a nowrap line at the slot
+///   width: with `0`, NSH measures the paragraph at its natural width
+///   (1099 px for the probe sentence in a 340 DIP slot) and neither trims nor
+///   stays inside the slot.
+/// * Once the text has explicit line breaks, `MaxLines` must pass through
+///   unchanged: `0` shows every hard line, and a positive limit counts the
+///   hard lines the way WinUI does. (NSH's emergency word wrapping re-enters
+///   when a positive limit is combined with `NoWrap`; a `NoWrap` hard line
+///   longer than the slot can wrap instead of being cut — the measured NSH
+///   0.9.0 limitation recorded in the known deviations.)
+fn effective_line_count(wrapping: TextWrapping, max_lines: u32, has_explicit_break: bool) -> u32 {
     match wrapping {
-        TextWrapping::NoWrap => 1,
-        TextWrapping::Wrap | TextWrapping::WrapWholeWords => max_lines,
+        TextWrapping::NoWrap if !has_explicit_break => 1,
+        _ => max_lines,
     }
+}
+
+/// Whether NSH's text engine treats `text` as several hard lines
+/// (`nsh-platform-windows-0.9.0/src/text.rs:2818`).
+fn has_explicit_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r', '\u{2029}'])
 }
 
 /// The NSH overflow mode for a WinUI trimming mode. Both ellipsis modes
@@ -474,6 +496,7 @@ pub fn fluent_text_block(
     let wrapping = wrapping.unwrap_or_else(|| style.wrapping());
     let trimming = trimming.unwrap_or_else(|| Prop::from(style.trimming()));
 
+    let line_source = content;
     let mut text = text(content)
         .text_size(move || px(font_size.get()))
         .text_color(move || match foreground {
@@ -495,7 +518,13 @@ pub fn fluent_text_block(
                 font_size.get(),
             )))
         })
-        .number_of_lines(move || effective_line_count(wrapping, max_lines.get()))
+        .number_of_lines(move || {
+            effective_line_count(
+                wrapping,
+                max_lines.get(),
+                has_explicit_line_break(&line_source.get()),
+            )
+        })
         .text_overflow(move || ellipsize_mode(trimming.get()))
         .pt(move || px(padding.get().top))
         .pr(move || px(padding.get().right))
@@ -519,12 +548,21 @@ pub fn fluent_text_block(
     if let Some(family) = font_family {
         text = text.font_family(move || family.get());
     }
-    if font_style == FontStyle::Italic {
-        text = text.italic();
-    }
-    if selectable {
-        text = text.select_text();
-    }
+    // Both styles are set explicitly: NSH's `.italic()` only ever turns slant
+    // on, and `.select_text()` only ever turns selection on. Without a reset
+    // a Normal block inside an italic ancestor stays italic, and a
+    // non-selectable block inside a selectable ancestor stays selectable.
+    // NSH exposes the reset as the Tailwind `not-italic` utility (font-style:
+    // normal) and as `.select_none()` (user-select: none).
+    text = match font_style {
+        FontStyle::Italic => text.italic(),
+        FontStyle::Normal => text.app_class(Some("not-italic".into())),
+    };
+    text = if selectable {
+        text.select_text()
+    } else {
+        text.select_none()
+    };
     if let Some(color) = selection_color {
         text = text.selection_color(color);
     }
@@ -606,19 +644,38 @@ mod tests {
     }
 
     #[test]
-    fn a_no_wrap_block_is_one_line_regardless_of_max_lines() {
+    fn a_no_wrap_block_without_hard_breaks_is_one_line_for_every_max_lines() {
+        // There is no soft wrap to count, and NSH only clamps a nowrap line
+        // at its slot through the single-line layout.
         for max_lines in [0, 1, 2, 7] {
-            assert_eq!(effective_line_count(TextWrapping::NoWrap, max_lines), 1);
+            assert_eq!(
+                effective_line_count(TextWrapping::NoWrap, max_lines, false),
+                1
+            );
         }
     }
 
     #[test]
-    fn wrapped_blocks_limit_to_max_lines_and_zero_is_unlimited() {
-        for wrapping in [TextWrapping::Wrap, TextWrapping::WrapWholeWords] {
-            assert_eq!(effective_line_count(wrapping, 0), 0);
-            assert_eq!(effective_line_count(wrapping, 1), 1);
-            assert_eq!(effective_line_count(wrapping, 3), 3);
+    fn wrapping_modes_count_hard_breaks_through_max_lines() {
+        // Explicit newlines are lines of their own: 0 shows all of them and
+        // a positive limit cuts after that many, NoWrap included.
+        for wrapping in [
+            TextWrapping::NoWrap,
+            TextWrapping::Wrap,
+            TextWrapping::WrapWholeWords,
+        ] {
+            for max_lines in [0, 1, 2, 7] {
+                assert_eq!(effective_line_count(wrapping, max_lines, true), max_lines);
+            }
         }
+    }
+
+    #[test]
+    fn explicit_line_breaks_are_the_ones_nsh_counts() {
+        assert!(!has_explicit_line_break("single line, no hard break"));
+        assert!(has_explicit_line_break("first\nsecond"));
+        assert!(has_explicit_line_break("first\r\nsecond"));
+        assert!(has_explicit_line_break("first\u{2029}second"));
     }
 
     #[test]
