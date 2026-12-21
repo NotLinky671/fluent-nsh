@@ -9,9 +9,8 @@ every proposal, custom small/large steps, and a field without buttons.
 The probe checks the shapes WinUI's NumberBox documents: the UIA range and
 text, keyboard and wheel stepping, inline and flyout buttons, typing and
 committing, expression evaluation, clamping, validation hand-off, wrapping,
-disabled focus and Tab order, that the appearances paint, and exact pixel
-measurements of the spin glyphs the WinUI template specifies (their size,
-position, direction and the two-chevron shape of the compact indicator).
+disabled focus and Tab order, that the appearances paint, and pixel checks
+of the spin glyphs and the continuous rounded field border.
 """
 
 import argparse
@@ -554,7 +553,47 @@ def assert_flyout_ink(probe, popup, band):
             f'{where} {label}: the arrow is not centred in its button')
 
 
-def check_initial(probe, frame):
+def assert_outline(frame, box, origin, scale, *, focused, elevation, where):
+    """Read the straight section and both caps in the same bottom rows."""
+    x, y, width, height = box
+    left, top = x - origin[0], y - origin[1]
+    crop = frame.crop((left, top, left + width, top + height)).convert('RGB')
+    centre = width // 2
+    fill = crop.getpixel((centre, height - round(6 * scale)))
+    ink = crop.getpixel((centre, height - 1))
+    direction = tuple(b - a for a, b in zip(fill, ink))
+    weight = sum(d * d for d in direction)
+    assert weight >= 32 ** 2, f'{where}: no visible bottom stroke ({fill=} {ink=})'
+
+    def coverage(rgb):
+        return sum((c - a) * d for c, a, d in zip(rgb, fill, direction)) / weight
+
+    # WinUI rounds the 1 and 2 DIP insets to whole device pixels. At
+    # 150%, the official light crop has two strong grey rows or three blue
+    # rows. Compare against straight-edge ink, not the Gallery's theme RGB.
+    count = math.floor((2 if focused else 1) * scale + 0.5)
+    caps = []
+    for row in range(height - count, height):
+        samples = [coverage(crop.getpixel((col, row))) for col in range(width)]
+        assert samples[centre] >= 0.85, (
+            f'{where}: weak row {row - height} ({samples[centre]:.2f} of bottom ink)')
+        strong = [col for col, value in enumerate(samples) if value >= 0.75]
+        assert strong[-1] - strong[0] + 1 == len(strong), (
+            f'{where}: interrupted bottom stroke in row {row - height}')
+        caps.append((strong[0], width - 1 - strong[-1]))
+        if elevation:
+            assert max(samples) <= 1.06, f'{where}: dark overlap in row {row - height}'
+
+    # A real cap is not where the straight tile used to stop (4 DIP in),
+    # and the last row ends farther inward than the first on both sides.
+    assert max(caps[0]) <= math.ceil((2 if focused else 3) * scale), (
+        f'{where}: bottom band stops before the corners ({caps=})')
+    if count > 1 and scale >= 1.5:
+        assert all(first < last for first, last in zip(caps[0], caps[-1])), (
+            f'{where}: bottom caps do not taper ({caps=})')
+
+
+def check_initial(probe, frame, case):
     nodes = tree(probe)
     scale = probe.scale
     origin = helpers.client_origin(probe.hwnd)
@@ -615,6 +654,9 @@ def check_initial(probe, frame):
             assert abs(paint['center_x'] - found[label]['bounds'][2] / 2) <= 2.0, (
                 f'{where} {label}: the arrow is not centred in its button')
     assert_indicator_ink(probe, frame, nodes)
+    if case != 'contrast':
+        assert_outline(frame, node_from(nodes, 'Inline', SPINNER)['bounds'],
+                       origin, scale, focused=False, elevation=True, where=f'{case} rest')
 
 
 def assert_focus_order(probe):
@@ -639,7 +681,7 @@ def assert_focus_order(probe):
     wait_popup(probe, 0, 'Compact: flyout buttons outlived the focus')
 
 
-def assert_inline_and_wheel(probe):
+def assert_inline_and_wheel(probe, case):
     name = 'Inline'
     value, calls = 50, 0
     wait_readout(probe, name, str(value), calls)
@@ -675,6 +717,10 @@ def assert_inline_and_wheel(probe):
     calls += 1
     wait_readout(probe, name, '50', calls)
     wait_focus(probe, name)  # The buttons must not steal keyboard focus.
+    outline_box = node(probe, name, SPINNER)['bounds']
+    outline_origin = helpers.client_origin(probe.hwnd)
+    assert_outline(probe.capture(f'{case}-inline-focused'), outline_box, outline_origin,
+                   probe.scale, focused=True, elevation=False, where=f'{case} Inline focus')
 
     # Typing is a draft; Enter commits it once and reformats the text.
     replace_text(probe, name, '75')
@@ -703,6 +749,9 @@ def assert_inline_and_wheel(probe):
     calls += 1
     wait_readout(probe, name, '88', calls)
     wait_edit(probe, name, '88')
+    if case != 'contrast':
+        assert_outline(probe.capture(f'{case}-inline-blurred'), outline_box, outline_origin,
+                       probe.scale, focused=False, elevation=True, where=f'{case} Inline blur')
 
     # Out-of-range numbers are clamped to the nearer bound.
     focus_field(probe, name)
@@ -873,9 +922,9 @@ def assert_disabled(probe):
     assert readout_from(nodes, name) == ('5', 0)
 
 
-def assert_core(probe):
+def assert_core(probe, case):
     """Everything that must hold in every appearance."""
-    assert_inline_and_wheel(probe)
+    assert_inline_and_wheel(probe, case)
     # Compact: focusing opens the flyout under the field's right edge.
     focus_field(probe, 'Compact')
     wait_popup(probe, 2, 'Compact: flyout buttons did not appear on focus')
@@ -883,7 +932,9 @@ def assert_core(probe):
     field = node_from(nodes, 'Compact', SPINNER)
     fx, fy, fw, fh = field['bounds']
     popup = {b['name']: b for b in popup_buttons(nodes)}
-    probe.capture('compact-open')
+    frame = probe.capture('compact-open')
+    assert_outline(frame, field['bounds'], helpers.client_origin(probe.hwnd), probe.scale,
+                   focused=True, elevation=False, where=f'{case} Compact focus')
     probe.snapshot('compact-open')
     for label, button in popup.items():
         x, y, w, h = button['bounds']
@@ -941,9 +992,9 @@ def one_case(case, out):
         # Start from a clean page and record the resting fixture.
         frame = probe.capture(f'{case}-rest')
         probe.snapshot(f'{case}-rest')
-        check_initial(probe, frame)
+        check_initial(probe, frame, case)
         assert_focus_order(probe)
-        assert_core(probe)
+        assert_core(probe, case)
         if case == 'light':
             assert_expression(probe)
             assert_validation(probe)

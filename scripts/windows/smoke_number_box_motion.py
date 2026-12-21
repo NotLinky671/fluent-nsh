@@ -1,11 +1,12 @@
-"""Sample the NumberBox spin-button fill while the pointer moves.
+"""Sample the NumberBox spin-button fill and field focus border.
 
 The button rests transparent (the field surface shows through); the subtle
 fill under the pointer and while pressed is the only animated property of the
 control (the upstream DefaultRepeatButtonStyle's 83 ms BrushTransition).
 This recorder reads the screen pixel inside the Inline up button while the
 pointer enters, leaves, presses, releases and interrupts a fade, then repeats
-the hover in --reduced-motion.  Run the ordinary smoke_number_box.py first.
+the hover in --reduced-motion. Also record the field's discrete focus and
+blur changes at the bottom edge. Run the ordinary smoke_number_box.py first.
 """
 
 import sys
@@ -65,27 +66,37 @@ def run(case, flags, reduced):
             u.SetCursorPos(2, 2)
             report(f"{case} hover-out {trace(260, x, y, hdc)}")
             time.sleep(0.2)
-            if reduced:
-                return
-            u.SetCursorPos(x, y)
-            time.sleep(0.3)
-            u.mouse_event(0x0002, 0, 0, 0, 0)
-            report(f"{case} press     {trace(260, x, y, hdc)}")
-            time.sleep(0.15)
-            u.mouse_event(0x0004, 0, 0, 0, 0)
-            report(f"{case} release   {trace(260, x, y, hdc)}")
-            time.sleep(0.25)
-            u.SetCursorPos(2, 2)
-            time.sleep(0.35)
-            # Interrupt: start a hover, then leave the instant the fill changes.
-            u.SetCursorPos(x, y)
-            start = time.perf_counter()
-            while (time.perf_counter() - start) * 1000 < 40:
-                if g.GetPixel(hdc, x, y) & 0xFF != rest:
-                    break
-            u.SetCursorPos(2, 2)
-            report(f"{case} interrupt {trace(260, x, y, hdc)}")
-            time.sleep(0.2)
+            if not reduced:
+                u.SetCursorPos(x, y)
+                time.sleep(0.3)
+                u.mouse_event(0x0002, 0, 0, 0, 0)
+                report(f"{case} press     {trace(260, x, y, hdc)}")
+                time.sleep(0.15)
+                u.mouse_event(0x0004, 0, 0, 0, 0)
+                report(f"{case} release   {trace(260, x, y, hdc)}")
+                time.sleep(0.25)
+                u.SetCursorPos(2, 2)
+                time.sleep(0.35)
+                # Interrupt: start a hover, then leave the instant the fill changes.
+                u.SetCursorPos(x, y)
+                start = time.perf_counter()
+                while (time.perf_counter() - start) * 1000 < 40:
+                    if g.GetPixel(hdc, x, y) & 0xFF != rest:
+                        break
+                u.SetCursorPos(2, 2)
+                report(f"{case} interrupt {trace(260, x, y, hdc)}")
+                time.sleep(0.2)
+
+            fx, fy, fw, fh = nb.node(probe, 'Inline', nb.SPINNER)['bounds']
+            edge_x, edge_y = fx + fw // 2, fy + fh - 1
+            nb.click_plain_area(probe)
+            report(f"{case} border baseline {trace(100, edge_x, edge_y, hdc)}")
+            nb.click_field(probe, 'Inline')
+            report(f"{case} border focus    {trace(180, edge_x, edge_y, hdc)}")
+            nb.wait_focus(probe, 'Inline')
+            nb.click_field(probe, 'Expression')
+            report(f"{case} border blur     {trace(180, edge_x, edge_y, hdc)}")
+            nb.wait_focus(probe, 'Expression')
         finally:
             u.SetCursorPos(2, 2)
             u.ReleaseDC(0, hdc)
