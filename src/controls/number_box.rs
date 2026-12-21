@@ -699,8 +699,12 @@ pub fn fluent_number_box(
             }
         })
         .border_b(move || {
+            // The focused bottom edge is painted by `focus_stroke` below so
+            // its two-DIP line follows the same rounded corner arc as the
+            // template. NSH's per-side border otherwise leaves the last
+            // device pixels square at the right-hand cap.
             px(if focused.get() && !settings.disabled.get() {
-                2.0
+                0.0
             } else {
                 1.0
             })
@@ -789,6 +793,28 @@ pub fn fluent_number_box(
                 )
                 .child(field_corner(false))
                 .child(field_corner(true))
+        },
+    );
+
+    let focus_stroke = when(
+        move || focused.get() && !settings.disabled.get(),
+        move || {
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .child(
+                    view()
+                        .absolute()
+                        .bottom(px(0.0))
+                        .left(px(FIELD_RADIUS))
+                        .right(px(FIELD_RADIUS))
+                        .h(px(FIELD_RADIUS / 2.0))
+                        .bg(move || p.focus),
+                )
+                .child(focus_corner(false, p.focus))
+                .child(focus_corner(true, p.focus))
         },
     );
 
@@ -924,6 +950,7 @@ pub fn fluent_number_box(
         .focusable(false)
         .child(chrome)
         .child(elevation_stroke)
+        .child(focus_stroke)
         .child(input)
         .child(compact_indicator)
         .child(inline_buttons);
@@ -1091,6 +1118,49 @@ fn field_corner(right: bool) -> View {
                 StyleKey::BackgroundImage,
                 PropertyValue::Gradients(vec![gradient].into()),
             )])
+        });
+    let wrapper = view()
+        .absolute()
+        .bottom(px(0.0))
+        .w(px(FIELD_RADIUS))
+        .h(px(FIELD_RADIUS))
+        .overflow_hidden()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true);
+    let wrapper = if right {
+        wrapper.right(px(0.0)).rounded_br(px(FIELD_RADIUS))
+    } else {
+        wrapper.left(px(0.0)).rounded_bl(px(FIELD_RADIUS))
+    };
+    wrapper.child(disc)
+}
+
+/// One of the two bottom corners of the focused two-DIP stroke.
+///
+/// A per-side NSH border does not clip the focused bottom edge to the rounded
+/// corner at device-pixel precision. This quarter-disc keeps the focus line
+/// continuous while making its final pixels recede along the same arc as the
+/// unselected field border.
+fn focus_corner(right: bool, focus: AdaptiveColor) -> View {
+    let disc = view()
+        .absolute()
+        .top(px(-FIELD_RADIUS))
+        .left(px(if right { -FIELD_RADIUS } else { 0.0 }))
+        .w(px(FIELD_RADIUS * 2.0))
+        .h(px(FIELD_RADIUS * 2.0))
+        .rounded(px(FIELD_RADIUS))
+        .bg(move || focus)
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .mask_radial(move || {
+            vec![
+                (
+                    transparent_black(),
+                    percentage(2.0 / (FIELD_RADIUS * std::f32::consts::SQRT_2)),
+                )
+                    .into(),
+                (black(), percentage(1.0)).into(),
+            ]
         });
     let wrapper = view()
         .absolute()

@@ -193,17 +193,17 @@ impl Palette {
     /// The strong end, `ControlStrokeColorSecondary` (16.1 % black, 9.4 %
     /// white), composited on the page base: 204 in light, 53 in dark.
     pub(crate) const CONTROL_EDGE_STRONG: AdaptiveColor = AdaptiveColor::rgb(0xb6b6b6, 0x353535);
-    /// `TextControlElevationBorderBrush`'s upper stop,
-    /// `ControlStrokeColorDefault` (light `#0F000000`, dark `#12FFFFFF`), kept
-    /// as the raw alpha the WinUI brush declares. A text field fades this stop
-    /// into the strong one at its bottom edge; the opaque
-    /// [`Palette::CONTROL_EDGE`] is the approximation for borders that cannot
-    /// carry the gradient.
-    pub(crate) const TEXT_FIELD_EDGE: AdaptiveColor = edge(shade(15.0 / 255.0), veil(18.0 / 255.0));
+    /// `TextControlElevationBorderBrush`'s upper stop, composited over the
+    /// showcase's light page base. NSH paints the border over the field fill,
+    /// so the light value is pre-composited to the WinUI pixel (`#E5E5E5`)
+    /// instead of retaining the raw `#0F000000` alpha. The dark theme keeps
+    /// the raw white alpha because its field and page surfaces match closely.
+    pub(crate) const TEXT_FIELD_EDGE: AdaptiveColor = edge(shade(26.0 / 255.0), veil(18.0 / 255.0));
     /// `TextControlElevationBorderBrush`'s lower stop,
-    /// `ControlStrongStrokeColorDefault` (light `#72000000`, dark `#8BFFFFFF`).
+    /// `ControlStrongStrokeColorDefault`, pre-composited for the light page as
+    /// `#868686` and kept as the raw white alpha in the dark theme.
     pub(crate) const TEXT_FIELD_EDGE_STRONG: AdaptiveColor =
-        edge(shade(114.0 / 255.0), veil(139.0 / 255.0));
+        edge(shade(121.0 / 255.0), veil(139.0 / 255.0));
     /// The extra stroke alpha the elevation fade adds over the soft
     /// [`Palette::TEXT_FIELD_EDGE`] at the bottom edge of a text field: the
     /// strong stop with the soft stroke's share removed, so the soft ring and
@@ -721,15 +721,15 @@ mod tests {
         assert_eq!(Palette::CONTROL_EDGE_STRONG.light.to_hex(), "#B6B6B6");
         assert_eq!(Palette::CONTROL_EDGE.dark.to_hex(), "#303030");
         assert_eq!(Palette::CONTROL_EDGE_STRONG.dark.to_hex(), "#353535");
-        // The text field's gradient brush keeps the raw theme alphas of
-        // `TextControlElevationBorderBrush`.
-        assert_eq!(Palette::TEXT_FIELD_EDGE.light.a, 15.0 / 255.0);
+        // The light text-field stops are pre-composited because NSH paints
+        // over the field fill, while dark keeps the raw white alpha.
+        assert_eq!(Palette::TEXT_FIELD_EDGE.light.a, 26.0 / 255.0);
         assert_eq!(Palette::TEXT_FIELD_EDGE.dark.a, 18.0 / 255.0);
-        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.light.a, 114.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.light.a, 121.0 / 255.0);
         assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.dark.a, 139.0 / 255.0);
         // The fade layer adds only what the soft ring still misses, so the
         // two translucent layers composite back to the strong stop.
-        assert_eq!(Palette::TEXT_FIELD_EDGE_FADE.light.a, 99.0 / 240.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_FADE.light.a, 95.0 / 229.0);
         assert_eq!(Palette::TEXT_FIELD_EDGE_FADE.dark.a, 121.0 / 237.0);
         let over = |soft: f32, add: f32| 1.0 - (1.0 - soft) * (1.0 - add);
         assert!(

@@ -53,7 +53,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 项 | 值 | 依据 |
 | --- | --- | --- |
 | 字段 | 高 32 DIP，圆角 4 DIP，1 DIP 描边 | `TextControlThemeMinHeight`、`ControlCornerRadius`、`TextControlBorderThemeThickness`。 |
-| 字段描边渐变 | 静止时整圈 `ControlStrokeColorDefault`，底部 2 DIP 由该软端渐深到 `ControlStrongStrokeColorDefault`（最后 1 DIP 保持强端） | TextBox 模板的 `TextControlElevationBorderBrush`：`MappingMode="Absolute"`、`StartPoint="0,0"`、`EndPoint="0,2"` 的竖向 `LinearGradientBrush`，经 `ScaleY=-1 CenterY=0.5` 翻到底缘；停靠点 0.5 = 强端、1.0 = 软端。画法见[状态矩阵](#状态矩阵)。 |
+| 字段描边渐变 | 静止时整圈 `ControlStrokeColorDefault`，底部 2 DIP 由该软端渐深到 `ControlStrongStrokeColorDefault`（最后 1 DIP 保持强端） | TextBox 模板的 `TextControlElevationBorderBrush`：`MappingMode="Absolute"`、`StartPoint="0,0"`、`EndPoint="0,2"` 的竖向 `LinearGradientBrush`，经 `ScaleY=-1 CenterY=0.5` 翻到底缘；停靠点 0.5 = 强端、1.0 = 软端。画法见[状态矩阵](#状态矩阵)。聚焦时由独立的两 DIP `focus_stroke` 叠加层按同一圆角弧线收尾。 |
 | 最小宽度 | 120 DIP，默认横向拉伸 | `NumberBoxMinWidth` 与模板的 `HorizontalAlignment="Stretch"`。 |
 | 标题 | 14 DIP 文本，20 DIP 行高，下间距 8 DIP | 模板 `HeaderContentPresenter` 的 `TextBoxTopHeaderMargin="0,0,0,8"`，字体继承正文样式。 |
 | 文本内边距 | 左 10，右 6；Compact 右 26；Inline 右 72 | `TextControlThemePadding` 的左右值；`SpinButtonsColumn` 在 `SpinButtonsVisible` 状态宽 72；`NumberBoxPopupIndicatorMargin` 右 8 加 12 DIP 图标。 |
@@ -75,7 +75,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 | 状态 | 静止 | 指针悬停 | 聚焦 | 按钮按下 | 禁用 |
 | --- | --- | --- | --- | --- | --- |
 | 字段填充 | `control_fill` | `control_fill_hover` | `surface` | 同聚焦（按下发生在按钮上） | `control_fill_disabled` |
-| 字段描边 | `TEXT_FIELD_EDGE` 整圈 1 DIP；底部 2 DIP 由软端渐入 `TEXT_FIELD_EDGE_STRONG`（见下） | 同静止（渐变随填充保留） | 底边 `focus` 2 DIP，其余 1 DIP（`CONTROL_EDGE`；无渐变叠加） | 同聚焦 | 全部 `CONTROL_EDGE` 1 DIP（无渐变叠加） |
+| 字段描边 | `TEXT_FIELD_EDGE` 整圈 1 DIP；底部 2 DIP 由软端渐入 `TEXT_FIELD_EDGE_STRONG`（见下） | 同静止（渐变随填充保留） | `focus_stroke` 叠加两 DIP 底带并沿圆角逐行收尾；其余边 1 DIP（`CONTROL_EDGE`；无渐变叠加） | 同聚焦 | 全部 `CONTROL_EDGE` 1 DIP（无渐变叠加） |
 | 文本 | `ink` | `ink` | `ink` | `ink` | `disabled_text` |
 | 占位符 | `muted` | `muted` | `muted` | `muted` | `disabled_text` |
 | 光标 / 选区 | — | — | 光标 `ink`，选区 `focus` | — | 不显示光标 |
@@ -87,7 +87,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 
 步进按钮（内联与浮层）不画描边。上游模板虽给 `NumberBoxSpinButtonStyle` 设了 `BorderThickness="0,1,1,1"`、高对比度下给浮层按钮设了 2 DIP，但模板把 `RepeatButtonBorderBrush` 重定向到 `TextControlButtonBorderBrush`，而 `TextControlButtonBorderBrush` 在浅色、深色与高对比度字典里都是透明的 `SystemControlTransparentBrush`（`generic.xaml`）。所以按钮外观只有箭头与圆角 hover / pressed 填充，没有独立底板、方框或描边，与 WinUI Gallery 的 NumberBox 截图一致。
 
-字段的静止描边按上游 `TextControlElevationBorderBrush` 画成一条垂直渐变，而不是两块纯色边。NSH 的边框每边只能取一个颜色，圆角描边又沿对角线拼成，直接给底边换色会在圆角断面露出色差；所以实现分两层：`chrome` 用 NSH 的圆角描边整圈画 1 DIP 的 `TEXT_FIELD_EDGE`（四边同一软端，圆角是一条完整抗锯齿弧），上面再叠一层只补足底部所缺透明度的渐变——底缘 2 DIP 的带状区（左右各让开 4 DIP 圆角，`GradientKind::Linear { angle: deg(180.0) }`）由透明渐变到 `TEXT_FIELD_EDGE_FADE`，两枚 8 DIP 圆盘各被 `mask_radial` 裁出内半径 3 DIP、羽化到 3.1 DIP 的弧环，再由 `rounded_bl` / `rounded_br` 加 `overflow_hidden` 裁成四分之一圆。补量按 `(strong - soft) / (1 - soft)` 定义，`Palette::TEXT_FIELD_EDGE_FADE` 由 `TEXT_FIELD_EDGE` 与 `TEXT_FIELD_EDGE_STRONG` 推出（浅色 99/240，深色 121/237）：软端与补量合成正好落在强端，所以最底一行等于 `TEXT_FIELD_EDGE_STRONG` 叠在字段填充上的结果。叠加层不接收指针，也不进无障碍树。聚焦、禁用与高对比度时不画叠加层，沿用 `chrome` 的纯色描边。150 % DPI 实测（红通道）：浅色 / 减少动效上边 240、248（1.5 px 抗锯齿软边），底边 220、155、141（最末行 141 即强端叠白）；深色上边 40、32（字段面 24），底边 63、136、150；高对比度四边同为 255、128 / 128、255，没有渐变；聚焦时底边为 3 px 的 `focus`（浅色 RGB (15,108,189)），其余三边是软环的 `CONTROL_EDGE`（222、238 的抗锯齿边）。
+字段的静止描边按上游 `TextControlElevationBorderBrush` 画成一条垂直渐变，而不是两块纯色边。NSH 的边框每边只能取一个颜色，圆角描边又沿对角线拼成，直接给底边换色会在圆角断面露出色差；所以实现分两层：`chrome` 用 NSH 的圆角描边整圈画 1 DIP 的 `TEXT_FIELD_EDGE`（四边同一软端，圆角是一条完整抗锯齿弧），上面再叠一层只补足底部所缺透明度的渐变——底缘 2 DIP 的带状区（左右各让开 4 DIP 圆角，`GradientKind::Linear { angle: deg(180.0) }`）由透明渐变到 `TEXT_FIELD_EDGE_FADE`，两枚 8 DIP 圆盘各被 `mask_radial` 裁出内半径 3 DIP、羽化到 3.1 DIP 的弧环，再由 `rounded_bl` / `rounded_br` 加 `overflow_hidden` 裁成四分之一圆。补量按 `(strong - soft) / (1 - soft)` 定义，`Palette::TEXT_FIELD_EDGE_FADE` 由 `TEXT_FIELD_EDGE` 与 `TEXT_FIELD_EDGE_STRONG` 推出（浅色 95/229，深色 121/237）：软端与补量合成正好落在强端，所以最底一行等于 `TEXT_FIELD_EDGE_STRONG` 叠在字段填充上的结果。叠加层不接收指针，也不进无障碍树。聚焦状态不再依赖 NSH 的 per-side `border_b=2` 取整，而是由 `focus_stroke` 用两 DIP 实色底带和两个 `mask_radial` 四分之一圆角叠加层收尾，避免底边最后一两个设备像素方形伸入右下圆角；禁用与高对比度仍由 `chrome` 画纯色描边。150 % DPI 实测（红通道）：浅色 / 减少动效端点按页面基准预合成为约 229 → 134；深色上边 40、32（字段面 24），底边 63、136、150；高对比度四边同为 255、128 / 128、255，没有渐变；聚焦时底边为 3 px 的 `focus`（浅色 RGB (15,108,189)），右下角逐行收短，其余三边是 `CONTROL_EDGE` 抗锯齿软环。
 
 可选性（`#` 为聚焦的字段）：底部 2 DIP 的 `focus` 下划线是字段的聚焦指示；步进按钮是 `focusable=false` 的可点区域，不占 Tab 停点，也不画独立焦点环。禁用时字段不能取得焦点，文本不可编辑。
 
@@ -135,7 +135,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 - Compact 浮层画在宿主窗口内的 `overlay()` 上，而 WinUI 是独立 `Popup`：父元素裁剪时浮层可能被裁掉；贴近窗口边缘时由 NSH 选择换边或夹在安全区内（模板的 `-21` / `-27` 偏移不做逐像素复刻）。浮层背景用 `surface` 实色近似 WinUI 的 Acrylic 背景；阴影用 `theme_shadow(style, 16)`，高对比度下不加阴影。
 - WinUI 的键盘处理里还有 Gamepad A / B 确认与取消；NSH 桌面没有手柄输入通道，本实现没有这两条映射。
 - 与 Slider 相同，NSH 的 UIA `RangeValue` 把 `SmallChange` / `LargeChange` 按范围自动换算（0–100 时报告 5 与 20，0–10 时报告 0.5 与 2），不是本控件的 `small_change` / `large_change`；本控件自身的 `increment` / `decrement` 动作仍按 `small_change`。`SetValue` 的精确语义未在本次探针中作为通过条件。
-- NSH 把描边画在字段填充之上；WinUI 的 `BackgroundSizing="InnerBorderEdge"` 让描边与页面底色合成（官方浅色静止字段上缘在 `#F3F3F3` 上读 229），本实现用上游原始 alpha，在白底上读 240。`TEXT_FIELD_EDGE` 与渐变补量都保留原始 alpha，所以字段换成 `control_fill_hover` / `surface` 时描边随之变化；`CONTROL_EDGE`（禁用、聚焦非底边）仍是之前按页面底色预合成的实色近似。
+- NSH 把描边画在字段填充之上；WinUI 的 `BackgroundSizing="InnerBorderEdge"` 让描边与页面底色合成。本实现对浅色文本框的两个渐变端点使用页面基准上预合成的值，上缘约为 229、底缘约为 134，深色仍使用原始白色 alpha。`CONTROL_EDGE`（禁用、聚焦非底边）仍是之前按页面底色预合成的实色近似。
 - 浮层行高与校验提示等 WinUI 新版追加的可选模板部件（如有）没有包含；本实现对应快照 `144a053` 的 `DefaultNumberBoxStyle`。
 - Windows 10 没有 Segoe Fluent Icons：WinUI 的 `SymbolThemeFontFamily` 在那里落到 Segoe MDL2 Assets，本实现不依赖它，改画内置 Fluent System Icons 同义 SVG（同一 DIP 盒、上下镜像；150% 下墨迹 13 × 8 px 内联、14 × 8 px 浮层、9–10 × 14 px 指示）。该回退只在本机把 DirectWrite 查询强制为缺字后的回退构建里量过，未在真实 Windows 10 或 macOS 上运行。
 
@@ -145,7 +145,7 @@ view().w(px(200.0)).child(fluent_number_box(header, value, settings, change))
 
 - 几何：400 × 32 DIP 的字段（±2 px）；内联按钮 32 × 24 DIP、上边距 4、间隔 4、右距 4，且只出现在 Inline 字段；Compact 指示不单独成节点；浮层两枚按钮 36 × 36 DIP，纵向间隔 4 DIP，在字段下方、右边缘与字段右侧对齐（±12 DIP 容差内）。
 - 状态：各字段的 UIA `Spinner` 值 / 范围（含空值没有范围、禁用 `IsEnabled=false`）、编辑框文本与标题读取值、步进按钮在两端与空值 / 禁用时的启用状态；浅色、深色、高对比度预览、减少动效四种外观全部重跑核心交互。
-- 描边渐变：静止截图按 UIA 字段框逐像素读取四边与四角——浅色 / 减少动效上、左、右为 240、248 的抗锯齿软环，底边 220、155、141 逐行变深且末行等于强端叠白；深色上 40、32、底 63、136、150；高对比度四边是等宽白线（255、128 / 128、255）且无补量；聚焦、禁用时没有渐变叠加（数值见[状态矩阵](#状态矩阵)）。
+- 描边渐变：静止截图按 UIA 字段框逐像素读取四边与四角——浅色 / 减少动效端点按页面基准预合成为约 229 与 134，底边逐行变深且圆角处逐行收短；深色上 40、32、底 63、136、150；高对比度四边是等宽白线（255、128 / 128、255）且无补量；聚焦状态的两 DIP `focus_stroke` 底边同样按圆角逐行收短，禁用时没有渐变叠加（数值见[状态矩阵](#状态矩阵)）。
 - 字形像素：150% DPI 的静止截图按 45 级亮度差取墨迹。每个 Inline 字段的两枚箭头为 15 × 8 px（浅色 / 减少动效）或 17 × 9 px（深色 / 高对比度），要求落在 9.4–12.2 × 4.6–6.8 DIP 的带宽内；逐行宽度（上按钮向下变宽 = 朝上，下按钮向下收窄 = 朝下）、上 / 下纵向镜像与按钮内居中（±2 px）同时断言。Compact 指示为 14 × 18 px、上下两个 V 形由 2–4 行空白隔开，中心距字段右缘 14 DIP（±2 px）且垂直居中。浮层按钮从屏幕合成截图 `capture(composed=True)` 读取（首次绘制前每 50 ms 重试，最多 2 s）：18 × 10 px（浅 / 深 / 减少动效）或 18 × 11 px（高对比度），同样检查朝向与镜像。若 `%WINDIR%\Fonts\SegoeIcons.ttf` 不存在，探针改用内置回退的墨迹带（内联 7.7–9.6 × 4.6–6.8 DIP、指示 5.0–7.8 × 8.0–11.0 DIP、浮层 8.0–11.0 × 4.3–7.5 DIP），与 `symbol_glyph` 是否走字体的依据一致。
 - 内联与滚轮：未聚焦时滚轮不改变值；聚焦后方向键 / PageUp / PageDown、滚轮上下、两枚按钮点击各步进一次且焦点留在字段；打字只改草稿，Enter 提交、非法文本回退、Escape 恢复、失焦提交、越界夹取。
 - 表达式：`2 + 3 * 4` → 14，`2 ^ 3 ^ 2` → 64，`(1 + 2) * 3` → 9，越界 `200` → 100，`1 +` 非法时保持原值且不回调，`10 / 0` → 清空且无范围。
