@@ -1068,8 +1068,10 @@ fn spin_button(
 ///
 /// On Windows the glyph is drawn by Segoe Fluent Icons itself — the family
 /// WinUI's `SymbolThemeFontFamily` resolves to — so the character's ink and
-/// proportions are the template's. Elsewhere the pack's Fluent System Icon of
-/// the same meaning is fitted into a box of the same DIP size.
+/// proportions are the template's. Where that family is not installed (Windows
+/// 10) or does not map the character, and on other platforms, the pack's
+/// Fluent System Icon of the same meaning is fitted into a box of the same DIP
+/// size instead. [`symbol_font_has_glyph`] answers the first half of that.
 fn symbol_glyph(
     codepoint: &'static str,
     fallback: &'static str,
@@ -1077,17 +1079,18 @@ fn symbol_glyph(
     color: impl IntoReactive<AdaptiveColor>,
 ) -> AnyElement {
     #[cfg(windows)]
-    {
-        let _ = fallback;
+    let in_symbol_font = codepoint.chars().next().is_some_and(symbol_font_has_glyph);
+    #[cfg(not(windows))]
+    let in_symbol_font = false;
+    if in_symbol_font {
         text_label(codepoint)
-            .font_family("Segoe Fluent Icons")
+            .font_family(SYMBOL_FONT_FAMILY)
             .text_size(px(size))
             .text_color(color)
             .into_element()
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = codepoint;
+    } else {
+        // The built-in variants are authored at 16 DIP; the svg box fits that
+        // artwork into the template's FontSize, which may be 14, 16 or 12.
         match fluent_glyph(fallback) {
             Some(image) => svg(image).size(px(size)).text_color(color).into_element(),
             None => {
@@ -1105,7 +1108,82 @@ fn symbol_glyph(
     }
 }
 
-#[cfg(not(windows))]
+const SYMBOL_FONT_FAMILY: &str = "Segoe Fluent Icons";
+
+/// Whether the system's `Segoe Fluent Icons` face maps `codepoint`.
+///
+/// Windows 10 does not ship that family, and an older face may lack one of
+/// the three symbols the template uses. Both cases take the built-in icon
+/// path; the DirectWrite answer is read once per process (thread-safe) and
+/// only then cached, so a system that later gains the font is not consulted
+/// again until restart.
+#[cfg(windows)]
+fn symbol_font_has_glyph(codepoint: char) -> bool {
+    use std::sync::OnceLock;
+    static COVERAGE: OnceLock<[bool; 3]> = OnceLock::new();
+    let coverage = *COVERAGE.get_or_init(symbol_font_coverage);
+    match codepoint {
+        '\u{E70E}' => coverage[0],
+        '\u{E70D}' => coverage[1],
+        '\u{EC8F}' => coverage[2],
+        _ => false,
+    }
+}
+
+/// The three template characters: the inline and popup spin glyphs and the
+/// compact indicator.
+#[cfg(windows)]
+const SYMBOL_CODEPOINTS: [u32; 3] = [0xE70E, 0xE70D, 0xEC8F];
+
+#[cfg(windows)]
+fn symbol_font_coverage() -> [bool; 3] {
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_WEIGHT_NORMAL, DWriteCreateFactory, IDWriteFactory,
+    };
+    use windows::core::{BOOL, HSTRING};
+
+    fn probe() -> Option<[bool; 3]> {
+        // SAFETY: plain DirectWrite calls on locally owned COM interfaces;
+        // the shared factory outlives the collection and fonts borrowed here.
+        unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            let mut collection = None;
+            factory
+                .GetSystemFontCollection(&mut collection, false)
+                .ok()?;
+            let collection = collection?;
+            let (mut index, mut exists) = (0u32, BOOL(0));
+            collection
+                .FindFamilyName(&HSTRING::from(SYMBOL_FONT_FAMILY), &mut index, &mut exists)
+                .ok()?;
+            if !exists.as_bool() {
+                return Some([false; 3]);
+            }
+            let family = collection.GetFontFamily(index).ok()?;
+            // The symbols live in the face's Regular weight; asking for it
+            // explicitly avoids matching a bold or italic face that lacks them.
+            let font = family
+                .GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )
+                .ok()?;
+            let mut coverage = [false; 3];
+            for (slot, codepoint) in SYMBOL_CODEPOINTS.iter().enumerate() {
+                coverage[slot] = font
+                    .HasCharacter(*codepoint)
+                    .map(|has| has.as_bool())
+                    .unwrap_or(false);
+            }
+            Some(coverage)
+        }
+    }
+
+    probe().unwrap_or([false; 3])
+}
+
 fn fluent_glyph(name: &str) -> Option<nsh_core::element::ImageSrc> {
     use crate::icons::{IconStyle, icon_variant};
     // The pack has no 14 DIP authored size; the 16 DIP artwork is fitted into

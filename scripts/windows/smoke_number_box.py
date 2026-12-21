@@ -9,12 +9,15 @@ every proposal, custom small/large steps, and a field without buttons.
 The probe checks the shapes WinUI's NumberBox documents: the UIA range and
 text, keyboard and wheel stepping, inline and flyout buttons, typing and
 committing, expression evaluation, clamping, validation hand-off, wrapping,
-disabled focus and Tab order, and that the three appearances paint.
+disabled focus and Tab order, that the appearances paint, and exact pixel
+measurements of the spin glyphs the WinUI template specifies (their size,
+position, direction and the two-chevron shape of the compact indicator).
 """
 
 import argparse
 import ctypes
 import math
+import os
 import re
 import sys
 import time
@@ -65,6 +68,30 @@ CASES = {
 }
 
 TOLERANCE = 2
+
+# The spin glyphs. WinUI's template paints Segoe Fluent Icons characters:
+# E70E / E70D at the inline buttons' 14 DIP FontSize (TemplateBinding) and at
+# the flyout buttons' 16 DIP, and EC8F at 12 DIP for the compact indicator.
+# The ink is narrower than the font size. Measured at the probe's 150% DPI:
+#   symbol font   inline 15×8 px (light, reduced) / 17×9 px (dark, contrast)
+#                 flyout 18×10 px (light, reduced, dark) / 18×11 px (contrast)
+#                 indicator 14×18 px
+#   built-in SVG  inline 13×8 px, flyout 14×8 px, indicator 9–10×14 px
+# A machine without Segoe Fluent Icons (Windows 10) takes the built-in SVG
+# fallback of the same DIP box size, so it has its own bands. Both sets
+# admit the antialiasing widths around those measurements, and reject an
+# arrow drawn at 12 DIP, a filled wedge, or another artwork.
+SYMBOL_FONT_INK = {
+    'arrow': ((9.4, 12.2), (4.6, 6.8)),
+    'flyout': ((11.0, 13.2), (6.0, 8.2)),
+    'indicator': ((8.3, 10.4), (11.0, 13.0)),
+}
+BUILT_IN_INK = {
+    'arrow': ((7.7, 9.6), (4.6, 6.8)),
+    'flyout': ((8.0, 11.0), (4.3, 7.5)),
+    'indicator': ((5.0, 7.8), (8.0, 11.0)),
+}
+
 READOUT = re.compile(r'^(?P<name>[A-Za-z]+)\.Value = (?P<value>NaN|-?\d+(?:\.\d+)?);'
                      r' change calls = (?P<calls>\d+)$')
 
@@ -374,9 +401,163 @@ def range_matches(spinner, expected):
                for i, k in enumerate(('minimum', 'maximum', 'value')))
 
 
-def check_initial(probe):
+def ink_bands():
+    """The bands of the appearance this Windows paints: symbol font or SVG.
+
+    symbol_glyph uses Segoe Fluent Icons only when the family is installed
+    and maps the template character; Windows 10 has no such family and takes
+    the built-in Fluent System Icon fallback of the same DIP box size.
+    """
+    fonts = os.environ.get('WINDIR')
+    installed = bool(fonts) and (Path(fonts) / 'Fonts' / 'SegoeIcons.ttf').is_file()
+    return SYMBOL_FONT_INK if installed else BUILT_IN_INK
+
+
+def ink_box(frame, box, origin, *, floor=45):
+    """What one control paints: its ink box, row widths, spans and centre.
+
+    `frame` is a capture of the specimen's client area, `box` UIA screen
+    bounds, `origin` the client origin. A pixel is ink when its luma differs
+    from the median luma of the box by `floor` — the median is the fill
+    behind the glyph, so the same check reads light, dark and the
+    high-contrast preview (fill 255, 24 or 0) without a colour table.
+    """
+    x, y, width, height = box
+    left, top = x - origin[0], y - origin[1]
+    crop = frame.crop((left, top, left + width, top + height)).convert('RGB')
+    pixels = crop.tobytes()
+    luma = [0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
+            for i in range(0, len(pixels), 3)]
+    fill = sorted(luma)[len(luma) // 2]
+    mask = [[abs(luma[row * width + column] - fill) >= floor for column in range(width)]
+            for row in range(height)]
+    columns = [column for row in range(height) for column in range(width) if mask[row][column]]
+    if not columns:
+        return None
+    rows = [row for row in range(height) for column in range(width) if mask[row][column]]
+    first_column, last_column = min(columns), max(columns)
+    first_row, last_row = min(rows), max(rows)
+    row_counts, row_spans = [], []
+    for row in range(first_row, last_row + 1):
+        painted = [column for column in range(first_column, last_column + 1) if mask[row][column]]
+        row_counts.append(len(painted))
+        row_spans.append(painted[-1] - painted[0] + 1 if painted else 0)
+    return {
+        'width': last_column - first_column + 1,
+        'height': last_row - first_row + 1,
+        'x': first_column,
+        'y': first_row,
+        'count': len(columns),
+        'rows': row_counts,
+        'spans': row_spans,
+        'center_x': (first_column + last_column) / 2 + 0.5,
+    }
+
+
+def assert_arrow_ink(paint, label, scale, band, where, *, points_down):
+    """One spin arrow is a thin, correctly sized chevron pointing its way."""
+    assert paint is not None, f'{where}: the {label} arrow painted no ink'
+    (low_w, high_w), (low_h, high_h) = band
+    width, height = paint['width'] / scale, paint['height'] / scale
+    assert low_w <= width <= high_w, (
+        f'{where}: {label} arrow ink is {paint["width"]}x{paint["height"]} px '
+        f'({width:.1f}x{height:.1f} DIP), not the {low_w}-{high_w} DIP wide chevron expected')
+    assert low_h <= height <= high_h, (
+        f'{where}: {label} arrow ink is {paint["width"]}x{paint["height"]} px '
+        f'({width:.1f}x{height:.1f} DIP), not the {low_h}-{high_h} DIP tall chevron expected')
+    density = paint['count'] / (paint['width'] * paint['height'])
+    assert 0.12 <= density <= 0.55, (
+        f'{where}: {label} arrow ink is not a thin chevron (density {density:.2f})')
+    spans = paint['spans']
+    quarter = max(1, len(spans) // 4)
+    head = sum(spans[:quarter]) / quarter
+    tail = sum(spans[-quarter:]) / quarter
+    if points_down:
+        assert head > 1.5 * tail, f'{where}: {label} is not pointing down (spans {spans})'
+    else:
+        assert tail > 1.5 * head, f'{where}: {label} is not pointing up (spans {spans})'
+
+
+def assert_mirrored(up, down, where):
+    """The two arrows are one glyph flipped over: same box, mirrored rows."""
+    assert up is not None and down is not None, f'{where}: both arrows must paint'
+    assert len(up['rows']) == len(down['rows']), (
+        f'{where}: the arrows have different ink heights ({up["height"]} vs {down["height"]} px)')
+    for count, mirror in zip(up['rows'], reversed(down['rows'])):
+        assert abs(count - mirror) <= 2, (
+            f'{where}: Increase {up["rows"]} is not the vertical mirror of Decrease {down["rows"]}')
+
+
+def assert_indicator_ink(probe, frame, nodes):
+    """The compact indicator is EC8F: an up chevron over a down chevron."""
+    scale = probe.scale
+    origin = helpers.client_origin(probe.hwnd)
+    field = node_from(nodes, 'Compact', SPINNER)
+    fx, fy, fw, fh = field['bounds']
+    # The 16 DIP strip beside the value, 4 DIP inside the top and bottom:
+    # clear of the 1 DIP border (2 DIP in the high-contrast preview).
+    region = (fx + fw - round(20 * scale), fy + round(4 * scale),
+              round(16 * scale), fh - round(8 * scale))
+    paint = ink_box(frame, region, origin)
+    assert paint is not None, 'Compact indicator: nothing is painted beside the value'
+    (low_w, high_w), (low_h, high_h) = ink_bands()['indicator']
+    width, height = paint['width'] / scale, paint['height'] / scale
+    assert low_w <= width <= high_w and low_h <= height <= high_h, (
+        f'Compact indicator: ink is {paint["width"]}x{paint["height"]} px '
+        f'({width:.1f}x{height:.1f} DIP), not the {low_w}-{high_w} x {low_h}-{high_h} DIP glyph')
+    centre_x = region[0] + paint['center_x']
+    centre_y = region[1] + paint['y'] + paint['height'] / 2
+    assert abs(centre_x - (fx + fw - 14 * scale)) <= TOLERANCE, (
+        f'Compact indicator: centre {centre_x:.1f} is not 14 DIP inside the field right edge')
+    assert abs(centre_y - (fy + fh / 2)) <= 2, (
+        f'Compact indicator: centre {centre_y:.1f} is not vertically centred in the field')
+    rows, spans = paint['rows'], paint['spans']
+    blank = [index for index, count in enumerate(rows) if count == 0]
+    assert blank and len(blank) >= 2 and blank == list(range(blank[0], blank[0] + len(blank))), (
+        f'Compact indicator: EC8F needs an up chevron and a down chevron with a clear gap (rows {rows})')
+    upper, lower = spans[:blank[0]], spans[blank[-1] + 1:]
+    assert upper and lower and max(upper) > upper[0] and upper.index(max(upper)) >= len(upper) // 2, (
+        f'Compact indicator: the upper chevron should widen downwards (spans {spans})')
+    assert max(lower) > lower[-1] and lower.index(max(lower)) <= (len(lower) - 1) // 2, (
+        f'Compact indicator: the lower chevron should narrow downwards (spans {spans})')
+
+
+def assert_flyout_ink(probe, popup, band):
+    """The flyout's 16 DIP chevrons, read from the composed screen capture.
+
+    The flyout is its own HWND, so the window capture (PrintWindow) does not
+    contain it; BitBlt from the screen does. A freshly shown popup may not
+    have painted yet, hence the short retry.
+    """
+    assert set(popup) == {'Increase', 'Decrease'}, 'Compact flyout: both spin buttons must be present'
+    scale = probe.scale
+    paints = {}
+    for _ in range(40):
+        frame = capture(probe.hwnd, composed=True)
+        origin = helpers.client_origin(probe.hwnd)
+        paints = {label: ink_box(frame, button['bounds'], origin)
+                  for label, button in popup.items()}
+        if all(paint is not None for paint in paints.values()):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError('Compact flyout: the spin arrows never painted in the screen capture')
+    frame.save(probe.out / 'compact-open-composed.png')
+    print('compact-open-composed', frame.size)
+    where = 'Compact flyout'
+    assert_arrow_ink(paints['Increase'], 'Increase', scale, band, where, points_down=False)
+    assert_arrow_ink(paints['Decrease'], 'Decrease', scale, band, where, points_down=True)
+    assert_mirrored(paints['Increase'], paints['Decrease'], where)
+    for label, paint in paints.items():
+        width = popup[label]['bounds'][2]
+        assert abs(paint['center_x'] - width / 2) <= 2.0, (
+            f'{where} {label}: the arrow is not centred in its button')
+
+
+def check_initial(probe, frame):
     nodes = tree(probe)
     scale = probe.scale
+    origin = helpers.client_origin(probe.hwnd)
     for name, (text, expected_range, enabled, inline) in INITIAL.items():
         spinner = node_from(nodes, name, SPINNER)
         edit = node_from(nodes, name, EDIT)
@@ -418,6 +599,22 @@ def check_initial(probe):
                 f'{name}: gap between the inline buttons {down[0] - (up[0] + up[2])} px'
             assert abs((bx + bw) - (down[0] + down[2]) - 4 * scale) <= TOLERANCE, \
                 f'{name}: Decrease right inset {bx + bw - (down[0] + down[2])} px at scale {scale}'
+
+    bands = ink_bands()
+    inline_names = sorted(name for name, entry in INITIAL.items() if entry[3] != 'absent')
+    assert inline_names, 'the fixture has no inline spin buttons'
+    for name in inline_names:
+        found = field_buttons(nodes, name)
+        assert set(found) == {'Increase', 'Decrease'}, f'{name}: inline buttons missing for the glyph check'
+        paints = {label: ink_box(frame, button['bounds'], origin) for label, button in found.items()}
+        where = f'{name} inline'
+        assert_arrow_ink(paints['Increase'], 'Increase', scale, bands['arrow'], where, points_down=False)
+        assert_arrow_ink(paints['Decrease'], 'Decrease', scale, bands['arrow'], where, points_down=True)
+        assert_mirrored(paints['Increase'], paints['Decrease'], where)
+        for label, paint in paints.items():
+            assert abs(paint['center_x'] - found[label]['bounds'][2] / 2) <= 2.0, (
+                f'{where} {label}: the arrow is not centred in its button')
+    assert_indicator_ink(probe, frame, nodes)
 
 
 def assert_focus_order(probe):
@@ -705,6 +902,10 @@ def assert_core(probe):
                - 4 * probe.scale) <= TOLERANCE, 'Compact: flyout buttons need a 4 DIP gap'
     assert abs(popup['Increase']['bounds'][0] - popup['Decrease']['bounds'][0]) <= TOLERANCE
 
+    # The flyout arrows are the template's 16 DIP glyphs, in the composed
+    # screen capture because the flyout is its own HWND.
+    assert_flyout_ink(probe, popup, ink_bands()['flyout'])
+
     # The flyout buttons step by SmallChange (0.5) and keep the draft in step.
     click_button(probe, popup['Increase'])
     wait_readout(probe, 'Compact', '50.5', 1)
@@ -738,9 +939,9 @@ def assert_core(probe):
 def one_case(case, out):
     with running_case(out, case, CASES[case]) as probe:
         # Start from a clean page and record the resting fixture.
-        probe.capture(f'{case}-rest')
+        frame = probe.capture(f'{case}-rest')
         probe.snapshot(f'{case}-rest')
-        check_initial(probe)
+        check_initial(probe, frame)
         assert_focus_order(probe)
         assert_core(probe)
         if case == 'light':
