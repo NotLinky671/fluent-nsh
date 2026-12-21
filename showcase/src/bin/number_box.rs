@@ -6,7 +6,9 @@
 //! drives.
 
 use fluent_nsh::{
-    controls::{NumberBoxSettings, NumberBoxValidationMode, fluent_number_box, fluent_switch},
+    controls::{
+        NumberBoxSettings, NumberBoxValidationMode, fluent_number_box, fluent_toggle_switch,
+    },
     theme::{Appearance, FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
@@ -451,8 +453,8 @@ fn NumberBoxSpecimen() -> impl IntoElement {
             if std::env::args().any(|arg| arg == "--probe") {
                 return probe_page(palette).into_element();
             }
-            let theme_switch = fluent_switch(
-                "Dark theme",
+            let theme_switch = fluent_toggle_switch(
+                Prop::bind(|| Some(SharedString::from("Dark theme"))),
                 computed(dark),
                 palette.high_contrast,
                 move |checked| {
