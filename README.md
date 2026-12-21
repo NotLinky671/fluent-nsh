@@ -58,10 +58,13 @@ See the component table below for all available `--bin` targets.
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
+| TextBlock | `fluent_text_block`, `TextBlockSettings`, `TextBlockStyle`, `TextWrapping`, `TextTrimming`, `TextAlignment`, `FontStyle` | [text-block.md](docs/controls/text-block.md) | `text_block` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
 
 NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing it back to `value` keeps it. Inline / Compact spin buttons, expression evaluation, both validation modes and the known deviations are covered in [number-box.md](docs/controls/number-box.md).
+
+TextBlock is read-only text with the ten WinUI named styles: wrap / trim / max lines, alignment, character spacing, padding and pointer selection. It has no built-in transitions; the supported properties, template defaults and deviations (`WrapWholeWords`, `WordEllipsis`, no `Inlines`) are in [text-block.md](docs/controls/text-block.md).
 
 DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 

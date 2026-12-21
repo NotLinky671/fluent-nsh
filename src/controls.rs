@@ -18,6 +18,7 @@ mod selection_pill;
 mod slider;
 mod split_button;
 mod switch;
+mod text_block;
 mod text_field;
 mod toggle_input;
 mod toggle_switch;
@@ -49,6 +50,10 @@ pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
 };
 pub use self::switch::fluent_switch;
+pub use self::text_block::{
+    FontStyle, TextAlignment, TextBlockSettings, TextBlockStyle, TextTrimming, TextWrapping,
+    fluent_text_block,
+};
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
