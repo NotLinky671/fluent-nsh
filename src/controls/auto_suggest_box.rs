@@ -15,31 +15,21 @@ use nsh_core::element::{ImageSrc, input, text as text_label};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-use crate::icons::{IconStyle, icon_variant};
-use crate::theme::{FluentTheme, Palette};
+use crate::theme::FluentTheme;
 
 use super::selection_pill as pill;
+use super::text_field::{BUTTON_COLUMN, HelperButton, button, fluent_glyph, text_field};
 
 /// `TextControlThemeMinWidth`.
 const MIN_WIDTH: f32 = 64.0;
-/// `TextControlThemeMinHeight`.
-const FIELD_HEIGHT: f32 = 32.0;
-/// `ControlCornerRadius`.
-const FIELD_RADIUS: f32 = 4.0;
-const FIELD_BORDER: f32 = 1.0;
 /// `OverlayCornerRadius`.
 const FLYOUT_RADIUS: f32 = 8.0;
 /// `AutoSuggestListMaxHeight`.
 const MAX_LIST_HEIGHT: f32 = 374.0;
-/// The query and clear buttons are 32 DIP columns in the TextBox template.
-const BUTTON_COLUMN: f32 = 32.0;
 /// `AutoSuggestBoxRightButtonMargin`.
 const RIGHT_MARGIN: f32 = 4.0;
 /// The query button's left margin separates it from the clear button column.
 const QUERY_LEFT_MARGIN: f32 = 2.0;
-const HELPER_BUTTON_GROUP: &str = "auto-suggest-helper-button";
-/// The glyph in the query and clear buttons.
-const GLYPH_SIZE: f32 = 12.0;
 /// One row of the suggestion list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutoSuggestItem {
@@ -435,91 +425,25 @@ pub fn fluent_auto_suggest_box(
                     });
                 }
             })
-            .h_full()
-            .w_full()
-            .pl(px(10.0))
-            .pr(px(right_inset))
-            .border(px(0.0))
-            .bg(AdaptiveColor::TRANSPARENT)
-            .text_size(px(14.0))
-            .text_color(move || {
-                if disabled.get() {
-                    p.disabled_text
-                } else {
-                    p.ink
-                }
-            })
-            .placeholder_color(move || color(p.muted))
-            .caret_color(move || color(p.ink))
-            .selection_color(move || color(p.focus))
     };
 
-    // Draw the rounded fill and border on a non-interactive underlay so
-    // thickening the focused bottom border from 1 to 2 DIP matches WinUI's
-    // sibling BorderElement and does not shrink or shift the inner input.
-    let chrome = view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::None)
-        .accessibility_elements_hidden(true)
-        .rounded(px(FIELD_RADIUS))
-        .style_when(
-            move || open.get(),
-            |style| style.rounded_bl(px(0.0)).rounded_br(px(0.0)),
-        )
-        .border(px(FIELD_BORDER))
-        .border_color(move || {
-            if p.high_contrast {
-                p.ink
-            } else {
-                Palette::CONTROL_EDGE
-            }
-        })
-        .border_b(move || {
-            px(if focused.get() && !disabled.get() {
-                2.0
-            } else {
-                1.0
-            })
-        })
-        .border_b_color(move || {
-            if disabled.get() {
-                Palette::CONTROL_EDGE
-            } else if focused.get() {
-                p.focus
-            } else if p.high_contrast {
-                p.ink
-            } else {
-                Palette::CONTROL_EDGE_STRONG
-            }
-        })
-        .bg(move || {
-            if disabled.get() {
-                p.control_fill_disabled
-            } else if focused.get() {
-                p.surface
-            } else {
-                p.control_fill
-            }
-        });
-
-    let field = view()
-        .element_ref(&field_anchor)
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(MIN_WIDTH))
-        .h(px(FIELD_HEIGHT))
-        .p(px(FIELD_BORDER))
-        .on_layout(move |bounds: &Bounds<Points>| {
-            if bounds.size.width.0 != field_width.get_untracked() {
-                field_width.set(bounds.size.width.0);
-            }
-        })
-        .child(chrome)
-        .child(input);
+    let field = text_field(
+        p,
+        input,
+        move || text.get(),
+        focused,
+        disabled,
+        move || right_inset,
+        move || open.get(),
+    )
+    .element_ref(&field_anchor)
+    .items_center()
+    .min_w(px(MIN_WIDTH))
+    .on_layout(move |bounds: &Bounds<Points>| {
+        if bounds.size.width.0 != field_width.get_untracked() {
+            field_width.set(bounds.size.width.0);
+        }
+    });
 
     let field = if has_query {
         field.child(button(
@@ -773,97 +697,6 @@ pub fn fluent_auto_suggest_box(
                     .into_element()
             },
         ))
-}
-
-enum HelperButton {
-    Clear,
-    Query,
-}
-
-fn button(
-    p: Palette,
-    icon: Option<ImageSrc>,
-    label: SharedString,
-    disabled: Prop<bool>,
-    on_press: Rc<dyn Fn()>,
-    right: f32,
-    kind: HelperButton,
-) -> impl IntoElement {
-    let (height, inset_x, inset_y) = match kind {
-        HelperButton::Clear => (FIELD_HEIGHT, 0.0, 4.0), // AutoSuggestBoxDeleteButtonMargin
-        HelperButton::Query => (28.0, 1.0, 3.0),         // AutoSuggestBoxInnerButtonMargin
-    };
-    view()
-        .absolute()
-        .right(px(right))
-        .top(px((FIELD_HEIGHT - height) / 2.0))
-        .w(px(BUTTON_COLUMN))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .justify_center()
-        .group_named(HELPER_BUTTON_GROUP)
-        .focusable(false)
-        .role(AccessibilityRole::Button)
-        .label(label)
-        .disabled(disabled)
-        .disabled_style(|style| style.opacity(0.4))
-        .child(
-            view()
-                .absolute()
-                .left(px(inset_x))
-                .right(px(inset_x))
-                .top(px(inset_y))
-                .bottom(px(inset_y))
-                .rounded(px(FIELD_RADIUS))
-                .pointer_events(PointerEvents::None)
-                .accessibility_elements_hidden(true)
-                .group_hover_named(HELPER_BUTTON_GROUP, move |style| {
-                    style.bg(move || {
-                        if disabled.get() {
-                            AdaptiveColor::TRANSPARENT
-                        } else {
-                            p.subtle_fill_hover
-                        }
-                    })
-                })
-                .group_active_named(HELPER_BUTTON_GROUP, move |style| {
-                    style.bg(move || {
-                        if disabled.get() {
-                            AdaptiveColor::TRANSPARENT
-                        } else {
-                            p.subtle_fill_pressed
-                        }
-                    })
-                }),
-        )
-        .on_press(move || {
-            if !disabled.get_untracked() {
-                on_press();
-            }
-        })
-        .child(match icon {
-            Some(icon) => svg(icon)
-                .size(px(GLYPH_SIZE))
-                .text_color(move || {
-                    if disabled.get() {
-                        p.disabled_text
-                    } else {
-                        p.muted
-                    }
-                })
-                .into_element(),
-            None => text_label("×")
-                .text_size(px(14.0))
-                .text_color(p.muted)
-                .into_element(),
-        })
-}
-
-fn fluent_glyph(name: &str) -> Option<ImageSrc> {
-    icon_variant(name, GLYPH_SIZE as u16, IconStyle::Regular, None)
-        .and_then(|variant| variant.svg_markup().ok())
-        .map(|markup| ImageSrc::svg_markup(&markup))
 }
 
 /// The next choosable row in list order, wrapping at either end.

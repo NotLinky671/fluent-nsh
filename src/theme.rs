@@ -182,6 +182,17 @@ impl Palette {
     /// The strong end, `ControlStrokeColorSecondary` (16.1 % black, 9.4 %
     /// white), composited on the page base: 204 in light, 53 in dark.
     pub(crate) const CONTROL_EDGE_STRONG: AdaptiveColor = AdaptiveColor::rgb(0xb6b6b6, 0x353535);
+    /// `TextControlElevationBorderBrush`'s upper stop, composited over the
+    /// showcase's light page base. NSH paints the border over the field fill,
+    /// so the light value is pre-composited to the WinUI pixel (`#E5E5E5`)
+    /// instead of retaining the raw `#0F000000` alpha. The dark theme keeps
+    /// the raw white alpha because its field and page surfaces match closely.
+    pub(crate) const TEXT_FIELD_EDGE: AdaptiveColor = edge(shade(26.0 / 255.0), veil(18.0 / 255.0));
+    /// `TextControlElevationBorderBrush`'s lower stop,
+    /// `ControlStrongStrokeColorDefault`, pre-composited for the light page as
+    /// `#868686` and kept as the raw white alpha in the dark theme.
+    pub(crate) const TEXT_FIELD_EDGE_STRONG: AdaptiveColor =
+        edge(shade(121.0 / 255.0), veil(139.0 / 255.0));
     pub(crate) const ACCENT_EDGE: AdaptiveColor = edge(veil(20.0 / 255.0), veil(20.0 / 255.0));
     pub(crate) const ACCENT_EDGE_STRONG: AdaptiveColor =
         edge(shade(102.0 / 255.0), shade(35.0 / 255.0));
@@ -684,6 +695,12 @@ mod tests {
         assert_eq!(Palette::CONTROL_EDGE_STRONG.light.to_hex(), "#B6B6B6");
         assert_eq!(Palette::CONTROL_EDGE.dark.to_hex(), "#303030");
         assert_eq!(Palette::CONTROL_EDGE_STRONG.dark.to_hex(), "#353535");
+        // The light text-field stops are pre-composited because NSH paints
+        // over the field fill, while dark keeps the raw white alpha.
+        assert_eq!(Palette::TEXT_FIELD_EDGE.light.a, 26.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE.dark.a, 18.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.light.a, 121.0 / 255.0);
+        assert_eq!(Palette::TEXT_FIELD_EDGE_STRONG.dark.a, 139.0 / 255.0);
     }
 
     #[test]

@@ -41,10 +41,12 @@ function Read-Element($element) {
     }
     $range = $null
     $rangePattern = $null
-    if ($current.ControlType -eq [Windows.Automation.ControlType]::Slider -and
-        $element.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern, [ref]$rangePattern)) {
+    # Any element that offers RangeValue: Slider, Spinner (NumberBox), progress,
+    # scroll bars. The pattern answers whether or not the control type is one
+    # the probe used to special-case.
+    if ($element.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern, [ref]$rangePattern)) {
         $state = $rangePattern.Current
-        $range = @{ minimum = $state.Minimum; maximum = $state.Maximum; value = $state.Value }
+        $range = @{ minimum = $state.Minimum; maximum = $state.Maximum; value = $state.Value; small_change = $state.SmallChange; large_change = $state.LargeChange; readonly = $state.IsReadOnly }
     }
     $toggle = $null
     $selectionItem = $null
