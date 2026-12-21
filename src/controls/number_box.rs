@@ -760,6 +760,7 @@ pub fn fluent_number_box(
         settings.disabled,
         move || right_inset() + if show_clear() { BUTTON_COLUMN } else { 0.0 },
         || false,
+        None,
     )
     .element_ref(&field_anchor)
     .min_w(px(MIN_WIDTH))

@@ -410,6 +410,7 @@ pub fn fluent_password_box(
         settings.disabled,
         right_inset,
         || false,
+        Some(plaintext.into_element()),
     );
 
     let reveal = when(reveal_visible, move || {
@@ -431,7 +432,7 @@ pub fn fluent_password_box(
         },
     );
 
-    let field = field.child(plaintext).child(reveal);
+    let field = field.child(reveal);
     view()
         .flex_col()
         .w_full()

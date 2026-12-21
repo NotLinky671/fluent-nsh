@@ -214,6 +214,21 @@ def changed_text_pixels(before, after, edit, probe):
     return sum(max(pixel) > 12 for pixel in difference.get_flattened_data())
 
 
+def assert_focus_edge_unchanged(before, after, edit, probe):
+    """The plaintext overlay may change glyphs, never the focused bottom edge."""
+    ox, oy = helpers.client_origin(probe.hwnd)
+    x, y, width, height = edit['bounds']
+    scale = probe.scale
+    box = (
+        round(x - ox + 4 * scale),
+        round(y - oy + height - 3 * scale),
+        round(x - ox + width - 34 * scale),
+        round(y - oy + height),
+    )
+    difference = ImageChops.difference(before.crop(box), after.crop(box))
+    assert difference.getbbox() is None, 'password preview changed the focused bottom edge'
+
+
 def clipboard_set(text):
     """Put a known sentinel on the clipboard without using a UI toolkit."""
     user32 = ctypes.windll.user32
@@ -439,6 +454,7 @@ def check_core(probe, case):
     assert held_frame is not None, f'{case}: native pointer hold did not stay active'
     assert changed_text_pixels(masked_frame, held_frame, edit, probe) >= 50, (
         f'{case}: pointer hold did not visually reveal the password')
+    assert_focus_edge_unchanged(masked_frame, held_frame, edit, probe)
     wait_masked(probe, 'Default')
     wait_reveal(probe, 1, 'Show password')
     wait_focus(probe, 'Default')
@@ -455,6 +471,7 @@ def check_core(probe, case):
         assert masked(node(probe, 'Default')), 'Alt+F8 must not expose plaintext through UIA'
         assert changed_text_pixels(masked_frame, alt_frame, edit, probe) >= 50, (
             f'{case}: Alt+F8 did not visually reveal the password')
+        assert_focus_edge_unchanged(masked_frame, alt_frame, edit, probe)
     finally:
         release_shortcut(0x12, 0x77)
     wait_masked(probe, 'Default')
@@ -471,6 +488,7 @@ def check_core(probe, case):
     probe.snapshot(f'{case}-invoked')
     assert changed_text_pixels(masked_frame, invoked_frame, edit, probe) >= 50, (
         f'{case}: UIA invoke did not visually reveal the password')
+    assert_focus_edge_unchanged(masked_frame, invoked_frame, edit, probe)
     assert masked(node(probe, 'Default'))
     secure_clipboard_does_not_copy(probe, 'Default', sentinel)
     assert masked(node(probe, 'Default')), 'selecting/cutting a protected preview must keep UIA masked'

@@ -25,6 +25,7 @@ const FIELD_GRADIENT_FADE: f32 = 1.0;
 const TEXT_LEFT_INSET: f32 = 10.0;
 pub(super) const FIELD_GROUP: &str = "fluent-text-field";
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn text_field(
     p: Palette,
     input: Input,
@@ -33,6 +34,7 @@ pub(super) fn text_field(
     disabled: Prop<bool>,
     right_inset: impl Fn() -> f32 + 'static,
     joined: impl Fn() -> bool + Copy + 'static,
+    content_overlay: Option<AnyElement>,
 ) -> View {
     // Windows RichEdit uses the editor foreground for highlighted text too.
     // Only switch it when no unselected glyphs would change color.
@@ -100,7 +102,7 @@ pub(super) fn text_field(
             })
         });
 
-    view()
+    let field = view()
         .relative()
         .flex()
         .flex_row()
@@ -109,8 +111,15 @@ pub(super) fn text_field(
         .p(px(FIELD_BORDER))
         .group_named(FIELD_GROUP)
         .child(chrome)
-        .child(field_outline(p, focused, disabled, joined))
-        .child(input)
+        .child(input);
+    // An optional layer may cover the input's own glyphs, but it must stay
+    // beneath the outline so focused edges remain visible. PasswordBox uses
+    // this for its opaque plaintext preview over the masked editor.
+    let field = match content_overlay {
+        Some(overlay) => field.child(overlay),
+        None => field,
+    };
+    field.child(field_outline(p, focused, disabled, joined))
 }
 
 /// Fill a single even-odd ring with WinUI's vertical brush. Neither the
