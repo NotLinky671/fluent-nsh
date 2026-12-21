@@ -64,7 +64,7 @@ Slider `Ticks` start at the lower bound and keep the maximum reachable even with
 
 NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing it back to `value` keeps it. Inline / Compact spin buttons, expression evaluation, both validation modes and the known deviations are covered in [number-box.md](docs/controls/number-box.md).
 
-PasswordBox is a caller-controlled password field. Its default `Peek` reveal is hold-to-show while the enabled, focused, non-empty field is wider than 70 DIP; `Hidden` and `Visible` omit the reveal button. `change` is a proposal, and the plain Rust password state is not secure storage; see [password-box.md](docs/controls/password-box.md).
+PasswordBox is a caller-controlled password field. After the user types from empty, default `Peek` shows a reveal button when the enabled, focused, non-empty field is wider than 70 DIP; pointer hold, `Alt+F8` on Windows, or an assistive invoke paints a read-only plaintext preview over a primary editor that stays masked to UI Automation and clipboard Copy/Cut. Refocusing starts unarmed: clear and retype before revealing. `Hidden` and `Visible` omit the button. `change` is a proposal, and the plain Rust password state is not secure storage; see [password-box.md](docs/controls/password-box.md).
 
 DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 

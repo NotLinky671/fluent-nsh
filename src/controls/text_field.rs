@@ -23,7 +23,7 @@ const FIELD_OUTER_RADIUS: f32 = FIELD_RADIUS + FIELD_BORDER / 2.0;
 const FIELD_GRADIENT_FADE: f32 = 1.0;
 /// `TextControlThemePadding` left.
 const TEXT_LEFT_INSET: f32 = 10.0;
-const FIELD_GROUP: &str = "fluent-text-field";
+pub(super) const FIELD_GROUP: &str = "fluent-text-field";
 
 pub(super) fn text_field(
     p: Palette,

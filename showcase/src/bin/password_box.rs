@@ -164,6 +164,7 @@ fn probe_page(palette: Palette) -> View {
     let hidden = signal("Hidden seed".to_owned());
     let visible = signal("Visible seed".to_owned());
     let limited = signal(String::new());
+    let limited_placeholder = signal(SharedString::from("Type up to 8"));
     let disabled = signal("Protected".to_owned());
     let rejected = signal("Keep me".to_owned());
     let reactive = signal("Reactive seed".to_owned());
@@ -228,7 +229,7 @@ fn probe_page(palette: Palette) -> View {
                         Prop::bind(|| None::<SharedString>),
                         limited,
                         PasswordBoxSettings::new()
-                            .placeholder("Type up to 8")
+                            .placeholder(limited_placeholder)
                             .max_length(8),
                     move |next| limited.set(next.to_string()),
                 ),
@@ -325,6 +326,19 @@ fn probe_page(palette: Palette) -> View {
                 .child(action("Enable reactive", move || react_disabled.set(false)))
                 .child(action("Set reactive value", move || reactive.set("Programmatic".to_owned())))
                 .child(action("Clear reactive", move || reactive.set(String::new())))
+                // The probe changes the placeholder while no Header is set, so
+                // the editor's accessible name must follow it at runtime.
+                .child(action("Rename placeholder", move || {
+                    limited_placeholder.set(SharedString::from("Enter new passcode"))
+                }))
+                // This probe aid lets the native smoke test write the
+                // bound signal after focus has returned to the editor.
+                .child(action("Deferred set reactive", move || {
+                    let _task = spawn(async move {
+                        timer_until(nsh_core::time::now() + std::time::Duration::from_millis(1500)).await;
+                        reactive.set("Programmatic".to_owned());
+                    });
+                }))
                 .child(action("Max 4", move || max.set(4)))
                 .child(action("Unlimited", move || max.set(0)))
                 .child(action("Narrow", move || reactive_width.set(64.0)))

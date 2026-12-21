@@ -9,11 +9,15 @@
 //! boundary and the other known deviations from WinUI.
 
 use std::rc::Rc;
+use std::time::Duration;
 
-use super::text_field::{FIELD_HEIGHT, FIELD_RADIUS, fluent_glyph, text_field};
+use super::text_field::{FIELD_GROUP, FIELD_HEIGHT, FIELD_RADIUS, fluent_glyph, text_field};
 use nsh_core::element::after_render;
-use nsh_core::element::{ImageSrc, input, text as text_label};
+use nsh_core::element::desktop::current_window;
+use nsh_core::element::{ImageSrc, Selection, input, text as text_label};
+use nsh_core::keymap::{OverFocused, When};
 use nsh_core::prelude::*;
+use nsh_core::time;
 
 use crate::theme::{FluentTheme, Palette};
 
@@ -118,14 +122,20 @@ impl PasswordBoxSettings {
 ///
 /// The editor is masked by default. [`PasswordRevealMode::Peek`] adds the
 /// reveal button while the field is focused, non-empty and wider than five
-/// times the 14 DIP default font size (70 DIP); holding the button shows the
-/// password, and releasing, blurring, emptying the field or leaving Peek masks
-/// it again. [`PasswordRevealMode::Hidden`] never reveals it, while
+/// times the 14 DIP default font size (70 DIP). The field must first be
+/// cleared and typed into again after taking focus: an existing password,
+/// including one written to the signal programmatically, is not revealable
+/// until the user re-enters it. Holding the button or `Alt+F8` shows the
+/// password; releasing, blurring, emptying the field or leaving Peek masks it
+/// again. [`PasswordRevealMode::Hidden`] never reveals it, while
 /// [`PasswordRevealMode::Visible`] shows it as ordinary text.
 ///
 /// The caller-supplied signal contains the password in ordinary memory. NSH's
 /// native editor masks its own rendering, but this control does not provide
-/// a secure allocator or claim to erase Rust `String` buffers on drop.
+/// a secure allocator or claim to erase Rust `String` buffers on drop. During
+/// Peek reveal a non-interactive, accessibility-hidden native input paints the
+/// plain text over the masked editor; the focused masked editor remains the
+/// only password control exposed to UI Automation and the clipboard.
 pub fn fluent_password_box(
     header: impl Into<Prop<Option<SharedString>>>,
     password: Signal<String>,
@@ -141,6 +151,9 @@ pub fn fluent_password_box(
     let has_space = signal(false);
     let pressed = signal(false);
     let a11y_revealed = signal(false);
+    let key_revealed = signal(false);
+    let reveal_eligible = signal(false);
+    let selection = signal((0u32, 0u32));
     // The caller's signal is authoritative, but a proposed edit must be drawn
     // before the answer arrives. If the caller rejects it, clearing the draft
     // after this frame redraws the signal's old value.
@@ -155,16 +168,31 @@ pub fn fluent_password_box(
             has_space.get(),
             settings.disabled.get(),
             !shown().is_empty(),
+            reveal_eligible.get(),
         )
     };
     let reveal_visible = move || can_reveal();
-    let masks_text = move || {
-        password_is_masked(
+    let primary_masked = move || {
+        matches!(
             settings.reveal_mode.get(),
+            PasswordRevealMode::Hidden | PasswordRevealMode::Peek
+        )
+    };
+    let plaintext_preview = move || {
+        reveal_shows_plaintext(
+            settings.reveal_mode.get(),
+            can_reveal(),
             pressed.get(),
             a11y_revealed.get(),
-            can_reveal(),
+            key_revealed.get(),
         )
+    };
+    let right_inset = move || {
+        if reveal_visible() {
+            REVEAL_INSET
+        } else {
+            TEXT_INSET
+        }
     };
 
     // A reveal is only valid while its trigger remains available. This also
@@ -174,10 +202,76 @@ pub fn fluent_password_box(
         if !can_reveal() {
             pressed.set(false);
             a11y_revealed.set(false);
+            key_revealed.set(false);
         }
     });
+    // Clearing is the reset WinUI requires before a password can be revealed.
+    // Observe the effective (possibly draft) value: a rejected proposal returns
+    // to an empty caller-owned password without arming the reveal button.
+    effect(move || {
+        let empty = shown().is_empty();
+        reveal_eligible.set(eligibility_after_programmatic(
+            reveal_eligible.get_untracked(),
+            empty,
+        ));
+    });
 
-    let input = input()
+    // Key bindings in NSH deliver the press, not its release. Alt is a system
+    // modifier: poll the physical chord only while it is held, then cancel the
+    // task as soon as the chord, eligibility, focus or window goes away.
+    let key_timer = stored(None::<Spawned<()>>);
+    let key_owner = Owner::current();
+    let stop_key = move || {
+        key_revealed.set(false);
+        if let Some(task) = key_timer.replace(None) {
+            task.cancel();
+        }
+    };
+    current_window().on_focus_change(move |focused| {
+        if !focused {
+            stop_key();
+        }
+    });
+    let start_key_reveal = move || {
+        if !can_reveal() || key_revealed.get_untracked() || !shortcut_keys_held() {
+            return;
+        }
+        key_revealed.set(true);
+        if let Some(task) = key_timer.replace(None) {
+            task.cancel();
+        }
+        let task = key_owner.run(|| {
+            spawn(async move {
+                loop {
+                    timer_until(time::now() + Duration::from_millis(16)).await;
+                    if !key_revealed.get_untracked() {
+                        break;
+                    }
+                    if !shortcut_keys_held() {
+                        key_revealed.set(false);
+                        break;
+                    }
+                }
+            })
+        });
+        key_timer.replace(Some(task));
+    };
+    effect(move || {
+        if !focused.get() || !can_reveal() {
+            return;
+        }
+        on_key_with(
+            "Alt+F8",
+            KeyOptions {
+                when: When::Always,
+                over_focused: OverFocused::Always,
+                ..KeyOptions::default()
+            },
+            move |_| start_key_reveal(),
+        );
+    });
+
+    let primary = input()
         .element_ref(&anchor)
         .h_full()
         .w_full()
@@ -203,22 +297,32 @@ pub fn fluent_password_box(
         .selection_color(move || color(p.focus))
         .value(shown)
         .placeholder(move || settings.placeholder.get().to_string())
-        .masked(masks_text)
+        .masked(primary_masked)
         .max_length(move || effective_max_length(settings.max_length.get()))
-        .label(move || {
-            accessible_label(
-                header.get().as_deref(),
-                &settings.placeholder.get_untracked(),
-            )
-        })
+        .label(move || accessible_label(header.get().as_deref(), &settings.placeholder.get()))
         .focusable(move || !settings.disabled.get())
         .disabled(move || settings.disabled.get())
+        .on_selection_change(move |selected: &Selection| {
+            selection.set((selected.start, selected.end));
+        })
         .on_change(move |text: &str| {
             if settings.disabled.get_untracked() || text == shown() {
                 return;
             }
+            let was_empty = shown().is_empty();
             let next = text.to_owned();
             draft.set(Some(next.clone()));
+            reveal_eligible.set(eligibility_after_edit(
+                reveal_eligible.get_untracked(),
+                was_empty,
+                text,
+            ));
+            // Like WinUI, editing a Peek preview hides it unless the pointer
+            // is physically holding the reveal button down.
+            if !pressed.get_untracked() {
+                a11y_revealed.set(false);
+                key_revealed.set(false);
+            }
             (change.get())(next.into());
             after_render(move || {
                 draft.try_set(None);
@@ -230,31 +334,86 @@ pub fn fluent_password_box(
                 return;
             }
             focused.set(true);
+            reveal_eligible.set(false);
+            pressed.set(false);
+            a11y_revealed.set(false);
+            key_revealed.set(false);
         })
         .on_blur(move || {
             focused.set(false);
+            reveal_eligible.set(false);
             pressed.set(false);
             a11y_revealed.set(false);
+            stop_key();
         });
+    let plaintext = when(plaintext_preview, move || {
+        input()
+            .absolute()
+            .left(px(1.0))
+            .right(px(1.0))
+            .top(px(1.0))
+            .bottom(px(1.0))
+            .pl(px(10.0))
+            .pr(move || px(right_inset()))
+            .border(px(0.0))
+            .rounded(px(FIELD_RADIUS - 1.0))
+            .bg(move || {
+                if settings.disabled.get() {
+                    p.control_fill_disabled
+                } else if focused.get() {
+                    p.surface
+                } else {
+                    p.control_fill
+                }
+            })
+            .group_hover_named(FIELD_GROUP, move |style| {
+                style.bg(move || {
+                    if settings.disabled.get() {
+                        p.control_fill_disabled
+                    } else if focused.get() {
+                        p.surface
+                    } else {
+                        p.control_fill_hover
+                    }
+                })
+            })
+            .text_size(px(DEFAULT_FONT_SIZE))
+            .text_color(move || {
+                if settings.disabled.get() {
+                    p.disabled_text
+                } else if focused.get()
+                    && selection.get().0 == 0
+                    && selection.get().1 > 0
+                    && selection.get().1 as usize == shown().encode_utf16().count()
+                {
+                    p.on_accent
+                } else {
+                    p.ink
+                }
+            })
+            .caret_color(move || color(p.ink))
+            .selection_color(move || color(p.focus))
+            .value(shown)
+            .selected_range(selection)
+            .readonly(true)
+            .focusable(false)
+            .caret(false)
+            .pointer_events(PointerEvents::None)
+            .accessibility_elements_hidden(true)
+    });
 
     let field = text_field(
         p,
-        input,
+        primary,
         shown,
         focused,
         settings.disabled,
-        move || {
-            if reveal_visible() {
-                REVEAL_INSET
-            } else {
-                TEXT_INSET
-            }
-        },
+        right_inset,
         || false,
     );
 
     let reveal = when(reveal_visible, move || {
-        reveal_button(p, pressed, a11y_revealed)
+        reveal_button(p, pressed, a11y_revealed, key_revealed)
     });
     let header_element = when(
         move || header.get().is_some_and(|text| !text.is_empty()),
@@ -272,7 +431,7 @@ pub fn fluent_password_box(
         },
     );
 
-    let field = field.child(reveal);
+    let field = field.child(plaintext).child(reveal);
     view()
         .flex_col()
         .w_full()
@@ -303,39 +462,64 @@ fn has_reveal_space(width: f32) -> bool {
 }
 
 /// The template's Peek button is available only for an enabled, focused,
-/// non-empty field with room for its column. Hidden and Visible never show it.
+/// non-empty field that is eligible for another reveal and has room for its
+/// column. Hidden and Visible never show it.
 fn reveal_available(
     mode: PasswordRevealMode,
     focused: bool,
     has_space: bool,
     disabled: bool,
     non_empty: bool,
+    eligible: bool,
 ) -> bool {
-    mode == PasswordRevealMode::Peek && focused && has_space && !disabled && non_empty
+    mode == PasswordRevealMode::Peek && focused && has_space && !disabled && non_empty && eligible
 }
 
-/// Whether the native editor paints password bullets. A Peek reveal needs an
-/// available button and either a held pointer or an assistive toggle.
-fn password_is_masked(
+/// Clearing withdraws reveal eligibility. Editing from empty to non-empty is
+/// the one user action that grants it; writing a password into an already
+/// non-empty field or editing an existing password does not.
+fn eligibility_after_edit(eligible: bool, was_empty: bool, next: &str) -> bool {
+    if next.is_empty() {
+        false
+    } else if was_empty {
+        true
+    } else {
+        eligible
+    }
+}
+
+/// Programmatic writes never grant eligibility. An empty effective value does
+/// revoke it, so a later programmatic fill still cannot reveal without the user
+/// first typing into the empty editor.
+fn eligibility_after_programmatic(eligible: bool, empty: bool) -> bool {
+    if empty { false } else { eligible }
+}
+
+/// Only Peek uses the secondary plaintext input. Hidden stays masked and
+/// Visible keeps NSH's ordinary (intentionally accessible) plain editor.
+fn reveal_shows_plaintext(
     mode: PasswordRevealMode,
+    can_reveal: bool,
     pressed: bool,
     a11y_revealed: bool,
-    can_reveal: bool,
+    key_revealed: bool,
 ) -> bool {
-    match mode {
-        PasswordRevealMode::Hidden => true,
-        PasswordRevealMode::Visible => false,
-        PasswordRevealMode::Peek => !(can_reveal && (pressed || a11y_revealed)),
-    }
+    mode == PasswordRevealMode::Peek && can_reveal && (pressed || a11y_revealed || key_revealed)
 }
 
 /// The template's 30 DIP, non-tab-stop reveal button. Its underlay and glyph
 /// change immediately with pointer state (the PasswordBox template has no
 /// visual transitions). The hit target itself takes no keyboard focus, so
 /// holding it does not move the caret or its selection out of the editor.
-fn reveal_button(p: Palette, pressed: Signal<bool>, a11y_revealed: Signal<bool>) -> View {
+fn reveal_button(
+    p: Palette,
+    pressed: Signal<bool>,
+    a11y_revealed: Signal<bool>,
+    key_revealed: Signal<bool>,
+) -> View {
+    let active = move || pressed.get() || a11y_revealed.get() || key_revealed.get();
     let label = move || {
-        if pressed.get() || a11y_revealed.get() {
+        if active() {
             SharedString::from("Hide password")
         } else {
             SharedString::from("Show password")
@@ -389,7 +573,7 @@ fn reveal_button(p: Palette, pressed: Signal<bool>, a11y_revealed: Signal<bool>)
                 .accessibility_elements_hidden(true)
                 .group_hover_named(REVEAL_GROUP, move |style| {
                     style.bg(move || {
-                        if pressed.get() || a11y_revealed.get() {
+                        if active() {
                             p.subtle_fill_pressed
                         } else {
                             p.subtle_fill_hover
@@ -405,14 +589,28 @@ fn reveal_button(p: Palette, pressed: Signal<bool>, a11y_revealed: Signal<bool>)
                 .size(px(REVEAL_GLYPH_SIZE))
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true)
-                .text_color(move || {
-                    if pressed.get() {
-                        p.ink_tertiary
-                    } else {
-                        p.muted
-                    }
-                }),
+                .text_color(move || if active() { p.ink_tertiary } else { p.muted }),
         )
+}
+
+#[cfg(target_os = "windows")]
+fn shortcut_keys_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+
+    const ALT: i32 = 0x12;
+    const F8: i32 = 0x77;
+    // SAFETY: GetAsyncKeyState is a read-only query of the current keyboard
+    // state and accepts every virtual-key code.
+    unsafe {
+        (GetAsyncKeyState(ALT) as u16 & 0x8000 != 0) && (GetAsyncKeyState(F8) as u16 & 0x8000 != 0)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn shortcut_keys_held() -> bool {
+    // Alt+F8 is WinUI's Windows keyboard reveal gesture. NSH's other desktop
+    // backends do not expose its physical modifier state.
+    false
 }
 
 #[cfg(test)]
@@ -442,63 +640,93 @@ mod tests {
             true,
             true,
             false,
-            true
+            true,
+            true,
         ));
-        for (focused, space, disabled, non_empty) in [
-            (false, true, false, true),
-            (true, false, false, true),
-            (true, true, true, true),
-            (true, true, false, false),
+        for (focused, space, disabled, non_empty, eligible) in [
+            (false, true, false, true, true),
+            (true, false, false, true, true),
+            (true, true, true, true, true),
+            (true, true, false, false, true),
+            (true, true, false, true, false),
         ] {
             assert!(!reveal_available(
                 PasswordRevealMode::Peek,
                 focused,
                 space,
                 disabled,
-                non_empty
+                non_empty,
+                eligible,
             ));
         }
         for mode in [PasswordRevealMode::Hidden, PasswordRevealMode::Visible] {
-            assert!(!reveal_available(mode, true, true, false, true));
+            assert!(!reveal_available(mode, true, true, false, true, true));
         }
     }
 
     #[test]
-    fn reveal_modes_and_triggers_control_the_mask_and_invalid_reveals_mask() {
-        for (mode, pressed, a11y, available) in [
-            (PasswordRevealMode::Hidden, true, true, true),
-            (PasswordRevealMode::Hidden, false, true, false),
-        ] {
-            assert!(password_is_masked(mode, pressed, a11y, available));
+    fn reveal_eligibility_requires_a_user_edit_from_empty() {
+        // An existing password cannot be revealed just by focusing it.
+        assert!(!eligibility_after_edit(false, false, "seeded"));
+        assert!(!eligibility_after_edit(false, false, "seeded and edited"));
+        // Deleting to empty withdraws eligibility, even if it was granted.
+        assert!(!eligibility_after_edit(true, false, ""));
+        // Only entering text into an empty field grants it.
+        assert!(eligibility_after_edit(false, true, "a"));
+        assert!(eligibility_after_edit(true, true, "b"));
+        // Further user edits keep an existing grant.
+        assert!(eligibility_after_edit(true, false, "ab"));
+    }
+
+    #[test]
+    fn programmatic_writes_never_grant_reveal_eligibility() {
+        // A host fill, whether before focus or after, cannot arm the button.
+        assert!(!eligibility_after_programmatic(false, false));
+        assert!(eligibility_after_programmatic(true, false));
+        // A host clear does disarm an existing user entry.
+        assert!(!eligibility_after_programmatic(true, true));
+        assert!(!eligibility_after_programmatic(false, true));
+    }
+
+    #[test]
+    fn peek_preview_uses_the_plaintext_overlay_but_keeps_the_primary_editor_masked() {
+        assert!(matches!(
+            PasswordRevealMode::Peek,
+            PasswordRevealMode::Hidden | PasswordRevealMode::Peek
+        ));
+        assert!(!matches!(
+            PasswordRevealMode::Visible,
+            PasswordRevealMode::Hidden | PasswordRevealMode::Peek
+        ));
+        for mode in [PasswordRevealMode::Hidden, PasswordRevealMode::Visible] {
+            assert!(!reveal_shows_plaintext(mode, true, true, true, true));
         }
-        for (pressed, a11y, available) in [(true, false, false), (false, true, false)] {
-            assert!(!password_is_masked(
-                PasswordRevealMode::Visible,
-                pressed,
-                a11y,
-                available
-            ));
-        }
-        for (pressed, a11y) in [(false, false), (true, false), (false, true), (true, true)] {
-            assert!(password_is_masked(
-                PasswordRevealMode::Peek,
-                pressed,
-                a11y,
-                false
-            ));
-        }
-        assert!(password_is_masked(
+        assert!(!reveal_shows_plaintext(
             PasswordRevealMode::Peek,
             false,
-            false,
+            true,
+            true,
             true
         ));
-        for (pressed, a11y) in [(true, false), (false, true), (true, true)] {
-            assert!(!password_is_masked(
+        assert!(!reveal_shows_plaintext(
+            PasswordRevealMode::Peek,
+            true,
+            false,
+            false,
+            false
+        ));
+        for (pressed, a11y, key) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            assert!(reveal_shows_plaintext(
                 PasswordRevealMode::Peek,
+                true,
                 pressed,
                 a11y,
-                true
+                key,
             ));
         }
     }
