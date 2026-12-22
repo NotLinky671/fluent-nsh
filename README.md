@@ -60,6 +60,7 @@ See the component table below for all available `--bin` targets.
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
 | PasswordBox | `fluent_password_box`, `PasswordBoxSettings`, `PasswordRevealMode` | [password-box.md](docs/controls/password-box.md) | `password_box` |
 | TextBlock | `fluent_text_block`, `TextBlockSettings`, `TextBlockStyle`, `TextWrapping`, `TextTrimming`, `TextAlignment`, `FontStyle` | [text-block.md](docs/controls/text-block.md) | `text_block` |
+| TextBox | `fluent_text_box`, `TextBoxSettings` | [text-box.md](docs/controls/text-box.md) | `text_box` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
 
@@ -68,6 +69,8 @@ NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing i
 PasswordBox is a caller-controlled password field. After the user types from empty, default `Peek` shows a reveal button when the enabled, focused, non-empty field is wider than 70 DIP; pointer hold, `Alt+F8` on Windows, or an assistive invoke paints a read-only plaintext preview over a primary editor that stays masked to UI Automation and clipboard Copy/Cut. Refocusing starts unarmed: clear and retype before revealing. `Hidden` and `Visible` omit the button. `change` is a proposal, and the plain Rust password state is not secure storage; see [password-box.md](docs/controls/password-box.md).
 
 TextBlock is read-only text with the ten WinUI named styles: wrap / trim / max lines, alignment, character spacing, padding and pointer selection. It has no built-in transitions; the supported properties, template defaults and deviations (`WrapWholeWords`, `WordEllipsis`, no `Inlines`) are in [text-block.md](docs/controls/text-block.md).
+
+TextBox is a caller-controlled single- or multi-line field with an optional header, placeholder, clear button and the template's text properties (font size / family / italic / character spacing / foreground / selection highlight). The clear button appears on an enabled, focused, non-empty field; the field grows with its font size and, in multi-line mode, with its content instead of keeping a fixed height. `change` is a proposal, and the deviations are listed in [text-box.md](docs/controls/text-box.md).
 
 DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 

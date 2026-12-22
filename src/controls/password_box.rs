@@ -12,7 +12,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::text_field::{FIELD_GROUP, FIELD_HEIGHT, FIELD_RADIUS, fluent_glyph, text_field};
+use super::text_field::{
+    FIELD_GROUP, FIELD_HEIGHT, FIELD_RADIUS, FieldText, fluent_glyph, text_field,
+};
 use nsh_core::element::after_render;
 use nsh_core::element::desktop::current_window;
 use nsh_core::element::{ImageSrc, Selection, input, text as text_label};
@@ -415,6 +417,8 @@ pub fn fluent_password_box(
         right_inset,
         || false,
         Some(plaintext.into_element()),
+        FieldText::default(),
+        false,
     );
 
     let reveal = when(reveal_visible, move || {

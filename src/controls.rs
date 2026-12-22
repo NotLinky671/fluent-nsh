@@ -20,6 +20,7 @@ mod slider;
 mod split_button;
 mod switch;
 mod text_block;
+mod text_box;
 mod text_field;
 mod toggle_input;
 mod toggle_switch;
@@ -56,6 +57,7 @@ pub use self::text_block::{
     FontStyle, TextAlignment, TextBlockSettings, TextBlockStyle, TextTrimming, TextWrapping,
     fluent_text_block,
 };
+pub use self::text_box::{TextBoxSettings, fluent_text_box};
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
