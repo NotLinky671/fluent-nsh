@@ -413,6 +413,7 @@ pub fn fluent_password_box(
         primary,
         shown,
         focused,
+        signal(false),
         settings.disabled,
         right_inset,
         || false,

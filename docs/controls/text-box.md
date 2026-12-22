@@ -48,7 +48,7 @@ view().w(px(300.0)).child(fluent_text_box(
 | `font_style` | `FontStyle` | `Normal` | `FontStyle`：`Normal` 或 `Italic`。 |
 | `italic` | `bool` | — | `font_style` 的便捷写法。 |
 | `character_spacing` | `impl Into<Prop<f64>>` | `0.0` | `CharacterSpacing`，以 1/1000 em 为单位；1000 等于一个字号宽。 |
-| `foreground` | `Option<impl Into<Prop<AdaptiveColor>>>` | `None` | `Foreground`。`None` 用主题 `ink`，聚焦全选、禁用时仍走模板配色。 |
+| `foreground` | `Option<impl Into<Prop<AdaptiveColor>>>` | `None` | `Foreground`。`None` 用主题 `ink`，聚焦全选、禁用时仍走模板配色；`Some` 的固定色写入编辑器的已解析样式，悬停、聚焦、改宽度都不再被主题墨色替换，全选时也不切 `on_accent`（见已知偏差）。 |
 | `min_width` | `impl Into<Prop<f32>>` | `64.0` | `MinWidth`。设为 0 时由父布局决定。 |
 
 每个 `Prop` 都可以在运行时随信号变化，字号变化会同步改变字段高度。`FontStyle` 复用 `text_block` 的公开枚举。
@@ -66,15 +66,18 @@ view().w(px(300.0)).child(fluent_text_box(
 | 清空图标 | 12 DIP，`fluent_glyph("dismiss")`，缺失时用内置 12 px SVG 叉号 | 常态 `muted`，悬停 `ink_tertiary`，按下 `ink_secondary`。 |
 | 多行文本内边距 | 上 5 DIP、下 6 DIP | 模板 `TextControlThemePadding` 的纵向留白；单行由字段高度居中，不额外加内边距。 |
 
-清空按钮只在字段**可用、已聚焦、非只读且当前非空**时出现；点击清空后组件重新把焦点交回原生编辑器。模板的 `DeleteButton` 宽度为 30 DIP、右外边距 4 DIP，本实现按同一组数值绘制。
+清空按钮在字段**可用、非只读、当前非空，且已聚焦或指针悬停**时出现（模板 `ButtonVisible` 同为「聚焦或指针进入」）；点击清空后组件重新把焦点交回原生编辑器。模板的 `DeleteButton` 宽度为 30 DIP、右外边距 4 DIP，本实现按同一组数值绘制。
 
 ## 状态矩阵
 
 | 状态 | 文字 | 清空按钮 | 底色 / 边框 |
 | --- | --- | --- | --- |
 | 可用、未聚焦 | 无值用 `muted` 占位符；有值 `ink` | 省略 | 共享字段静止状态。 |
+| 可用、悬停、空 | 显示占位符 | 省略 | 共享字段悬停填充。 |
+| 可用、悬停、有值 | `ink`；设 `foreground` 时保持该色 | 显示「Clear text」 | 共享字段悬停填充。 |
 | 可用、聚焦、空 | 显示占位符 | 省略 | 共享字段聚焦状态。 |
 | 可用、聚焦、有值 | `ink`，选中时 `on_accent` | 显示「Clear text」 | 共享字段聚焦状态。 |
+| 可用、悬停且只读 | 可选择、复制，值不变 | 省略 | 共享字段悬停填充。 |
 | 只读 | 可选择、复制，值不变 | 省略 | 共享字段静止 / 聚焦状态。 |
 | 禁用 | `disabled_text` | 省略、不能聚焦 | 共享字段禁用状态。 |
 | 多行 | 换行并滚动；内容增长时字段随之变高 | 同单行的出现条件 | 同共享字段。 |
@@ -90,6 +93,7 @@ view().w(px(300.0)).child(fluent_text_box(
 ## 已知偏差与边界
 
 - **多行高度**：模板通过 `Height`/`MaxHeight` 约束多行字段并由内部滚动查看溢出内容；本实现让字段高度随内容增长，最小 32 DIP，由外层布局决定最终高度和是否有滚动条。需要固定高度的调用方应在外部给字段定高。
+- **悬停文字色**：模板的 `PointerOver` 视觉状态把 `ContentElement.Foreground` 换成 `TextControlForegroundPointerOver`（即主题墨色），本实现不让指针悬停或焦点改写文字色，只改字段填充与描边；这正是 `foreground` 在悬停时仍保持调用方颜色的原因，也是相对模板的一处刻意偏差。
 - **字符间距**按固定点偏移近似，不修改每个字形的推进量；大字距下字形边缘可能比 WinUI 更贴近，负值同理。间距单位与 WinUI 相同（1/1000 em）。
 - **拼写检查**只控制原生自动更正开关；WinUI 的红色波浪线与建议菜单不在本库范围内。
 - 不提供 `AcceptsTab`、`Description`、`Header` 模板选择器、`TextChanging` / `BeforeTextChanging` 取消委托或撤销历史；写入统一由调用方在 `change` 中完成。

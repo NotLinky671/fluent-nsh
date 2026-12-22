@@ -432,6 +432,7 @@ pub fn fluent_auto_suggest_box(
         input,
         move || text.get(),
         focused,
+        signal(false),
         disabled,
         move || right_inset,
         move || open.get(),

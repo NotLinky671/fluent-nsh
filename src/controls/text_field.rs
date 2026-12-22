@@ -86,6 +86,7 @@ pub(super) fn text_field(
     input: Input,
     text: impl Fn() -> String + 'static,
     focused: Signal<bool>,
+    hovered: Signal<bool>,
     disabled: Prop<bool>,
     right_inset: impl Fn() -> f32 + 'static,
     joined: impl Fn() -> bool + Copy + 'static,
@@ -97,6 +98,17 @@ pub(super) fn text_field(
     // Only switch it when no unselected glyphs would change color.
     let selection = signal((0u32, 0u32));
     let font_size = style.size;
+    // A caller's `Foreground` is a fixed colour, so it goes into the editor's
+    // resolved style rather than a per-frame closure: the native editor
+    // repaints from that style whenever it restyles (hover, focus, a width
+    // change), and a closure would be replaced by the theme's ink there.
+    let custom = style.foreground.map(|foreground| {
+        if disabled.get() {
+            color(p.disabled_text)
+        } else {
+            color(foreground.get())
+        }
+    });
     let input = input
         .on_selection_change(move |s: &nsh_core::element::Selection| {
             selection.set((s.start, s.end))
@@ -107,21 +119,6 @@ pub(super) fn text_field(
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
         .text_size(move || px(font_size.get()))
-        .text_color(move || {
-            if disabled.get() {
-                p.disabled_text
-            } else if focused.get()
-                && selection.get().0 == 0
-                && selection.get().1 > 0
-                && selection.get().1 as usize == text().encode_utf16().count()
-            {
-                p.on_accent
-            } else if let Some(foreground) = style.foreground {
-                foreground.get()
-            } else {
-                p.ink
-            }
-        })
         .placeholder_color(move || {
             if disabled.get() {
                 color(p.disabled_text)
@@ -134,6 +131,22 @@ pub(super) fn text_field(
             Some(selection) => selection.get(),
             None => color(p.focus),
         });
+    let input = match custom {
+        Some(foreground) => input.text_color(foreground),
+        None => input.text_color(move || {
+            if disabled.get() {
+                p.disabled_text
+            } else if focused.get()
+                && selection.get().0 == 0
+                && selection.get().1 > 0
+                && selection.get().1 as usize == text().encode_utf16().count()
+            {
+                p.on_accent
+            } else {
+                p.ink
+            }
+        }),
+    };
     // The single-line field centres one line in a fixed height; a multi-line
     // editor grows with its content from the same padding. The editor fills
     // the border's inner box, so its height follows the field height, not the
@@ -203,6 +216,8 @@ pub(super) fn text_field(
         })
         .p(px(FIELD_BORDER))
         .group_named(FIELD_GROUP)
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(chrome)
         .child(input);
     // An optional layer may cover the input's own glyphs, but it must stay

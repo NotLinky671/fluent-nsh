@@ -204,6 +204,8 @@ pub fn fluent_text_box(
     let change = stored(Rc::new(change) as Rc<dyn Fn(SharedString)>);
 
     let focused = signal(false);
+    // WinUI's `ButtonVisible` state covers "pointer over" as well as focus.
+    let hovered = signal(false);
     // The caller's signal is authoritative, but a proposed edit must be drawn
     // before the answer arrives. If the caller rejects it, clearing the draft
     // after this frame redraws the signal's old value.
@@ -213,7 +215,7 @@ pub fn fluent_text_box(
     let shown = move || draft.get().unwrap_or_else(|| text.get());
     let clear_visible = move || {
         clear_available(
-            focused.get(),
+            focused.get() || hovered.get(),
             settings.readonly.get(),
             settings.disabled.get(),
             &shown(),
@@ -303,6 +305,7 @@ pub fn fluent_text_box(
         primary,
         shown,
         focused,
+        hovered,
         settings.disabled,
         right_inset,
         || false,

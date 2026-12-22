@@ -758,6 +758,7 @@ pub fn fluent_number_box(
         input,
         display_text,
         focused,
+        signal(false),
         settings.disabled,
         move || right_inset() + if show_clear() { BUTTON_COLUMN } else { 0.0 },
         || false,
