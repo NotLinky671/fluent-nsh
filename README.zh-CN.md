@@ -59,12 +59,15 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
 | PasswordBox | `fluent_password_box`, `PasswordBoxSettings`, `PasswordRevealMode` | [password-box.md](docs/controls/password-box.md) | `password_box` |
+| TextBlock | `fluent_text_block`, `TextBlockSettings`, `TextBlockStyle`, `TextWrapping`, `TextTrimming`, `TextAlignment`, `FontStyle` | [text-block.md](docs/controls/text-block.md) | `text_block` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 
 NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 
 PasswordBox 是调用方持有值的密码输入框。用户在空值基础上输入后，默认 `Peek` 才会在可用、已聚焦、有值且宽度超过 70 DIP 时显示揭示按钮；按住按钮、Windows 上按住 `Alt+F8` 或辅助技术 `Invoke` 会在主编辑器上方绘制只读明文预览，主编辑器的 UIA 保护及剪贴板 Copy/Cut 路径保持不变。重新聚焦后需要清空并重新输入才能再次揭示。`Hidden` 与 `Visible` 不创建揭示按钮。`change` 是提案，普通 Rust 密码状态不是安全存储；布局、状态矩阵、无障碍与已知偏差见 [password-box.md](docs/controls/password-box.md)。
+
+TextBlock 是只读文本，带 WinUI 的十个命名字体样式：换行 / 截断 / 最大行数、对齐、字距、内边距与指针选择。它没有内置过渡；支持的属性、模板默认值与偏差（`WrapWholeWords`、`WordEllipsis`、不含 `Inlines`）见 [text-block.md](docs/controls/text-block.md)。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
