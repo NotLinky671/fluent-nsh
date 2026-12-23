@@ -70,7 +70,7 @@ fluent_rich_edit_box(
 - **标题与正文**：标题可用时用主题墨色，禁用则 `disabled_text`。正文默认继承根主题墨色；自定义 `font_family`、字号、字距写到根文档。`foreground` 仅静止生效；悬停或聚焦使用主题墨色（与 TextBox 的模板状态行为一致），禁用用 `disabled_text`。
 - **占位符**：当文档为空，编辑区绘制 `placeholder`，编辑后消失；只读且空时仍可见。占位符不是文档内容，不进入纯文本投影。
 - **样式映射**：`paragraph` 继承根样式；`heading` 为 Semibold，`heading[level=1..6]` 按基准字号取比例并设上限 28 / 24 / 20 / 18 / 16 DIP；`codeBlock` 用 Consolas、主题墨色、圆角 4 DIP 的 subtle 填充与内边距；`blockquote`、列表 marker 用 muted。mark 中 `bold` / `italic` / `underline` / `strike` 映射字重和装饰；`code` 为 Consolas 强调色、淡填充与圆角；`link` 为强调色下划线；`highlight` 在亮色用 `#fff3a3`，暗色用 `#6b5a00`。其余 schema 节点和 mark 由 NSH 默认样式处理。
-- **选区 / 光标**：未设 `selection_color` 时使用当前调色板的 focus 色；自定义值按具体 `Hsla` 原样用于亮 / 暗盘。光标用正文墨色。主题随应用 `Appearance` 更新，根样式与各 part style 由响应式闭包重算。
+- **选区 / 光标**：未设 `selection_color` 时使用当前调色板的 focus 色；自定义值按具体 `Hsla` 原样用于亮 / 暗盘。选区文字用与高亮对比度更高的白色或黑色重绘：默认亮盘白字、暗盘黑字，自定义选区按 `Hsla::readable_text()` 取色，高对比度预览的黄选区为黑字。实现不依赖 NSH 的选区前景 API（它只有高亮背景）：向共享 `EditorSession` 注入一个私有 inline decoration 插件，只给选区范围内的 span 加 Tailwind 文字色类，不改写文档 mark 或调用方插件。高亮另加 1 DIP 同色 outline，补住字形右侧的 side bearing，避免最后一个字被高亮切掉。光标用正文墨色。主题随应用 `Appearance` 更新，根样式与各 part style 由响应式闭包重算。
 
 ## 无障碍与动效
 
@@ -82,6 +82,7 @@ fluent_rich_edit_box(
 
 - **文档 API 不同**：WinUI 通过 `ITextDocument` / `ITextSelection`、`Document` 属性、事件与格式类型提供完整富文本域；本库直接共享 NSH `EditorSession`。本轮只包装纯文本创建 / 投影 / 替换、选区和 7 个 starter mark，格式化样式表中另有标题 / 代码块 / 引用等映射，但未提供一套模仿 WinUI 文档对象的 API。没有声称完整覆盖 WinUI 全部富文本编辑功能、自定义 IME 扩展或所有剪贴板格式。
 - **spell_check ≠ 拼写检查 UI**：仅映射 NSH 自动更正开关；不绘制波浪线、不提供候选菜单，也不实现 WinUI `IsSpellCheckEnabled` 的全部行为。
+- **选区文字色依赖本控件的插件**：选中字形反色来自 `fluent_rich_edit_box` 安装的私有 inline decoration 插件。共享会话若同时交给其他 RichEditor 视图，它们也会读到该 decoration，但只有本控件挂载时才会安装 / 更新；同一会话上挂两个本控件且选区色不同时，最后安装的颜色会统一作用于该文档状态。直接自建 `RichEditor` 或绕过本控件的视图没有这层文字色。文字色是具体 Tailwind 颜色类，不是动态主题 token；`selection_color` 变化会重建插件，主题切换由 `dark:` 变体处理。高对比度预览靠调色板对比度选黑字，不代表真实系统高对比度资源。
 - **无清空按钮 / 格式工具栏**：裸模板本来不内建工具栏，样张的 Bold / Italic / Underline / Strike / Code 是调用方按钮调用 `rich_edit_toggle_mark`；未新增 TextBox 式清空按钮。WinUI `Paste` / `Copy` / `Cut`、只读限制、撤销 / 重做等由 NSH 编辑器提供；若目标应用另行禁用命令，需通过 `EditorSession` 自行配置。
 - **颜色与排版近似**：`foreground` 是调用方静止覆盖，悬停 / 聚焦按模板切主题墨色；`selection_color` 是单一具体颜色，不是按亮暗变化的资源对。`character_spacing` 为固定点偏移；NSH 负责字体回退、字形和滚动条外观。高对比度探针使用库内 `with_high_contrast_preview()` 调色板，不代表实测了 Windows 系统高对比度主题。
 - **无原生动画参考**：模板快照只支持离散状态，未做 WinUI 实际运行录像；Gallery 的固定版本链接没有在本地成功取回，因此不把某张 Gallery 截图当验收基准。样张布局参考概览中的标题、占位符、只读、自定义字体和颜色用例。
@@ -89,5 +90,5 @@ fluent_rich_edit_box(
 
 ## 验证
 
-- **7 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这 7 项证明。
-- **原生非交互探针**：`python scripts/windows/smoke_rich_edit_box.py --exe target/debug/rich_edit_box.exe --out target/rich-edit-box-probe`，退出 0。它抓取四外观和画廊亮 / 暗，检查背景、主题 / 自定义选区色、自定义蓝色前景、UIA 文本与只读标志、几何和重绘。详细数据见[最终 Windows 验证记录](../validation-windows.md#richeditbox)和 `target/rich-edit-box-notes/probe.log`。
+- **10 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化，以及选区文字色的对比度选择、decoration 覆盖选区范围、切换颜色时插件幂等替换。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
+- **原生非交互探针**：`python scripts/windows/smoke_rich_edit_box.py --exe target/debug/rich_edit_box.exe --out target/rich-edit-box-probe`，退出 0。它抓取四外观和画廊亮 / 暗，检查背景、主题 / 自定义选区色、自定义蓝色前景、UIA 文本与只读标志、几何和重绘；还检查选中字形为白 / 黑反色、高亮内没有残留正文墨色、亮边越过最后一列字形，并在画廊双击选中 `toolbar` 重跑同一组像素断言。详细数据见[最终 Windows 验证记录](../validation-windows.md#richeditbox)和 `target/rich-edit-box-notes/probe.log`。

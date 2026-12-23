@@ -17,12 +17,16 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nsh_base::rich_editor::{
     commands,
     extensions::starter,
     model::Node,
-    state::{EditorState, EditorStateConfig, TextSelection},
+    state::{
+        Decoration, DecorationSet, EditorState, EditorStateConfig, Plugin, PluginKey, PluginSpec,
+        TextSelection,
+    },
     view::{EditorSession, NodeViews, PartStyles, RichEditorStyles, rich_editor},
 };
 use nsh_base::text_view::PartStyle;
@@ -177,6 +181,86 @@ impl RichEditBoxSettings {
     }
 }
 
+/// The plugin key prefix of the selected-text ink decoration. The class is
+/// part of the key, so a different selection colour replaces the plugin
+/// instead of adding a second one.
+const SELECTION_INK_PREFIX: &str = "fluent-rich-edit-box-selection-ink:";
+
+/// Recolours the glyphs under the selection: NSH draws the highlight under the
+/// text, so without this the selected text keeps the document's ink (black on
+/// the light theme's blue highlight).
+#[derive(Debug)]
+struct SelectionInk {
+    key: PluginKey,
+    class: SharedString,
+}
+
+impl PluginSpec for SelectionInk {
+    fn key(&self) -> PluginKey {
+        self.key.clone()
+    }
+
+    fn decorations(&self, state: &EditorState) -> Option<DecorationSet> {
+        let selection = state.selection();
+        let (from, to) = (selection.from(), selection.to());
+        if from >= to {
+            return None;
+        }
+        let mut attrs = BTreeMap::new();
+        attrs.insert("class".to_owned(), Value::from(self.class.as_ref()));
+        Some(DecorationSet::create(
+            state.doc(),
+            vec![Decoration::inline(from, to, attrs)],
+        ))
+    }
+}
+
+/// The decoration class for selected text: white or black, whichever reads
+/// better on each appearance's highlight. The Tailwind `dark:` variant makes
+/// one class follow the appearance without reconfiguring the session.
+fn selection_ink(p: Palette, settings: RichEditBoxSettings) -> String {
+    let (light, dark) = match settings.selection_color {
+        Some(color) => {
+            let color = color.get();
+            (color, color)
+        }
+        None => (p.focus.light, p.focus.dark),
+    };
+    let light = light.readable_text().to_hex();
+    let dark = dark.readable_text().to_hex();
+    if light == dark {
+        format!("text-[{light}]")
+    } else {
+        format!("text-[{light}] dark:text-[{dark}]")
+    }
+}
+
+/// Adds the selected-text ink plugin to `editor`, replacing an older class.
+fn ensure_selection_ink(editor: &EditorSession, class: &str) {
+    let key_name = format!("{SELECTION_INK_PREFIX}{class}");
+    let state = editor.state();
+    if state
+        .plugins()
+        .iter()
+        .any(|plugin| plugin.key().name() == key_name)
+    {
+        return;
+    }
+    let mut plugins: Vec<Plugin> = state
+        .plugins()
+        .iter()
+        .filter(|plugin| !plugin.key().name().starts_with(SELECTION_INK_PREFIX))
+        .cloned()
+        .collect();
+    plugins.push(Arc::new(SelectionInk {
+        key: PluginKey::new(&key_name),
+        class: SharedString::from(class.to_owned()),
+    }));
+    if let Ok(state) = state.reconfigure(plugins) {
+        editor.update_state(state);
+    }
+}
+
 /// The alias used by the docs for NSH's session handle. It is cheap to clone
 /// and shared by the editor view, formatting buttons and the caller.
 pub type RichEditSession = EditorSession;
@@ -324,6 +408,14 @@ pub fn fluent_rich_edit_box(
     let focused = signal(false);
     let hovered = signal(false);
     let primary = editor.clone();
+    // After the first frame, not during it: the plugin makes a new state, and
+    // the view is told about states once it exists. The selection colour may be
+    // a signal, so the class is kept in step.
+    let ink_editor = editor.clone();
+    effect(move || {
+        let class = selection_ink(p, settings);
+        ensure_selection_ink(&ink_editor, &class);
+    });
 
     let chrome = view()
         .absolute()
@@ -601,7 +693,15 @@ fn editor_styles(
     let mut styles = RichEditorStyles::default();
     styles.root = Some(PartStyle(style(root)));
     styles.caret = Some(PartStyle(style(StyleRefinement::default().bg(ink))));
-    styles.selection = Some(PartStyle(style(StyleRefinement::default().bg(selection))));
+    // The highlight covers the glyphs' advance; a 1 DIP outline in the same
+    // colour covers the side bearing of a trailing glyph (the last r of
+    // "toolbar"): the rect alone stops short of its ink.
+    styles.selection = Some(PartStyle(style(
+        StyleRefinement::default()
+            .bg(selection)
+            .outline(px(1.0))
+            .outline_color(selection),
+    )));
     styles.placeholder = Some(PartStyle(style(
         StyleRefinement::default().text_color(muted),
     )));
@@ -613,6 +713,7 @@ fn editor_styles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_base::rich_editor::state::DecorationKind;
     use nsh_core::element::Runtime;
 
     fn with_runtime<T>(f: impl FnOnce() -> T) -> T {
@@ -692,6 +793,86 @@ mod tests {
         assert_eq!(session.state().doc().child_count(), 2);
         rich_edit_set_text(&session, "");
         assert_eq!(rich_edit_plain_text(&session), "");
+    }
+
+    #[test]
+    fn selection_ink_contrasts_with_the_highlight() {
+        with_runtime(|| {
+            assert_eq!(
+                selection_ink(Palette::STANDARD, RichEditBoxSettings::new()),
+                "text-[#FFFFFF] dark:text-[#000000]"
+            );
+            let green = Hsla {
+                h: 1.0 / 3.0,
+                s: 1.0,
+                l: 0.25,
+                a: 1.0,
+            };
+            let custom = RichEditBoxSettings::new().selection_color(green);
+            assert_eq!(selection_ink(Palette::STANDARD, custom), "text-[#FFFFFF]");
+        });
+    }
+
+    #[test]
+    fn the_selection_ink_plugin_decorates_the_selected_range() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("hello world");
+            let class = selection_ink(Palette::STANDARD, RichEditBoxSettings::new());
+            ensure_selection_ink(&session, &class);
+            let key = session
+                .state()
+                .plugins()
+                .iter()
+                .find(|plugin| plugin.key().name().starts_with(SELECTION_INK_PREFIX))
+                .map(|plugin| plugin.key())
+                .expect("the selection ink plugin is installed");
+            // A caret has no glyphs to recolour.
+            assert!(
+                key.get(&session.state())
+                    .expect("plugin")
+                    .decorations(&session.state())
+                    .is_none()
+            );
+            rich_edit_set_selection(&session, 1, 6);
+            let decorations = key
+                .get(&session.state())
+                .expect("plugin")
+                .decorations(&session.state())
+                .expect("the selected range is decorated");
+            let decoration = decorations.iter().next().expect("one decoration");
+            assert_eq!((decoration.from, decoration.to), (1, 6));
+            let DecorationKind::Inline { attrs, .. } = &decoration.kind else {
+                panic!("the selection is decorated inline");
+            };
+            assert_eq!(
+                attrs.get("class").and_then(Value::as_str),
+                Some(class.as_str())
+            );
+        });
+    }
+
+    #[test]
+    fn a_new_selection_ink_replaces_the_old_one() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("hello");
+            let class = selection_ink(Palette::STANDARD, RichEditBoxSettings::new());
+            ensure_selection_ink(&session, &class);
+            let count = session.state().plugins().len();
+            ensure_selection_ink(&session, &class);
+            assert_eq!(session.state().plugins().len(), count);
+            ensure_selection_ink(&session, "text-[#123456]");
+            let state = session.state();
+            let inks: Vec<_> = state
+                .plugins()
+                .iter()
+                .filter(|plugin| plugin.key().name().starts_with(SELECTION_INK_PREFIX))
+                .collect();
+            assert_eq!(inks.len(), 1);
+            assert_eq!(
+                inks[0].key().name(),
+                &format!("{SELECTION_INK_PREFIX}text-[#123456]")
+            );
+        });
     }
 
     #[test]

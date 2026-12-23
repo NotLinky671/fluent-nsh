@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts' / 'windows'))
 
-from smoke_windows import capture, click, eventually, helpers, named, specimen
+from smoke_windows import capture, click, eventually, helpers, named, post, specimen
 
 
 # Rust Debug output in the specimen status: backslash-n is two literal characters.
@@ -57,6 +57,22 @@ def press(probe, name, role):
     click(probe.hwnd, x, y)
 
 
+def point(probe, node, dx, dy):
+    left, top, _, _ = node['bounds']
+    ox, oy = helpers.client_origin(probe.hwnd)
+    return round(left - ox + dx), round(top - oy + dy)
+
+
+def double_click(probe, node, dx, dy):
+    x, y = point(probe, node, dx, dy)
+    packed = x | (y << 16)
+    post(probe.hwnd, 0x0200, 0, packed)
+    post(probe.hwnd, 0x0201, 1, packed)
+    post(probe.hwnd, 0x0202, 0, packed)
+    post(probe.hwnd, 0x0203, 1, packed)
+    post(probe.hwnd, 0x0202, 0, packed)
+
+
 def status(probe):
     rows = [n['name'] for n in tree(probe) if (n.get('name') or '').startswith('probe calls = ')]
     assert len(rows) == 1, f'expected one probe status, got {rows!r}'
@@ -89,6 +105,38 @@ def top(probe, name):
 
 def count_colour(colours, rgb):
     return sum(count for count, colour in colours if colour == rgb)
+
+
+def ink_coverage(image, rgb, ink, wrong, name, *, top=0, bottom=300):
+    """Measure glyph ink inside one highlight and how far the highlight extends past it."""
+    pixels = image.load()
+    boxes = [(x, y) for y in range(top, min(bottom, image.height))
+             for x in range(image.width) if pixels[x, y] == rgb]
+    assert boxes, f'selection colour {rgb} is not painted'
+    x0 = min(x for x, _ in boxes)
+    x1 = max(x for x, _ in boxes)
+    y0 = min(y for _, y in boxes)
+    y1 = max(y for _, y in boxes)
+    inside = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
+    ink_pixels = [(x, y) for x, y in inside if ink(pixels[x, y])]
+    assert len(ink_pixels) > 50, f'selection {rgb}: only {len(ink_pixels)} {name} glyph pixels'
+    assert not any(wrong(pixels[x, y]) for x, y in inside), f'selection {rgb}: document ink survived the highlight'
+    gap = x1 - max(x for x, _ in ink_pixels)
+    assert gap >= 0, f'selection {rgb}: highlight stops short of the {name} glyphs (gap {gap})'
+    return (x0, x1, y0, y1), len(ink_pixels), gap
+
+
+def check_selection_ink(image, selection_rgb, label):
+    white = lambda colour: min(colour) >= 220
+    black = lambda colour: max(colour) <= 64
+    dark_ink = lambda colour: max(colour) <= 60
+    light_ink = lambda colour: min(colour) >= 200
+    ink, other, name = ((white, dark_ink, 'white') if label in ('light', 'reduced-motion')
+                        else (black, light_ink, 'black'))
+    box, count, gap = ink_coverage(image, selection_rgb, ink, other, name)
+    green = ink_coverage(image, (0, 128, 0), white, dark_ink, 'white', top=300, bottom=700)
+    print(f'{label}: selected glyphs {name} on {selection_rgb}, box {box}, {count} px, {gap}px past ink; '
+          f'green selection {green[1]} white px, {green[2]}px clear', flush=True)
 
 
 def check_interactions(probe, baseline, out, log):
@@ -195,6 +243,17 @@ def check_gallery(exe, out, log, flags, label):
         header_left = header['bounds'][0]
         assert max(node['bounds'][1] for node in marks) >= header_left, 'toolbar is not in the document column'
         if label == 'light':
+            # Double-clicking a word draws the same highlight over gallery text. Offsets are
+            # measured from the Document header at 150% scaling; the word is on its second line.
+            double_click(probe, header, 390, 93)
+            eventually(lambda: count_colour(capture(probe.hwnd, output_size=None).getcolors(maxcolors=1 << 24) or [],
+                                            (15, 108, 189)) > 900,
+                       'double-clicking the gallery word did not select it')
+            selected = capture(probe.hwnd, output_size=None)
+            selected.save(out / 'gallery-selected-word.png')
+            box, count, gap = ink_coverage(selected, (15, 108, 189), lambda c: min(c) >= 220,
+                                           lambda c: max(c) <= 60, 'white', top=330, bottom=400)
+            print(f'gallery selection: box {box}, {count} white glyph px, {gap}px past ink', flush=True)
             # The gallery's dark-theme switch itself is reactive.
             press(probe, 'Dark theme', 'Button')
             eventually(lambda: capture(probe.hwnd, output_size=None).getpixel((4, 4)) == (32, 32, 32),
@@ -219,7 +278,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     log = (out / 'app.log').open('w', encoding='utf-8')
     with log:
-        light_bytes = None
+        light_image = None
         appearances = [
             (['--light', '--probe'], 'light', (243, 243, 243), (15, 108, 189)),
             (['--dark', '--probe'], 'dark', (32, 32, 32), (119, 183, 247)),
@@ -247,12 +306,16 @@ def main():
                     white = count_colour(colours, (255, 255, 255))
                     assert white > 5000, f'contrast: white outline/ink not painted ({white})'
                 print(f'{label}: {image.size}, {len(colours)} colours, selection {selected}, custom green {custom_green}, custom blue {custom_blue}', flush=True)
+                check_selection_ink(image, selection_rgb, label)
                 if label == 'light':
-                    light_bytes = image.tobytes()
+                    light_image = image.copy()
                     check_interactions(probe, image, out, log)
                 elif label == 'reduced-motion':
-                    assert image.tobytes() == light_bytes, 'reduced-motion probe differs from the light baseline'
-                    print('reduced-motion: pixel-identical to light (discrete RichEditBox states, no transition to disable)', flush=True)
+                    # The text caret blinks, so allow a few caret pixels to differ.
+                    changed = [(x, y) for y in range(image.height) for x in range(image.width)
+                               if image.getpixel((x, y)) != light_image.getpixel((x, y))]
+                    assert len(changed) <= 8, f'reduced-motion probe differs from light at {len(changed)} pixels'
+                    print(f'reduced-motion: same layout and colours as light (only {len(changed)} blinking caret px)', flush=True)
         check_gallery(exe, out, log, ['--light'], 'light')
         check_gallery(exe, out, log, ['--dark'], 'dark')
     print('RichEditBox specimen: appearances, shared session, reactive fields and gallery passed', flush=True)
