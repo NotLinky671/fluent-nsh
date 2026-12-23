@@ -53,6 +53,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | ToggleSplitButton | `fluent_toggle_split_button` | [split-button.md](docs/controls/split-button.md) | `toggle_split_button` |
 | CheckBox | `fluent_checkbox` | [checkbox.md](docs/controls/checkbox.md) | `checkbox` |
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
+| RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
@@ -64,6 +65,8 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | TextBox | `fluent_text_box`, `TextBoxSettings` | [text-box.md](docs/controls/text-box.md) | `text_box` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
+
+RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 
 NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 

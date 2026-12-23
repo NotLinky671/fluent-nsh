@@ -953,3 +953,24 @@ python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --
 - **动效验收（独立）**：本控件及样张没有进场、按压缩放、高度或颜色渐变动画，只有链接主题状态色和响应式属性驱动的即时重绘；`--reduced-motion` 走同一路径。本项没有可采样的过渡帧条带，也没有以“补间已验证”作结论。
 - **限制与未验证**：通过 `PostMessage` 点击 NSH 嵌套 inline span（包括两种 `RichHyperlink` 与一个最小 `Text::on_press` 探针）未观察到激活，因此原生探针只断言这些链接确实以独立蓝色描画，不断言其被指针对话命中；顶层文本 `on_press` 可正常触发。没有用系统指针或键盘验证链接的 UIA Invoke、Tab + Enter/Space、悬停色，也没有验证真实系统高对比度、macOS、其他 DPI、触控、输入法或屏幕阅读器。本控件是只读排版，不做文本编辑。
 - **工程检查（最终代码）**：`cargo fmt --all --check` 0；`cargo clippy --workspace --all-targets --locked -- -D warnings` 0；`cargo test --workspace --locked` 0；`cargo build --workspace --bins --locked` 0；`RUSTDOCFLAGS=-D warnings cargo doc -p fluent-nsh --no-deps --locked --offline` 0。日志在 `target/rich-text-block-notes/{fmt,clippy,workspace-test,build,doc,probe}.log`。未运行 `cargo deny` 与 workspace `cargo doc`。
+
+<a id="ratingcontrol"></a>
+
+## 2026-12-24 · RatingControl
+
+新控件，分支 `RatingControl`，基线 `0c9f618`（合并 RichTextBlock 之后）加本工作树变更。环境：Windows 11 x64 26300.10251、150% DPI、Segoe UI、NSH 0.9.0 Windows Canvas、rustc 1.98.0、Python 3.14.7、Pillow 13.0.0。证据目录为本地 `target/windows-rating-control/`。
+
+- **上游依据**：`RatingControl.cpp` 的 `StampOutRatingItems` / `UpdateRatingItemsAppearance` / `ApplyScaleExpressionAnimation` / `SetRatingTo` / `ChangeRatingBy` 与指针、键盘处理，配合 `RatingControl.xaml` 的六态 `CommonStates`、`RatingControl_themeresources.xaml` 的主题色和字形模板。常量取 `c_scaleAnimationCenterPointXValue` 16、`c_captionSpacing` 12、`c_mouseOverScale` 0.8、`c_touchOverScale` 1.0、`c_noPointerOverMagicNumber` -100。
+- **实现**：公开 `fluent_rating_control(caption, value, RatingControlSettings, change)`。星形是两层叠放：底层轮廓用 `UnselectedForeground`，上层填充按 `16 * min(max(value - i, 0), 1)` 裁剪后只画选中的部分，所以 `3.5` 得到三颗满星和一颗半星。星心按 `ActualRatingFontSize + ItemSpacing` 排布，指针下的星按上游的抛物线表达式缩放，两跳以外的邻星回落到 0.5。
+- **纯函数单测（11 项）**：星心节距、五星行宽 112 DIP、字形盒外挂 8 DIP、缩放表达式在静止取 0.5 且在指针下取 0.8、分数值只填一颗星的一部分、按键整星步进并停在最大值、按下值星清除而 `IsClearEnabled=false` 停在第一颗星、值的 `-1` 哨兵与区间收敛、状态矩阵、高对比度的系统画笔映射。
+- **原生探针（不占用鼠标键盘）**：`python -m unittest` 之外的四套渲染由 `python scripts/windows/smoke_rating_control.py` 驱动，浅色、深色、高对比度预览与减少动效各一帧，末尾打印 `RatingControl specimen: geometry, states, pointer, keyboard, guard and motion passed`。所有按键与指针都用 `PostMessageW` 投递，运行期间不调用 `SetCursorPos` 或 `mouse_event`。
+- **几何**：星带的 UIA 盒在 150% DPI 下为 168×48 物理像素，即 112×32 DIP（`CalculateActualRatingWidth` 与模板 `Height="32"`）；星心节距 36 物理像素，即 24 DIP（`ActualRatingFontSize` 16 加 `ItemSpacing` 8）；第五颗星的星心加半个星形正好落在星带右沿，首尾字形盒各外挂 8 DIP（模板 `Margin="-8,-8,0,0"`）。
+- **配色**：浅色选中星 `#0067C0`（`AccentFillColorDefault`）、未选中轮廓 `#9E000000`（`TextFillColorSecondary`）、占位 `#E4000000`（`TextFillColorPrimary`，实测读作 `(20, 20, 20)`）；深色选中星 `#4CC2FF`；高对比度选中星 `Highlight` 的 `#FFFF00`、未选中 `ButtonText` 的亮色。四个渲染都由像素断言核对，见 `light.png`、`dark.png`、`contrast.png`、`reduced-motion.png`。
+- **交互**：按下 `ceil(percentage * MaxRating)` 提交并立即回调一次 `Change`；`3.5` 时第一次按键先取整；满值后再按右方向键保持 5 不绕回；`End` 填满、`Home` 清空；按下已是满值的第五颗星清除到「未评级」并让 UIA 范围值回到 0，未评级时再按同一颗星改为评到 5。
+- **两处按模板行为修正的绑定**：模板把指针处理器绑在只含星形的 `RatingBackgroundStackPanel` 上，标题是同级的不可命中 `TextBlock`，因此本实现把整组指针事件绑在星带而不是整行——否则点在标题上也会改值。探针的 `check_caption` 专门守这一条。
+- **探针遇到并绕过的平台限制**：投递 `WM_MOUSELEAVE` 不能让星带收尾，NSH Windows 的离开判定在 `chrome.rs` 里用 `GetCursorPos` 与 `WindowFromPoint` 复查真实指针，按下期间（`held()`）还会直接跳过；所以 `clear_hover` 改为把指针投到同一窗口的标题上，靠星带自己的 `on_mouse_leave` 落位。
+- **动效验收（独立）**：唯一过渡是星形缩放，取 167 ms `cubic-bezier(0,0,0,1)` 作为 WinUI 表达式动画（由合成器逐帧求值、没有固定时长）的最接近等价。浅色断言指针下第三颗星的填充像素多于静止值且是全行最宽，移出后轮询到像素数回到静止值；`--reduced-motion` 下相隔 250 ms 的两帧完全一致但不再是静止姿态，说明减少动效只去掉补间、不改终态。填充比例（`Clip`）在两种模式下都不补间，与上游 `UpdateRatingItemsAppearance` 一致。
+- **无障碍**：四行的 UIA 角色都是 `Slider`，浅色下依次读到 3.5、只读 4.25、未评级报 0、禁用 3，只读行的 `RangeValuePattern.IsReadOnly` 为 `True`。`SmallChange` / `LargeChange` 由 NSH 的 `(max - min) / 20` 与 `/ 5` 给出，与上游的 1.0 不同——上游 `SmallChange` 恒为 1.0；这是 NSH `Adjustable` 的统一映射，未在本轮改动。
+- **工程检查（最终代码）**：`cargo fmt --all --check` 0；`cargo clippy --workspace --all-targets --locked -- -D warnings` 0；`cargo test --workspace --locked` 中核心库 144 项通过（含 11 项 RatingControl）、文档测试 4 项通过 3 项忽略；`cargo deny --locked check` 全部 ok；`cargo doc -p fluent-nsh --no-deps --locked` 与 `cargo doc -p fluent-nsh-showcase --lib --no-deps --locked` 均无警告。
+- **未生成的文档目标**：工作区级 `cargo doc --workspace` 会为 showcase 的每个 bin 生成文档，本机在 `Blocking waiting for file lock on fluent-nsh-showcase` 处一直不返回；对既有 `text_box` bin 单跑 `--bin` 同样复现，所以这不是本控件引入的问题，但**样张 bin 的 rustdoc 文档本轮没有生成**，也没有据此判断其文档注释质量。
+- **限制与未验证**：星形用 Fluent System Icons 的 `star` 矢量代替 `RatingItemFontInfo` 的 `E735` / `E734` 字形，并把图标包的 `viewBox` 收到墨迹边界；`RatingItemImageInfo` 未实现；触摸的 `pointerScalar = 1.0` 只有触摸事件能给到，鼠标路径恒为 0.8；手柄的 A / B 提交与取消未实现；未复验其他 DPI、真实系统高对比度与减少动效开关、macOS 或远端 CI。文档测试的 3 项忽略与本次改动无关，沿用仓库既有状态。
