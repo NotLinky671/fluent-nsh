@@ -15,6 +15,7 @@ mod menu_state;
 mod number_box;
 mod password_box;
 mod radio;
+mod rich_edit_box;
 mod rich_text_block;
 mod selection_pill;
 mod slider;
@@ -45,6 +46,11 @@ pub use self::number_box::{
 pub use self::password_box::{PasswordBoxSettings, PasswordRevealMode, fluent_password_box};
 pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
+};
+pub use self::rich_edit_box::{
+    RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_is_mark_active,
+    rich_edit_plain_text, rich_edit_session, rich_edit_session_with_text, rich_edit_set_selection,
+    rich_edit_set_text, rich_edit_toggle_mark,
 };
 pub use self::rich_text_block::{
     RichHyperlink, RichInline, RichParagraph, RichRun, RichSpan, RichText, RichTextBlockSettings,

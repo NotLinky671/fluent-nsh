@@ -1,0 +1,754 @@
+//! WinUI's `RichEditBox`: a multi-line rich text editor with a header,
+//! placeholder, field chrome and rich formatting.
+//!
+//! The editing model is NSH's [`EditorSession`] over its ProseMirror-style
+//! document. The session is the authority: edits, selection and formatting
+//! commands update it directly, and `change` reports each new state. This is
+//! deliberately different from `TextBox`'s scalar `Signal<String>`: rich
+//! documents carry marks, blocks and a selection that a single string cannot
+//! round-trip without losing the caret and undo history.
+//!
+//! The outer field follows WinUI's default `RichEditBox` template: a header,
+//! 64 DIP minimum width, 32 DIP minimum height, 4 DIP corners, the shared
+//! elevation/focus border and an invisible placeholder while the document is
+//! empty. NSH supplies the editable surface, IME composition, selection,
+//! clipboard, history, keyboard shortcuts and document model. See
+//! `docs/controls/rich-edit-box.md` for the supported subset and deviations.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use nsh_base::rich_editor::{
+    commands,
+    extensions::starter,
+    model::Node,
+    state::{EditorState, EditorStateConfig, TextSelection},
+    view::{EditorSession, NodeViews, PartStyles, RichEditorStyles, rich_editor},
+};
+use nsh_base::text_view::PartStyle;
+use nsh_core::element::{Style, StyleRefinement};
+use nsh_core::prelude::*;
+use serde_json::{Value, json};
+
+use super::text_field::{
+    FIELD_BORDER, FIELD_GROUP, FIELD_OUTER_RADIUS, FIELD_RADIUS, field_outline,
+};
+use crate::theme::{FluentTheme, Palette};
+
+/// `TextControlThemeMinWidth`.
+const MIN_WIDTH: f32 = 64.0;
+/// `TextControlThemeMinHeight`.
+const MIN_HEIGHT: f32 = 32.0;
+/// `RichEditBoxTopHeaderMargin` bottom / the row gap in the template grid.
+const HEADER_GAP: f32 = 8.0;
+/// `TextControlThemePadding`: left 10, top 5, right 6, bottom 6.
+const TEXT_LEFT: f32 = 10.0;
+const TEXT_RIGHT: f32 = 6.0;
+const TEXT_TOP: f32 = 5.0;
+const TEXT_BOTTOM: f32 = 6.0;
+/// `ControlContentThemeFontSize`.
+const DEFAULT_FONT_SIZE: f32 = 14.0;
+
+/// The WinUI `RichEditBox` properties that the Fluent wrapper exposes.
+///
+/// Every reactive setting is a [`Prop`], so it can be pinned or follow a
+/// signal. The rich document itself lives in the [`EditorSession`] passed to
+/// [`fluent_rich_edit_box`], not in these settings.
+#[derive(Clone, Copy, Debug)]
+pub struct RichEditBoxSettings {
+    /// `PlaceholderText`: shown while the document has no visible content.
+    pub placeholder: Prop<SharedString>,
+    /// `IsReadOnly`: selectable and copyable, but user edits are refused.
+    pub readonly: Prop<bool>,
+    /// `IsEnabled=false`: no focus, pointer input or editing.
+    pub disabled: Prop<bool>,
+    /// `IsSpellCheckEnabled`; defaults on, as in WinUI. NSH maps this to
+    /// automatic correction; it does not draw WinUI's spelling squiggles.
+    pub spell_check: Prop<bool>,
+    /// `SelectionHighlightColor`. `None` keeps the theme's focus accent.
+    pub selection_color: Option<Prop<Hsla>>,
+    /// `FontSize` in DIPs; defaults to 14.
+    pub font_size: Prop<f32>,
+    /// `FontFamily`; `None` keeps the inherited shell font.
+    pub font_family: Option<Prop<SharedString>>,
+    /// `CharacterSpacing` in 1/1000 em.
+    pub character_spacing: Prop<f64>,
+    /// `Foreground`; `None` uses the theme's primary text colour. As in the
+    /// template it applies at rest; hover and focus use the theme text fill.
+    pub foreground: Option<Prop<AdaptiveColor>>,
+    /// The field's minimum width; `TextControlThemeMinWidth` by default.
+    pub min_width: Prop<f32>,
+    /// The field's minimum height; `TextControlThemeMinHeight` by default.
+    pub min_height: Prop<f32>,
+}
+
+impl Default for RichEditBoxSettings {
+    fn default() -> Self {
+        Self {
+            placeholder: Prop::from(SharedString::default()),
+            readonly: Prop::from(false),
+            disabled: Prop::from(false),
+            spell_check: Prop::from(true),
+            selection_color: None,
+            font_size: Prop::from(DEFAULT_FONT_SIZE),
+            font_family: None,
+            character_spacing: Prop::from(0.0_f64),
+            foreground: None,
+            min_width: Prop::from(MIN_WIDTH),
+            min_height: Prop::from(MIN_HEIGHT),
+        }
+    }
+}
+
+impl RichEditBoxSettings {
+    /// WinUI's defaults: no placeholder, editable, enabled, spell check on,
+    /// 14 DIP regular text, at least 64 × 32 DIP.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `PlaceholderText`.
+    pub fn placeholder(mut self, placeholder: impl Into<Prop<SharedString>>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// `IsReadOnly`.
+    pub fn readonly(mut self, readonly: impl Into<Prop<bool>>) -> Self {
+        self.readonly = readonly.into();
+        self
+    }
+
+    /// `IsEnabled=false`.
+    pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
+        self.disabled = disabled.into();
+        self
+    }
+
+    /// `IsSpellCheckEnabled`.
+    pub fn spell_check(mut self, spell_check: impl Into<Prop<bool>>) -> Self {
+        self.spell_check = spell_check.into();
+        self
+    }
+
+    /// `SelectionHighlightColor`. NSH takes a concrete colour, not an
+    /// adaptive pair.
+    pub fn selection_color(mut self, color: impl Into<Prop<Hsla>>) -> Self {
+        self.selection_color = Some(color.into());
+        self
+    }
+
+    /// `FontSize`.
+    pub fn font_size(mut self, font_size: impl Into<Prop<f32>>) -> Self {
+        self.font_size = font_size.into();
+        self
+    }
+
+    /// `FontFamily`.
+    pub fn font_family(mut self, family: impl Into<Prop<SharedString>>) -> Self {
+        self.font_family = Some(family.into());
+        self
+    }
+
+    /// `CharacterSpacing` in 1/1000 em.
+    pub fn character_spacing(mut self, spacing: impl Into<Prop<f64>>) -> Self {
+        self.character_spacing = spacing.into();
+        self
+    }
+
+    /// `Foreground` at rest.
+    pub fn foreground(mut self, foreground: impl Into<Prop<AdaptiveColor>>) -> Self {
+        self.foreground = Some(foreground.into());
+        self
+    }
+
+    /// The field's minimum width.
+    pub fn min_width(mut self, min_width: impl Into<Prop<f32>>) -> Self {
+        self.min_width = min_width.into();
+        self
+    }
+
+    /// The field's minimum height. A fixed height is given to the control
+    /// from the outside with `.h(px(…))`; the editor scrolls inside it.
+    /// `.h_full()` overrides a fixed `.h(…)` with the parent's height.
+    pub fn min_height(mut self, min_height: impl Into<Prop<f32>>) -> Self {
+        self.min_height = min_height.into();
+        self
+    }
+}
+
+/// The alias used by the docs for NSH's session handle. It is cheap to clone
+/// and shared by the editor view, formatting buttons and the caller.
+pub type RichEditSession = EditorSession;
+
+/// A new empty editable session over NSH's starter schema and plugins.
+///
+/// The schema has paragraphs, headings, quotes, lists, code blocks, rules,
+/// images and the starter marks. The plugins give the document input rules,
+/// Markdown paste, the base keymap and history. Use [`EditorSession`]'s own
+/// API for commands, selection, HTML paste and observation.
+pub fn rich_edit_session() -> EditorSession {
+    session_for_state(text_state(&starter::schema(), ""))
+}
+
+/// A new starter session whose document is plain text split into paragraphs.
+/// Every line, including an empty one, becomes a paragraph.
+pub fn rich_edit_session_with_text(text: &str) -> EditorSession {
+    let schema = starter::schema();
+    session_for_state(text_state(&schema, text))
+}
+
+fn session_for_state(state: EditorState) -> EditorSession {
+    EditorSession::new(state, NodeViews::new())
+}
+
+fn text_state(schema: &nsh_base::rich_editor::model::Schema, text: &str) -> EditorState {
+    let doc = text_document(schema, text);
+    let plugins = starter::plugins(schema);
+    EditorState::create(
+        EditorStateConfig::new(schema.clone())
+            .doc(doc)
+            .plugins(plugins),
+    )
+    .expect("plain paragraphs are valid in the starter schema")
+}
+
+fn text_document(schema: &nsh_base::rich_editor::model::Schema, text: &str) -> Node {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let paragraphs: Vec<Value> = normalized
+        .split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                json!({ "type": "paragraph" })
+            } else {
+                json!({
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": line }]
+                })
+            }
+        })
+        .collect();
+    let doc = json!({ "type": "doc", "content": paragraphs });
+    schema
+        .node_from_json(&doc)
+        .expect("a JSON document of paragraphs and text is valid")
+}
+
+/// The document's plain text, with one newline between top-level blocks.
+pub fn rich_edit_plain_text(editor: &EditorSession) -> String {
+    let state = editor.state();
+    let doc = state.doc();
+    doc.text_between(0, doc.content().size(), Some("\n"), None)
+}
+
+/// Replaces the document with plain text split into paragraphs, like
+/// `ITextDocument.SetText(TextSetOptions.None, …)`.
+///
+/// Programmatic replacement resets the selection to the document start and
+/// the undo history; use a transaction on [`EditorSession`] to keep either.
+/// Marks, headings and other rich structure are intentionally replaced by
+/// plain paragraphs.
+pub fn rich_edit_set_text(editor: &EditorSession, text: &str) {
+    let state = editor.state();
+    let schema = state.schema().clone();
+    let doc = text_document(&schema, text);
+    let next = EditorState::create(
+        EditorStateConfig::new(schema)
+            .doc(doc)
+            .plugins(state.plugins().to_vec()),
+    )
+    .expect("plain paragraphs are valid in the editor's schema");
+    editor.update_state(next);
+}
+
+/// Selects `from..to` in document positions (UTF-16 code units for text).
+/// Positions are clamped as NSH's text selection commands clamp them.
+pub fn rich_edit_set_selection(editor: &EditorSession, from: u32, to: u32) {
+    let state = editor.state();
+    let mut tr = state.tr();
+    tr.set_selection(TextSelection::create(
+        state.doc(),
+        from as usize,
+        Some(to as usize),
+    ));
+    let _ = editor.dispatch(tr);
+}
+
+/// Toggles a starter mark on the current selection, or on the stored marks
+/// for the next typed text when the selection is a caret. Returns whether
+/// NSH applied the command. Known names include `bold`, `italic`,
+/// `underline`, `strike`, `code`, `link` and `highlight`; a schema without
+/// the mark returns `false`.
+pub fn rich_edit_toggle_mark(editor: &EditorSession, mark: &str) -> bool {
+    let state = editor.state();
+    let Some(ty) = state.schema().mark_type(mark) else {
+        return false;
+    };
+    let command = commands::toggle_mark(ty, None, true);
+    editor.run(&command)
+}
+
+/// Whether `mark` applies to the current selection or stored marks, for a
+/// formatting toolbar's pressed state. Unknown marks are inactive.
+pub fn rich_edit_is_mark_active(editor: &EditorSession, mark: &str) -> bool {
+    let state = editor.state();
+    let Some(ty) = state.schema().mark_type(mark) else {
+        return false;
+    };
+    commands::is_mark_active(&state, &ty)
+}
+
+/// A WinUI `RichEditBox` over `editor`, with its Fluent field chrome.
+///
+/// `header` is the label above the field and the editor's accessible name
+/// when non-empty. `editor` is the shared document and selection authority;
+/// `change` runs after every document change (including programmatic ones
+/// the NSH view observes) and can read the new state from the session.
+///
+/// The control fills its parent horizontally. Give it a fixed height from
+/// the outside with `.h(px(200.0))` and the document scrolls within that box.
+/// Do not follow it with `.h_full()`, which replaces the fixed height with
+/// the parent's. Without a fixed height the field starts at `min_height` and
+/// grows with its document.
+pub fn fluent_rich_edit_box(
+    header: impl Into<Prop<Option<SharedString>>>,
+    editor: EditorSession,
+    settings: RichEditBoxSettings,
+    change: impl Fn(&EditorSession) + 'static,
+) -> View {
+    let theme = FluentTheme::current();
+    let p = theme.palette;
+    let header = header.into();
+    let change = stored(Rc::new(change) as Rc<dyn Fn(&EditorSession)>);
+
+    let focused = signal(false);
+    let hovered = signal(false);
+    let primary = editor.clone();
+
+    let chrome = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .rounded(px(FIELD_OUTER_RADIUS))
+        .bg(move || {
+            if settings.disabled.get() {
+                p.control_fill_disabled
+            } else if focused.get() {
+                p.surface
+            } else {
+                p.control_fill
+            }
+        })
+        .group_hover_named(FIELD_GROUP, move |style| {
+            style.bg(move || {
+                if settings.disabled.get() {
+                    p.control_fill_disabled
+                } else if focused.get() {
+                    p.surface
+                } else {
+                    p.control_fill_hover
+                }
+            })
+        });
+
+    let editor_view = rich_editor()
+        .editor(editor.clone())
+        .w_full()
+        .flex_auto()
+        .placeholder(move || Some(settings.placeholder.get()))
+        .show_only_when_editable(false)
+        .editable(move || !settings.readonly.get() && !settings.disabled.get())
+        .auto_correct(move || settings.spell_check.get())
+        .accessibility_label(move || {
+            field_label(header.get().as_deref(), &settings.placeholder.get())
+        })
+        .focusable(move || !settings.disabled.get())
+        .styles(move || editor_styles(p, settings, focused.get(), hovered.get()))
+        .on_change(move |_: &_| (change.get())(&primary))
+        .on_focus(move || focused.set(true))
+        .on_blur(move || focused.set(false));
+
+    let content = view()
+        .w_full()
+        .flex_auto()
+        .flex_col()
+        .pt(px(TEXT_TOP))
+        .pb(px(TEXT_BOTTOM))
+        .pl(px(TEXT_LEFT))
+        .pr(px(TEXT_RIGHT))
+        .disabled(move || settings.disabled.get())
+        .child(editor_view);
+
+    let field = view()
+        .relative()
+        .flex()
+        .flex_col()
+        .w_full()
+        .flex_auto()
+        .min_h(move || px(non_negative(settings.min_height.get(), MIN_HEIGHT)))
+        .p(px(FIELD_BORDER))
+        .rounded(px(FIELD_RADIUS))
+        .group_named(FIELD_GROUP)
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .child(chrome)
+        .child(content)
+        .child(field_outline(p, focused, settings.disabled, || false));
+
+    let header_element = when(
+        move || header.get().is_some_and(|text| !text.is_empty()),
+        move || {
+            text(move || header.get().unwrap_or_default())
+                .text_size(px(DEFAULT_FONT_SIZE))
+                .line_height(px(20.0))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(move || {
+                    if settings.disabled.get() {
+                        p.disabled_text
+                    } else {
+                        p.ink
+                    }
+                })
+        },
+    );
+
+    view()
+        .flex_col()
+        .w_full()
+        .min_w(move || px(non_negative(settings.min_width.get(), MIN_WIDTH)))
+        .gap(px(HEADER_GAP))
+        .child(header_element)
+        .child(field)
+}
+
+fn field_label(header: Option<&str>, placeholder: &str) -> SharedString {
+    match header {
+        Some(header) if !header.is_empty() => header.to_owned().into(),
+        _ => placeholder.to_owned().into(),
+    }
+}
+
+fn non_negative(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() && value >= 0.0 {
+        value
+    } else {
+        fallback
+    }
+}
+
+fn font_size(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        DEFAULT_FONT_SIZE
+    }
+}
+
+fn letter_spacing_dips(character_spacing: f64, size: f32) -> f32 {
+    if character_spacing.is_finite() {
+        (character_spacing / 1000.0 * f64::from(size)) as f32
+    } else {
+        0.0
+    }
+}
+
+fn part_styles(entries: Vec<(&str, Style)>) -> PartStyles {
+    PartStyles(
+        entries
+            .into_iter()
+            .map(|(name, style)| (name.to_owned(), style))
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+fn style(refinement: StyleRefinement) -> Style {
+    refinement.into()
+}
+
+/// Typography and palette for NSH's rich editor parts, mapped to WinUI's
+/// text control tokens. Kept pure so the same map can be checked by tests.
+fn editor_styles(
+    p: Palette,
+    settings: RichEditBoxSettings,
+    focused: bool,
+    hovered: bool,
+) -> RichEditorStyles {
+    let disabled = settings.disabled.get();
+    let size = font_size(settings.font_size.get());
+    let ink = if disabled {
+        p.disabled_text
+    } else if focused || hovered {
+        p.ink
+    } else {
+        settings
+            .foreground
+            .map(|color| color.get())
+            .unwrap_or(p.ink)
+    };
+    let spacing = letter_spacing_dips(settings.character_spacing.get(), size);
+    let mut root = StyleRefinement::default()
+        .text_size(px(size))
+        .text_color(ink)
+        .font_weight(FontWeight::NORMAL)
+        .letter_spacing(AbsoluteLength::Points(px(spacing)));
+    if let Some(family) = settings.font_family {
+        root = root.font_family(family.get());
+    }
+
+    let selection = match settings.selection_color {
+        Some(color) => {
+            let hsla = color.get();
+            AdaptiveColor {
+                light: hsla,
+                dark: hsla,
+            }
+        }
+        None => p.focus,
+    };
+    let muted = if disabled { p.disabled_text } else { p.muted };
+    let accent = if disabled { p.disabled_text } else { p.focus };
+    let code = SharedString::from("Consolas");
+
+    let heading = style(
+        StyleRefinement::default()
+            .font_weight(FontWeight::SEMIBOLD)
+            .pt(px(4.0))
+            .pb(px(2.0)),
+    );
+    let mut nodes: Vec<(&str, Style)> = vec![
+        ("heading", heading),
+        (
+            "heading[level=1]",
+            style(StyleRefinement::default().text_size(px((size * 2.0).max(28.0)))),
+        ),
+        (
+            "heading[level=2]",
+            style(StyleRefinement::default().text_size(px((size * 1.75).max(24.0)))),
+        ),
+        (
+            "heading[level=3]",
+            style(StyleRefinement::default().text_size(px((size * 1.45).max(20.0)))),
+        ),
+        (
+            "heading[level=4]",
+            style(StyleRefinement::default().text_size(px((size * 1.3).max(18.0)))),
+        ),
+        (
+            "heading[level=5]",
+            style(StyleRefinement::default().text_size(px((size * 1.15).max(16.0)))),
+        ),
+        (
+            "heading[level=6]",
+            style(StyleRefinement::default().text_size(px(size))),
+        ),
+        (
+            "blockquote",
+            style(StyleRefinement::default().text_color(muted)),
+        ),
+        (
+            "codeBlock",
+            style(
+                StyleRefinement::default()
+                    .font_family(code.clone())
+                    .text_color(ink)
+                    .bg(p.subtle_fill_hover)
+                    .rounded(px(4.0))
+                    .px(px(6.0))
+                    .py(px(4.0)),
+            ),
+        ),
+        (
+            "bulletMarker",
+            style(StyleRefinement::default().text_color(muted)),
+        ),
+        (
+            "orderedMarker",
+            style(StyleRefinement::default().text_color(muted)),
+        ),
+    ];
+    nodes.push(("paragraph", style(StyleRefinement::default())));
+
+    let marks: Vec<(&str, Style)> = vec![
+        (
+            "bold",
+            style(StyleRefinement::default().font_weight(FontWeight::BOLD)),
+        ),
+        ("italic", style(StyleRefinement::default().italic())),
+        ("underline", style(StyleRefinement::default().underline())),
+        ("strike", style(StyleRefinement::default().line_through())),
+        (
+            "code",
+            style(
+                StyleRefinement::default()
+                    .font_family(code)
+                    .text_color(accent)
+                    .bg(p.subtle_fill_hover)
+                    .rounded(px(3.0))
+                    .px(px(3.0)),
+            ),
+        ),
+        (
+            "link",
+            style(StyleRefinement::default().text_color(accent).underline()),
+        ),
+        (
+            "highlight",
+            style(StyleRefinement::default().bg(AdaptiveColor::rgb(0xfff3a3, 0x6b5a00))),
+        ),
+    ];
+
+    let mut styles = RichEditorStyles::default();
+    styles.root = Some(PartStyle(style(root)));
+    styles.caret = Some(PartStyle(style(StyleRefinement::default().bg(ink))));
+    styles.selection = Some(PartStyle(style(StyleRefinement::default().bg(selection))));
+    styles.placeholder = Some(PartStyle(style(
+        StyleRefinement::default().text_color(muted),
+    )));
+    styles.nodes = Some(part_styles(nodes));
+    styles.marks = Some(part_styles(marks));
+    styles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::element::Runtime;
+
+    fn with_runtime<T>(f: impl FnOnce() -> T) -> T {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        f()
+    }
+
+    #[test]
+    fn defaults_match_the_winui_rich_edit_box() {
+        with_runtime(|| {
+            let settings = RichEditBoxSettings::new();
+            assert_eq!(settings.placeholder.get_untracked(), "");
+            assert!(!settings.readonly.get_untracked());
+            assert!(!settings.disabled.get_untracked());
+            assert!(settings.spell_check.get_untracked());
+            assert_eq!(settings.font_size.get_untracked(), 14.0);
+            assert_eq!(settings.min_width.get_untracked(), 64.0);
+            assert_eq!(settings.min_height.get_untracked(), 32.0);
+            assert_eq!(settings.character_spacing.get_untracked(), 0.0);
+            assert!(settings.font_family.is_none());
+            assert!(settings.selection_color.is_none());
+            assert!(settings.foreground.is_none());
+        });
+    }
+
+    #[test]
+    fn builders_store_their_properties() {
+        with_runtime(|| {
+            let red = Hsla {
+                h: 0.0,
+                s: 1.0,
+                l: 0.5,
+                a: 1.0,
+            };
+            let settings = RichEditBoxSettings::new()
+                .placeholder("Write")
+                .readonly(true)
+                .disabled(true)
+                .spell_check(false)
+                .selection_color(red)
+                .font_size(24.0)
+                .font_family("Arial")
+                .character_spacing(100.0)
+                .foreground(AdaptiveColor::rgb(0x5178be, 0x5178be))
+                .min_width(320.0)
+                .min_height(180.0);
+            assert_eq!(settings.placeholder.get_untracked(), "Write");
+            assert!(settings.readonly.get_untracked());
+            assert!(settings.disabled.get_untracked());
+            assert!(!settings.spell_check.get_untracked());
+            assert!(settings.selection_color.is_some());
+            assert_eq!(settings.font_size.get_untracked(), 24.0);
+            assert_eq!(settings.font_family.unwrap().get_untracked(), "Arial");
+            assert_eq!(settings.character_spacing.get_untracked(), 100.0);
+            assert!(settings.foreground.is_some());
+            assert_eq!(settings.min_width.get_untracked(), 320.0);
+            assert_eq!(settings.min_height.get_untracked(), 180.0);
+        });
+    }
+
+    #[test]
+    fn sessions_start_empty_or_from_plain_paragraphs() {
+        let empty = rich_edit_session();
+        assert_eq!(rich_edit_plain_text(&empty), "");
+        assert_eq!(empty.state().doc().child_count(), 1);
+        let session = rich_edit_session_with_text("First\n\nThird");
+        assert_eq!(session.state().doc().child_count(), 3);
+        assert_eq!(rich_edit_plain_text(&session), "First\n\nThird");
+    }
+
+    #[test]
+    fn set_text_replaces_the_document_with_plain_paragraphs() {
+        let session = rich_edit_session_with_text("old text");
+        rich_edit_set_text(&session, "new\r\nlines");
+        assert_eq!(rich_edit_plain_text(&session), "new\nlines");
+        assert_eq!(session.state().doc().child_count(), 2);
+        rich_edit_set_text(&session, "");
+        assert_eq!(rich_edit_plain_text(&session), "");
+    }
+
+    #[test]
+    fn selection_and_mark_commands_update_the_shared_session() {
+        let session = rich_edit_session_with_text("hello world");
+        // A paragraph starts at position 1; positions count UTF-16 units.
+        rich_edit_set_selection(&session, 1, 6);
+        assert_eq!(session.state().selection().from(), 1);
+        assert_eq!(session.state().selection().to(), 6);
+        assert!(rich_edit_toggle_mark(&session, "bold"));
+        assert!(session.is_active(Some("bold"), None));
+        assert!(!rich_edit_toggle_mark(&session, "notARichMark"));
+        assert!(rich_edit_toggle_mark(&session, "bold"));
+        assert!(!session.is_active(Some("bold"), None));
+    }
+
+    #[test]
+    fn styling_map_contains_the_supported_rich_parts() {
+        with_runtime(|| {
+            let styles = editor_styles(Palette::STANDARD, RichEditBoxSettings::new(), false, false);
+            let marks = styles.marks.expect("marks").0;
+            for name in [
+                "bold",
+                "italic",
+                "underline",
+                "strike",
+                "code",
+                "link",
+                "highlight",
+            ] {
+                assert!(marks.contains_key(name), "missing mark style: {name}");
+            }
+            let nodes = styles.nodes.expect("nodes").0;
+            for name in [
+                "paragraph",
+                "heading",
+                "heading[level=1]",
+                "codeBlock",
+                "blockquote",
+            ] {
+                assert!(nodes.contains_key(name), "missing node style: {name}");
+            }
+            assert!(styles.root.is_some());
+            assert!(styles.caret.is_some());
+            assert!(styles.selection.is_some());
+            assert!(styles.placeholder.is_some());
+        });
+    }
+
+    #[test]
+    fn normalization_keeps_invalid_typography_safe() {
+        assert_eq!(font_size(f32::NAN), DEFAULT_FONT_SIZE);
+        assert_eq!(font_size(0.0), DEFAULT_FONT_SIZE);
+        assert_eq!(font_size(24.0), 24.0);
+        assert_eq!(letter_spacing_dips(f64::INFINITY, 14.0), 0.0);
+        assert_eq!(letter_spacing_dips(100.0, 20.0), 2.0);
+        assert_eq!(non_negative(-3.0, MIN_WIDTH), MIN_WIDTH);
+        assert_eq!(non_negative(96.0, MIN_WIDTH), 96.0);
+    }
+}

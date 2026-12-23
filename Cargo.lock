@@ -474,6 +474,7 @@ dependencies = [
  "nsh-core",
  "nsh-platform-macos",
  "nsh-platform-windows",
+ "serde_json",
  "windows",
 ]
 
