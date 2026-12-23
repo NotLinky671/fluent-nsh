@@ -48,7 +48,7 @@ view().w(px(300.0)).child(fluent_text_box(
 | `font_style` | `FontStyle` | `Normal` | `FontStyle`：`Normal` 或 `Italic`。 |
 | `italic` | `bool` | — | `font_style` 的便捷写法。 |
 | `character_spacing` | `impl Into<Prop<f64>>` | `0.0` | `CharacterSpacing`，以 1/1000 em 为单位；1000 等于一个字号宽。 |
-| `foreground` | `Option<impl Into<Prop<AdaptiveColor>>>` | `None` | `Foreground`。`None` 用主题 `ink`，聚焦全选、禁用时仍走模板配色；`Some` 的固定色写入编辑器的已解析样式，悬停、聚焦、改宽度都不再被主题墨色替换，全选时也不切 `on_accent`（见已知偏差）。 |
+| `foreground` | `Option<impl Into<Prop<AdaptiveColor>>>` | `None` | `Foreground`。只在静止状态生效：悬停与聚焦按模板的 `PointerOver` / `Focused` 状态切到主题墨色，禁用时 `disabled_text`，聚焦全选时 `on_accent`。 |
 | `min_width` | `impl Into<Prop<f32>>` | `64.0` | `MinWidth`。设为 0 时由父布局决定。 |
 
 每个 `Prop` 都可以在运行时随信号变化，字号变化会同步改变字段高度。`FontStyle` 复用 `text_block` 的公开枚举。
@@ -74,7 +74,7 @@ view().w(px(300.0)).child(fluent_text_box(
 | --- | --- | --- | --- |
 | 可用、未聚焦 | 无值用 `muted` 占位符；有值 `ink` | 省略 | 共享字段静止状态。 |
 | 可用、悬停、空 | 显示占位符 | 省略 | 共享字段悬停填充。 |
-| 可用、悬停、有值 | `ink`；设 `foreground` 时保持该色 | 显示「Clear text」 | 共享字段悬停填充。 |
+| 可用、悬停、有值 | `ink`（模板 `PointerOver`；设 `foreground` 也一样） | 显示「Clear text」 | 共享字段悬停填充。 |
 | 可用、聚焦、空 | 显示占位符 | 省略 | 共享字段聚焦状态。 |
 | 可用、聚焦、有值 | `ink`，选中时 `on_accent` | 显示「Clear text」 | 共享字段聚焦状态。 |
 | 可用、悬停且只读 | 可选择、复制，值不变 | 省略 | 共享字段悬停填充。 |
@@ -93,7 +93,7 @@ view().w(px(300.0)).child(fluent_text_box(
 ## 已知偏差与边界
 
 - **多行高度**：模板通过 `Height`/`MaxHeight` 约束多行字段并由内部滚动查看溢出内容；本实现让字段高度随内容增长，最小 32 DIP，由外层布局决定最终高度和是否有滚动条。需要固定高度的调用方应在外部给字段定高。
-- **悬停文字色**：模板的 `PointerOver` 视觉状态把 `ContentElement.Foreground` 换成 `TextControlForegroundPointerOver`（即主题墨色），本实现不让指针悬停或焦点改写文字色，只改字段填充与描边；这正是 `foreground` 在悬停时仍保持调用方颜色的原因，也是相对模板的一处刻意偏差。
+- **前景色只在静止生效**：调用方的 `Foreground` 相当于模板的 `Foreground` 属性绑定，只在 `Normal` 状态渲染；悬停、聚焦按模板换主题文字色，这是模板行为而不是偏差。若需要悬停时保持自定义颜色，当前不提供该开关。
 - **字符间距**按固定点偏移近似，不修改每个字形的推进量；大字距下字形边缘可能比 WinUI 更贴近，负值同理。间距单位与 WinUI 相同（1/1000 em）。
 - **拼写检查**只控制原生自动更正开关；WinUI 的红色波浪线与建议菜单不在本库范围内。
 - 不提供 `AcceptsTab`、`Description`、`Header` 模板选择器、`TextChanging` / `BeforeTextChanging` 取消委托或撤销历史；写入统一由调用方在 `change` 中完成。

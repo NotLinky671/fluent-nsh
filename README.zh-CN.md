@@ -70,7 +70,7 @@ PasswordBox 是调用方持有值的密码输入框。用户在空值基础上�
 
 TextBlock 是只读文本，带 WinUI 的十个命名字体样式：换行 / 截断 / 最大行数、对齐、字距、内边距与指针选择。它没有内置过渡；支持的属性、模板默认值与偏差（`WrapWholeWords`、`WordEllipsis`、不含 `Inlines`）见 [text-block.md](docs/controls/text-block.md)。
 
-TextBox 是调用方持有值的单行 / 多行输入框，带可选标题、占位符、清空按钮，以及模板的字号、字体、斜体、字距、前景色与选中高亮属性。清空按钮在可用、非空且（已聚焦或指针悬停）时出现，自定义 `foreground` 在悬停与聚焦时保持原色；字段高度随字号增长，多行时随内容增长而不是固定高度。`change` 是提案，偏差与状态矩阵见 [text-box.md](docs/controls/text-box.md)。
+TextBox 是调用方持有值的单行 / 多行输入框，带可选标题、占位符、清空按钮，以及模板的字号、字体、斜体、字距、前景色与选中高亮属性。清空按钮在可用、非空且（已聚焦或指针悬停）时出现，悬停与聚焦时文字按模板切到主题墨色、`foreground` 只在静止生效；字段高度随字号增长，多行时随内容增长而不是固定高度。`change` 是提案，偏差与状态矩阵见 [text-box.md](docs/controls/text-box.md)。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
