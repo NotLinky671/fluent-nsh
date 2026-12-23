@@ -15,8 +15,8 @@
 use std::rc::Rc;
 
 use super::text_field::{
-    BUTTON_COLUMN, FIELD_HEIGHT, FIELD_RADIUS, HelperButton, button, fluent_glyph as helper_glyph,
-    text_field,
+    BUTTON_COLUMN, FIELD_HEIGHT, FIELD_RADIUS, FieldText, HelperButton, button,
+    fluent_glyph as helper_glyph, text_field,
 };
 use nsh_core::element::after_render;
 use nsh_core::element::{AnyElement, input, text as text_label};
@@ -749,6 +749,7 @@ pub fn fluent_number_box(
                 after_answer(move || anchor.focus());
             }),
             right_inset(),
+            BUTTON_COLUMN,
             HelperButton::Clear,
         )
     });
@@ -757,10 +758,13 @@ pub fn fluent_number_box(
         input,
         display_text,
         focused,
+        signal(false),
         settings.disabled,
         move || right_inset() + if show_clear() { BUTTON_COLUMN } else { 0.0 },
         || false,
         None,
+        FieldText::default(),
+        false,
     )
     .element_ref(&field_anchor)
     .min_w(px(MIN_WIDTH))

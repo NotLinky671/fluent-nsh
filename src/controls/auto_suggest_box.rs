@@ -18,7 +18,7 @@ use nsh_core::prelude::*;
 use crate::theme::FluentTheme;
 
 use super::selection_pill as pill;
-use super::text_field::{BUTTON_COLUMN, HelperButton, button, fluent_glyph, text_field};
+use super::text_field::{BUTTON_COLUMN, FieldText, HelperButton, button, fluent_glyph, text_field};
 
 /// `TextControlThemeMinWidth`.
 const MIN_WIDTH: f32 = 64.0;
@@ -432,10 +432,13 @@ pub fn fluent_auto_suggest_box(
         input,
         move || text.get(),
         focused,
+        signal(false),
         disabled,
         move || right_inset,
         move || open.get(),
         None,
+        FieldText::default(),
+        false,
     )
     .element_ref(&field_anchor)
     .items_center()
@@ -454,6 +457,7 @@ pub fn fluent_auto_suggest_box(
             disabled,
             query.clone(),
             RIGHT_MARGIN,
+            BUTTON_COLUMN,
             HelperButton::Query,
         ))
     } else {
@@ -470,6 +474,7 @@ pub fn fluent_auto_suggest_box(
                 disabled,
                 clear.clone(),
                 RIGHT_MARGIN + query_column,
+                BUTTON_COLUMN,
                 HelperButton::Clear,
             )
         },

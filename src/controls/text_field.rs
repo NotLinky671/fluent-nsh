@@ -1,6 +1,6 @@
-//! Shared single-line Box visuals. Callers own the editor's behavior, trailing
-//! buttons, accessibility semantics and popup anchor. `joined` flattens the
-//! lower corners while a suggestion list touches the field.
+//! Shared Box visuals. Callers own the editor's behavior, trailing buttons,
+//! accessibility semantics and popup anchor. `joined` flattens the lower
+//! corners while a suggestion list touches the field.
 use crate::icons::{IconStyle, icon_variant};
 use crate::theme::Palette;
 use nsh_core::canvas::{CanvasGradient, FillRule};
@@ -25,31 +25,92 @@ const FIELD_GRADIENT_FADE: f32 = 1.0;
 const TEXT_LEFT_INSET: f32 = 10.0;
 pub(super) const FIELD_GROUP: &str = "fluent-text-field";
 
+/// The editor's type styling, as WinUI's `TextBox` exposes it. Every field is
+/// an explicit override: `size` replaces the theme's 14 DIP default, and the
+/// rest are inert until set.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FieldText {
+    /// `FontSize`. Reacts by re-laying out the field's single line.
+    pub size: Prop<f32>,
+    /// `FontFamily`. `None` keeps the shell's inherited family.
+    pub family: Option<Prop<SharedString>>,
+    /// `FontStyle="Italic"`. Static; `false` also resets an italic ancestor.
+    pub italic: bool,
+    /// `CharacterSpacing` (1/1000 em). Reactive.
+    pub character_spacing: Prop<f64>,
+    /// `Foreground`. `None` uses the theme's primary text colour.
+    pub foreground: Option<Prop<AdaptiveColor>>,
+    /// `SelectionHighlightColor`. `None` keeps the theme's focus accent.
+    pub selection: Option<Prop<Hsla>>,
+}
+
+impl Default for FieldText {
+    fn default() -> Self {
+        Self {
+            size: Prop::from(14.0_f32),
+            family: None,
+            italic: false,
+            character_spacing: Prop::from(0.0_f64),
+            foreground: None,
+            selection: None,
+        }
+    }
+}
+
+/// The height of one line of editor text: WinUI's natural single-line
+/// `TextBox` height is the font size's line stack (4/3 of the size) plus
+/// `TextControlThemePadding` (5 top, 6 bottom) and the 1 DIP border, floored
+/// by `TextControlThemeMinHeight`.
+pub(super) fn single_line_height(font_size: f32) -> f32 {
+    let size = if font_size.is_finite() && font_size > 0.0 {
+        font_size
+    } else {
+        14.0
+    };
+    (13.0 + size * 4.0 / 3.0).max(FIELD_HEIGHT)
+}
+
+/// `CharacterSpacing` (1/1000 em) as DIPs, the same conversion the TextBlock
+/// uses. Non-finite values collapse to zero.
+fn letter_spacing_dips(character_spacing: f64, font_size: f32) -> f32 {
+    if character_spacing.is_finite() {
+        (character_spacing / 1000.0 * f64::from(font_size)) as f32
+    } else {
+        0.0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn text_field(
     p: Palette,
     input: Input,
     text: impl Fn() -> String + 'static,
     focused: Signal<bool>,
+    hovered: Signal<bool>,
     disabled: Prop<bool>,
     right_inset: impl Fn() -> f32 + 'static,
     joined: impl Fn() -> bool + Copy + 'static,
     content_overlay: Option<AnyElement>,
+    style: FieldText,
+    multiline: bool,
 ) -> View {
     // Windows RichEdit uses the editor foreground for highlighted text too.
     // Only switch it when no unselected glyphs would change color.
     let selection = signal((0u32, 0u32));
+    let font_size = style.size;
     let input = input
         .on_selection_change(move |s: &nsh_core::element::Selection| {
             selection.set((s.start, s.end))
         })
-        .h_full()
         .w_full()
         .pl(px(TEXT_LEFT_INSET))
         .pr(move || px(right_inset()))
         .border(px(0.0))
         .bg(AdaptiveColor::TRANSPARENT)
-        .text_size(px(14.0))
+        .text_size(move || px(font_size.get()))
+        // The template's `PointerOver` and `Focused` states both replace
+        // `ContentElement.Foreground` with the theme's text fill, so a caller's
+        // `Foreground` only shows at rest, exactly like `TemplateBinding`.
         .text_color(move || {
             if disabled.get() {
                 p.disabled_text
@@ -59,6 +120,10 @@ pub(super) fn text_field(
                 && selection.get().1 as usize == text().encode_utf16().count()
             {
                 p.on_accent
+            } else if focused.get() || hovered.get() {
+                p.ink
+            } else if let Some(foreground) = style.foreground {
+                foreground.get()
             } else {
                 p.ink
             }
@@ -71,7 +136,38 @@ pub(super) fn text_field(
             }
         })
         .caret_color(move || color(p.ink))
-        .selection_color(move || color(p.focus));
+        .selection_color(move || match style.selection {
+            Some(selection) => selection.get(),
+            None => color(p.focus),
+        });
+    // The single-line field centres one line in a fixed height; a multi-line
+    // editor grows with its content from the same padding. The editor fills
+    // the border's inner box, so its height follows the field height, not the
+    // outer template height.
+    let input = if multiline {
+        input.pt(px(5.0)).pb(px(6.0))
+    } else {
+        input.h_full()
+    };
+    let input = if let Some(family) = style.family {
+        input.font_family(move || family.get())
+    } else {
+        input
+    };
+    // Both styles are set explicitly, matching the TextBlock: NSH's `.italic()`
+    // only ever turns slant on, so a Normal field inside an italic ancestor
+    // needs the Tailwind `not-italic` reset.
+    let input = if style.italic {
+        input.italic()
+    } else {
+        input.app_class(Some("not-italic".into()))
+    };
+    let input = input.letter_spacing(move || {
+        AbsoluteLength::Points(px(letter_spacing_dips(
+            style.character_spacing.get(),
+            font_size.get(),
+        )))
+    });
     // The rounded fill and border live on a non-interactive underlay so the
     // focused 2 DIP bottom edge does not move the input or its text.
     let chrome = view()
@@ -107,9 +203,14 @@ pub(super) fn text_field(
         .flex()
         .flex_row()
         .w_full()
-        .h(px(FIELD_HEIGHT))
+        .style_when(multiline, |field| field.min_h(px(FIELD_HEIGHT)))
+        .style_when(!multiline, |field| {
+            field.h(move || px(single_line_height(font_size.get())))
+        })
         .p(px(FIELD_BORDER))
         .group_named(FIELD_GROUP)
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(chrome)
         .child(input);
     // An optional layer may cover the input's own glyphs, but it must stay
@@ -222,9 +323,12 @@ const HELPER_BUTTON_GROUP: &str = "text-field-helper-button";
 const GLYPH_SIZE: f32 = 12.0;
 pub(super) enum HelperButton {
     Clear,
+    /// `TextControlDeleteButton` spans the whole multi-line field.
+    ClearStretch,
     Query,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn button(
     p: Palette,
     icon: Option<ImageSrc>,
@@ -232,18 +336,23 @@ pub(super) fn button(
     disabled: Prop<bool>,
     on_press: Rc<dyn Fn()>,
     right: f32,
+    width: f32,
     kind: HelperButton,
 ) -> impl IntoElement {
     let (height, inset_x, inset_y) = match kind {
-        HelperButton::Clear => (FIELD_HEIGHT, 0.0, 4.0), // AutoSuggestBoxDeleteButtonMargin
-        HelperButton::Query => (28.0, 1.0, 3.0),         // AutoSuggestBoxInnerButtonMargin
+        HelperButton::Clear => (Some(FIELD_HEIGHT), 0.0, 4.0), // AutoSuggestBoxDeleteButtonMargin
+        HelperButton::ClearStretch => (None, 0.0, 4.0),
+        HelperButton::Query => (Some(28.0), 1.0, 3.0), // AutoSuggestBoxInnerButtonMargin
     };
     view()
         .absolute()
         .right(px(right))
-        .top(px((FIELD_HEIGHT - height) / 2.0))
-        .w(px(BUTTON_COLUMN))
-        .h(px(height))
+        .style_when(height.is_some(), |style| {
+            style.top(px((FIELD_HEIGHT - height.unwrap_or(FIELD_HEIGHT)) / 2.0))
+        })
+        .style_when(height.is_none(), |style| style.top(px(0.0)).bottom(px(0.0)))
+        .w(px(width))
+        .style_when(height.is_some(), |style| style.h(px(height.unwrap_or(0.0))))
         .flex()
         .items_center()
         .justify_center()
