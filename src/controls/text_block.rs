@@ -394,7 +394,11 @@ impl TextBlockSettings {
 ///   when a positive limit is combined with `NoWrap`; a `NoWrap` hard line
 ///   longer than the slot can wrap instead of being cut — the measured NSH
 ///   0.9.0 limitation recorded in the known deviations.)
-fn effective_line_count(wrapping: TextWrapping, max_lines: u32, has_explicit_break: bool) -> u32 {
+pub(crate) fn effective_line_count(
+    wrapping: TextWrapping,
+    max_lines: u32,
+    has_explicit_break: bool,
+) -> u32 {
     match wrapping {
         TextWrapping::NoWrap if !has_explicit_break => 1,
         _ => max_lines,
@@ -403,13 +407,13 @@ fn effective_line_count(wrapping: TextWrapping, max_lines: u32, has_explicit_bre
 
 /// Whether NSH's text engine treats `text` as several hard lines
 /// (`nsh-platform-windows-0.9.0/src/text.rs:2818`).
-fn has_explicit_line_break(text: &str) -> bool {
+pub(crate) fn has_explicit_line_break(text: &str) -> bool {
     text.contains(['\n', '\r', '\u{2029}'])
 }
 
 /// The NSH overflow mode for a WinUI trimming mode. Both ellipsis modes
 /// produce a trailing ellipsis; NSH 0.9.0 has no word-boundary trimming.
-fn ellipsize_mode(trimming: TextTrimming) -> EllipsizeMode {
+pub(crate) fn ellipsize_mode(trimming: TextTrimming) -> EllipsizeMode {
     match trimming {
         TextTrimming::CharacterEllipsis | TextTrimming::WordEllipsis => EllipsizeMode::Tail,
         TextTrimming::None | TextTrimming::Clip => EllipsizeMode::Clip,
@@ -417,7 +421,7 @@ fn ellipsize_mode(trimming: TextTrimming) -> EllipsizeMode {
 }
 
 /// WinUI `CharacterSpacing` (1/1000 em) as DIPs: `spacing / 1000 * font_size`.
-fn letter_spacing_dips(character_spacing: f64, font_size: f32) -> f32 {
+pub(crate) fn letter_spacing_dips(character_spacing: f64, font_size: f32) -> f32 {
     if character_spacing.is_finite() {
         (character_spacing / 1000.0 * f64::from(font_size)) as f32
     } else {
@@ -428,7 +432,7 @@ fn letter_spacing_dips(character_spacing: f64, font_size: f32) -> f32 {
 /// `LineHeight` in DIPs that NSH should apply, or `0` for the natural line
 /// height. WinUI treats `0` (Auto) and negative values as unset; non-finite
 /// values are ignored here rather than poisoning the layout.
-fn explicit_line_height(line_height: f64) -> f32 {
+pub(crate) fn explicit_line_height(line_height: f64) -> f32 {
     if line_height.is_finite() && line_height > 0.0 {
         line_height as f32
     } else {
