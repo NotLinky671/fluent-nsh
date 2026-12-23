@@ -41,8 +41,19 @@ fluent_rich_edit_box(
 | `rich_edit_set_selection(&EditorSession, from: u32, to: u32)` | 按文档位置设置并钳制选区；NSH 文档位置以 UTF-16 编码单元计。 |
 | `rich_edit_toggle_mark(&EditorSession, mark: &str) -> bool` | 切换选区格式；插入点处保存待输入格式，选中文本时即时应用。schema 不认识的 mark 返回 `false`。 |
 | `rich_edit_is_mark_active(&EditorSession, mark: &str) -> bool` | 查询当前选区或插入点待输入格式是否启用该 mark；未知 mark 返回 `false`。 |
+| `rich_edit_insert_math(&EditorSession, &MathExpression) -> bool` | 在插入点插入公式节点，或替换选区；节点类型由 `MathExpression::display_mode()` 决定。一次普通 transaction：单步撤销、触发监听、插入后光标停在公式之后。 |
+| `rich_edit_insert_math_block(&EditorSession, &MathExpression) -> bool` | 无论模式如何都插入为独立块级公式。 |
+| `rich_edit_selected_math(&EditorSession) -> Option<MathExpression>` | 当选区正好覆盖一个公式节点时返回它；插入点或普通文本返回 `None`。 |
+| `rich_edit_is_math_selected(&EditorSession) -> bool` | 选区是否正好覆盖一个公式。 |
+| `rich_edit_replace_math(&EditorSession, &MathExpression) -> bool` | 就地替换选中公式的源码，保留位置与前后文本；选中块级公式时替换后仍是节点选区。 |
+| `rich_edit_delete_selection(&EditorSession) -> bool` | 删除选区；覆盖公式时整枚删除。 |
+| `rich_edit_undo` / `rich_edit_redo(&EditorSession) -> bool` | 走 NSH 会话历史的撤销 / 重做，插入 / 替换 / 删除公式都是普通历史步骤。 |
+| `rich_edit_save_document(&EditorSession) -> Value` / `rich_edit_restore_document(&EditorSession, &Value) -> bool` | 保存 / 恢复文档、选区与插件状态的 JSON。公式从 `source` 属性恢复，不是像素。 |
+| `rich_edit_save_document_text` / `rich_edit_restore_document_text` | 同上，JSON 字符串形式，便于写入文件或设置存储。 |
 
 内置 starter schema 的 mark 名称：`bold`、`italic`、`underline`、`strike`、`code`、`link`、`highlight`。NSH 原生编辑器提供键盘快捷键、输入法、剪贴板、撤销 / 重做与在固定高度字段内滚动；本模块不拦截它们。
+
+`rich_edit_plain_text` 用 NSH 的纯文本格式写出器，因此公式按 `$…$` / `$$…$$` 投影，与 `MathExpression::plain_text()` 一致；没有公式时与旧行为相同。
 
 ## 属性
 
@@ -72,6 +83,29 @@ fluent_rich_edit_box(
 - **样式映射**：`paragraph` 继承根样式；`heading` 为 Semibold，`heading[level=1..6]` 按基准字号取比例并设上限 28 / 24 / 20 / 18 / 16 DIP；`codeBlock` 用 Consolas、主题墨色、圆角 4 DIP 的 subtle 填充与内边距；`blockquote`、列表 marker 用 muted。mark 中 `bold` / `italic` / `underline` / `strike` 映射字重和装饰；`code` 为 Consolas 强调色、淡填充与圆角；`link` 为强调色下划线；`highlight` 在亮色用 `#fff3a3`，暗色用 `#6b5a00`。其余 schema 节点和 mark 由 NSH 默认样式处理。
 - **选区 / 光标**：未设 `selection_color` 时使用当前调色板的 focus 色；自定义值按具体 `Hsla` 原样用于亮 / 暗盘。选区文字用与高亮对比度更高的白色或黑色重绘：默认亮盘白字、暗盘黑字，自定义选区按 `Hsla::readable_text()` 取色，高对比度预览的黄选区为黑字。实现不依赖 NSH 的选区前景 API（它只有高亮背景）：向共享 `EditorSession` 注入一个私有 inline decoration 插件，只给选区范围内的 span 加 Tailwind 文字色类，不改写文档 mark 或调用方插件。高亮另加 1 DIP 同色 outline，补住字形右侧的 side bearing，避免最后一个字被高亮切掉。光标用正文墨色。主题随应用 `Appearance` 更新，根样式与各 part style 由响应式闭包重算。
 
+## 公式
+
+公式是本库扩展的 schema 节点，不是 WinUI 的 OMML 文档对象：WinUI 把公式放在 `RichEditBox` 内部的数学段落里，本库把公式做成两个原子节点，和段落、图片一样走同一套 transaction、历史与序列化。
+
+| 节点 | 位置 | 行为 |
+| --- | --- | --- |
+| `mathInline` | 段落内的行内原子节点 | 与文字同排，随段落换行；左右方向键跨过它，退格 / 删除整枚移除 |
+| `mathBlock` | 段落之间的块级原子节点 | 独占一行并居中，块级选区整体选中；可从上下相邻位置选中 |
+
+节点属性：`source`（LaTeX 源码，唯一权威数据）、`syntax`（默认 `latex`）、`display`（`inline` / `block`）、`version`（当前 `1`）。源码始终在文档里，画布、缓存中的 `Painter` 和任何渲染结果都不是文档数据；保存 / 恢复读的是 `source`。
+
+绘制由 `fluent_rich_edit_box` 安装的私有 `NodeView` 完成：它和 [`MathBlock`](math-block.md) 共用 `crate::math` 的排版与画布，读取字段的响应式字号与前景色，公式被选中时改用选区底色与高对比度文字色。两枚节点类型在 `editor_styles` 里以 `mathInline` / `mathBlock` 映射到行内 `align-middle` 与块级容器样式，因此行内公式与前后文本同基线，块级公式不与相邻段落重叠。
+
+编辑行为：
+
+- 插入公式是普通 transaction（`state.selection().replace_with`），所以是单步撤销、触发 `change` 监听、插入后光标落在公式之后。
+- 选中公式用 `NodeSelection`，也可用鼠标点中；`rich_edit_selected_math` 只在选区正好覆盖一整枚公式时返回它。
+- 选区覆盖公式时删除、替换都会移除整枚节点；跨文本 + 公式的选区一次性替换成新内容。
+- 只读 / 禁用沿字段整体状态：`readonly` 与 `disabled` 下不能打字，也不能插入或删除公式。
+- 与选区反色插件共存：公式的内联 decoration 不会把公式 span 当成普通文本，公式仍按节点选中态绘制。
+
+已知限制：没有结构化光标（不能进入分子、分母、根号内部）；没有数学输入法或工具栏（样张用普通 `TextBox` 改源码再 `rich_edit_replace_math`）；剪贴板跨进程粘贴为纯文本回退，不携带公式节点；NSH 的 HTML 复制用 `data-tex` 标记，跨应用粘贴不会还原成公式。
+
 ## 无障碍与动效
 
 - 字段外壳由原生编辑框提供可访问角色，内部浏览器 / 编辑区暴露为可编辑 `Edit`。可访问名称优先取非空标题，否则取占位符；辅助文本来自文档内容。**UIA `Value` 可能保持空串**（原生编辑器的暴露限制），使用名称、帮助文本、只读标志、动作和像素核对，不把 `Value` 当文档读取接口。文档内容以共享 session 的纯文本投影为准。
@@ -81,6 +115,7 @@ fluent_rich_edit_box(
 ## 已知偏差与未覆盖
 
 - **文档 API 不同**：WinUI 通过 `ITextDocument` / `ITextSelection`、`Document` 属性、事件与格式类型提供完整富文本域；本库直接共享 NSH `EditorSession`。本轮只包装纯文本创建 / 投影 / 替换、选区和 7 个 starter mark，格式化样式表中另有标题 / 代码块 / 引用等映射，但未提供一套模仿 WinUI 文档对象的 API。没有声称完整覆盖 WinUI 全部富文本编辑功能、自定义 IME 扩展或所有剪贴板格式。
+- **公式不是 WinUI 的数学文档模型**：本库用 `mathInline` / `mathBlock` 两个原子节点表达公式，源码存 LaTeX，没有实现 OMML / MathML 的导入导出、`RichEditMathMode::MathOnly`、结构化光标、数学工具栏或 RTF 公式。WinUI 的公式能力在原生 `RichEditBox` 内部，没有可调用的公开 API，因此这里是扩展而不是复刻；细节与偏差见[MathBlock](math-block.md)和[数学排版子系统](../subsystems/math-rendering.md)。
 - **spell_check ≠ 拼写检查 UI**：仅映射 NSH 自动更正开关；不绘制波浪线、不提供候选菜单，也不实现 WinUI `IsSpellCheckEnabled` 的全部行为。
 - **选区文字色依赖本控件的插件**：选中字形反色来自 `fluent_rich_edit_box` 安装的私有 inline decoration 插件。共享会话若同时交给其他 RichEditor 视图，它们也会读到该 decoration，但只有本控件挂载时才会安装 / 更新；同一会话上挂两个本控件且选区色不同时，最后安装的颜色会统一作用于该文档状态。直接自建 `RichEditor` 或绕过本控件的视图没有这层文字色。文字色是具体 Tailwind 颜色类，不是动态主题 token；`selection_color` 变化会重建插件，主题切换由 `dark:` 变体处理。高对比度预览靠调色板对比度选黑字，不代表真实系统高对比度资源。
 - **无清空按钮 / 格式工具栏**：裸模板本来不内建工具栏，样张的 Bold / Italic / Underline / Strike / Code 是调用方按钮调用 `rich_edit_toggle_mark`；未新增 TextBox 式清空按钮。WinUI `Paste` / `Copy` / `Cut`、只读限制、撤销 / 重做等由 NSH 编辑器提供；若目标应用另行禁用命令，需通过 `EditorSession` 自行配置。
@@ -90,5 +125,6 @@ fluent_rich_edit_box(
 
 ## 验证
 
-- **10 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化，以及选区文字色的对比度选择、decoration 覆盖选区范围、切换颜色时插件幂等替换。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
+- **17 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化、选区文字色的对比度选择 / decoration 范围 / 换色幂等，以及公式插入后整枚选中、选中公式替换与删除、块级公式独占一块并可撤销、含公式文档保存与恢复、坏源码仍留存在文档里、没有公式 schema 的会话拒绝插入、公式前后打字不破坏公式与选区反色插件。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
 - **原生非交互探针**：`python scripts/windows/smoke_rich_edit_box.py --exe target/debug/rich_edit_box.exe --out target/rich-edit-box-probe`，退出 0。它抓取四外观和画廊亮 / 暗，检查背景、主题 / 自定义选区色、自定义蓝色前景、UIA 文本与只读标志、几何和重绘；还检查选中字形为白 / 黑反色、高亮内没有残留正文墨色、亮边越过最后一列字形，并在画廊双击选中 `toolbar` 重跑同一组像素断言。详细数据见[最终 Windows 验证记录](../validation-windows.md#richeditbox)和 `target/rich-edit-box-notes/probe.log`。
+- **公式探针**：`python scripts/windows/smoke_math_block.py --exe target/debug/math_block.exe --out target/math-block-probe` 退出 0，其中编辑区一段依次验证插入行内公式、选中整枚、替换、删除、撤销、重做、保存、清空与恢复，并在亮 / 暗两套外观下重复。数据见[最终 Windows 验证记录](../validation-windows.md#mathblock)。

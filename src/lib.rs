@@ -6,6 +6,7 @@ mod dialog;
 pub mod form;
 pub mod icons;
 mod material;
+pub mod math;
 pub mod navigation_view;
 mod text_input;
 pub mod theme;

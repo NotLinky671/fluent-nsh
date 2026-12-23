@@ -31,10 +31,10 @@ fluent_rich_text_block(
 | 类型 | 对应 WinUI | 用法 |
 | --- | --- | --- |
 | `RichText` | `RichTextBlock.Blocks` | 有序段落列表；`new()`、`paragraph(impl Into<RichParagraph>)`；`plain_text()` 递归拼接段落（段落间用 `\n`，忽略内嵌 UI）。From `&'static str` / `String` / `RichParagraph` / `Vec<RichParagraph>`。 |
-| `RichParagraph` | `Paragraph` | 一组 `inlines` 与继承用的 `style`。`new()`、`plain(text)`、`run`、`styled_run`、`span`、`bold`、`italic_text`、`underlined`、`hyperlink`、`line_break`、`inline_ui`，以及样式构建器。 |
+| `RichParagraph` | `Paragraph` | 一组 `inlines` 与继承用的 `style`。`new()`、`plain(text)`、`run`、`styled_run`、`span`、`bold`、`italic_text`、`underlined`、`hyperlink`、`line_break`、`inline_ui`、`math`，以及样式构建器。 |
 | `RichRun` | `Run` | 一份 `text` 加 `RichTextStyle`。`new(text)`、转发样式构建器（`bold`、`semibold`、`italic`、`underline`、`strikethrough`、`font_size`、`foreground` 等）。 |
 | `RichSpan` | `Span` | 递归的 `inlines` 加 `style`；`new()`、`child(impl Into<RichInline>)`、`style` 及样式构建器。没有 `run`、`hyperlink` 或 `inline_ui` 便捷方法，用 `child` 包装子项。样式继承到子项，子项可覆盖。 |
-| `RichInline` | `Inline` | 枚举 `Run`、`Span`、`Bold(Vec<...>)`、`Italic(Vec<...>)`、`Underline(Vec<...>)`、`Hyperlink`、`LineBreak`、`InlineUi(Box<AnyElement>)`；`RichInline::ui(element)` 包装任意元素。 |
+| `RichInline` | `Inline` | 枚举 `Run`、`Span`、`Bold(Vec<...>)`、`Italic(Vec<...>)`、`Underline(Vec<...>)`、`Hyperlink`、`LineBreak`、`InlineUi(Box<AnyElement>)`、`Math(MathExpression)`；`RichInline::ui(element)` 包装任意元素，`RichInline::math(expression)` / `RichParagraph::math(...)` 插入公式。 |
 | `RichHyperlink` | `Hyperlink` | `new(uri)` 打开 URL；`action(on_click)` 仅回调。还可 `uri`、`on_click`、`run`、`child` 及样式构建器。 |
 | `RichTextStyle` | 文本格式属性 | 全为 `Option`，`None` 表示继承：`font_family`、`font_size`、`font_weight`、`font_style`、`foreground`（静态 `AdaptiveColor`）、`character_spacing`、`line_height`、`decorations`。`bold()` / `italic()` 等是快捷设置。 |
 | `TextDecorations` | `TextDecorations` | 位集合：`NONE`、`UNDERLINE`、`STRIKETHROUGH`，支持 `|`，可同时有下划线与删除线。`underline()` / `strikethrough()` 各自只设置那一条线。 |
@@ -46,6 +46,25 @@ fluent_rich_text_block(
 - 段落之间以及 `RichParagraph::line_break()` 用硬换行排版；`\n`、`\r`、`\u{2029}` 也按硬换行处理。显式硬换行在 `NoWrap` 下仍然生效。
 - `RichInline::ui(element)` 把一个原生元素嵌入同一文本流（例如贴合行高的徽标），其文本内容不进入 `plain_text()`。
 - `hyperlink.uri(...)` 先执行可选回调，再交给平台的默认 URL 处理；`RichHyperlink::action(callback)` 不导航。链接默认有主题下划线，搭 `foreground`（静止态）或 `decorations` 可覆盖外观。
+
+### 行内公式
+
+`RichInline::Math(MathExpression)` 把一条 LaTeX 公式作为行内附件排进同一段落，与文字共享一个文本节点：
+
+```rust
+let content = RichText::new().paragraph(
+    RichParagraph::new()
+        .run("根据质能方程 ")
+        .math("E = mc^2")
+        .run(" 可以得到质量与能量的关系。"),
+);
+```
+
+- 一段里可以放多枚公式，也可以与 `Run`、`Span`、`Bold`、`Hyperlink`、`InlineUi` 混排；中文、英文、数字照常换行。
+- 公式字号来自所在段落的继承字号（`RichTextStyle::font_size` 或块级 `font_size`），颜色继承文字色，所以亮 / 暗 / 高对比度切换不需要重建内容。
+- 较高的公式（分式、根号、求和）会撑高所在行，不会压住相邻行；盒子以 `MATH_AXIS = 0.25em` 对准数学轴，见[数学排版子系统](../subsystems/math-rendering.md)。
+- `plain_text()` 与复制文本投影为 `$…$`，公式源码不会丢；`RichInline::Math` 不算显式硬换行，不影响 `max_lines` 计数。
+- 内容仍是静态的：换公式要重建 `RichText`；需要可响应式的单枚公式时用独立的 [`MathBlock`](math-block.md)。
 
 ## 块级属性
 
@@ -83,11 +102,12 @@ fluent_rich_text_block(
 - `rich_text` 的内容是静态构建数据，响应式能力仅覆盖上表标注的块级 `Prop` / 计算值属性；对单个 inline 做动态切换需重建 `RichText`。
 - `WrapWholeWords` 等同 `Wrap`，`WordEllipsis` 沿用共享的字符截断映射（与 [TextBlock](text-block.md#已知偏差) 相同）。
 - `InlineUi` 的基线、裁剪和换行占位由 NSH 的内嵌视图排版决定；其内部控件不参与文本选择和 `plain_text()`。
+- **行内公式的垂直位置是近似**：NSH 的 `TextAttachment` 只有 `Baseline` / `TextTop` / `TextBottom` / `Middle` 四种对齐，没有公开的任意基线入口，因此公式盒用 `MATH_AXIS = 0.25em` 中置对齐。同一行混用多种字号时公式基线会有 1–2 DIP 级别的偏差；也没有结构化公式编辑（不能进入分子 / 分母 / 根号）。WinUI 的 `RichTextBlock` 没有公开行内公式 API，这里是库扩展。
 - 本轮只在 Windows 11 26300.10251、150% DPI、Segoe UI、NSH 0.9.0 上验证。四种外观中高对比度为库内 `with_high_contrast_preview()`，减少动效为 `--reduced-motion` 预览标志。
 
 ## 验证
 
-- 纯函数单元测试 6 项：装饰位运算、默认值、构建器全属性映射、段落／嵌套 span／链接的纯文本投影、多段与硬换行检测。
+- 纯函数单元测试 9 项：装饰位运算、默认值、构建器全属性映射、段落／嵌套 span／链接的纯文本投影、多段与硬换行检测，以及公式源码进入纯文本投影、公式不算硬换行、段落混排 run / 公式 / 内嵌 UI 并成功构建。
 - Windows 样张 [`rich_text_block.rs`](../../showcase/src/bin/rich_text_block.rs) 把强体、斜体、下划线、删除线、彩色 code、嵌套 span、硬换行、主题链接、action 链接、行内徽标与响应式外观放在一起；探针只投递窗口消息并用 `PrintWindow` / UIA 读回，不移动系统鼠标或键盘。它验证 light / dark / high-contrast-preview / reduced-motion 的绘制与背景、`FontSize` 16↔24、`foreground` 由墨色变为强调色、`MaxLines` 0↔3 的响应式重绘，以及样张顶层文本动作触发回调。UIA 还核对控件角色／名称与状态行。
 - **未覆盖**：通过投递的窗口消息点击 NSH 嵌套 inline span 的链接未观察到激活（NSH 0.9.0 在该宿主的行为）；样张与像素检查确认链接文本和颜色画出，但没有据此宣称自动验证了指针或真实系统屏幕阅读器激活链接。行内链接本身不提供 Tab/Enter/UIA Invoke 独立激活；没有测试真实指针／键盘、触控、macOS、150% 外的 DPI、真实系统高对比度或输入法。
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo build --workspace --bins --locked` 与库级 `RUSTDOCFLAGS=-D warnings cargo doc -p fluent-nsh --no-deps --locked --offline` 通过；记录见 [`docs/validation-windows.md`](../validation-windows.md#richtextblock)。

@@ -10,6 +10,7 @@ mod drop_down_button;
 mod drop_down_chevron;
 mod hyperlink;
 mod interaction;
+mod math_block;
 mod menu;
 mod menu_state;
 mod number_box;
@@ -39,6 +40,7 @@ pub use self::checkbox::{CheckboxState, fluent_checkbox};
 pub use self::combo_box::fluent_combo_box;
 pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_button};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
+pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
 pub use self::number_box::{
     NumberBoxSettings, NumberBoxSpinButtonPlacement, NumberBoxValidationMode, fluent_number_box,
@@ -48,9 +50,13 @@ pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };
 pub use self::rich_edit_box::{
-    RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_is_mark_active,
-    rich_edit_plain_text, rich_edit_session, rich_edit_session_with_text, rich_edit_set_selection,
-    rich_edit_set_text, rich_edit_toggle_mark,
+    RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_delete_selection,
+    rich_edit_insert_math, rich_edit_insert_math_block, rich_edit_is_mark_active,
+    rich_edit_is_math_selected, rich_edit_plain_text, rich_edit_redo, rich_edit_replace_math,
+    rich_edit_restore_document, rich_edit_restore_document_text, rich_edit_save_document,
+    rich_edit_save_document_text, rich_edit_selected_math, rich_edit_session,
+    rich_edit_session_with_text, rich_edit_set_selection, rich_edit_set_text,
+    rich_edit_toggle_mark, rich_edit_undo,
 };
 pub use self::rich_text_block::{
     RichHyperlink, RichInline, RichParagraph, RichRun, RichSpan, RichText, RichTextBlockSettings,

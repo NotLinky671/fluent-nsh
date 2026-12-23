@@ -11,9 +11,15 @@ members = ["showcase"]
 
 [dependencies]
 flate2 = "1"
-nsh-base = { version = "=0.9.0", default-features = false, features = ["rich-editor"] }
+nsh-base = { version = "=0.9.0", default-features = false, features = ["math", "rich-editor"] }
 nsh-core = "=0.9.0"
+ratex-font = "0.1.15"
+ratex-layout = "0.1.15"
+ratex-parser = "0.1.15"
+ratex-types = "0.1.15"
 serde_json = "1"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+zstd = { version = "0.14", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows = { version = "=0.9.0", default-features = false, features = ["svg"] }

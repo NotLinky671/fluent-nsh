@@ -21,13 +21,16 @@ use std::sync::Arc;
 
 use nsh_base::rich_editor::{
     commands,
-    extensions::starter,
-    model::Node,
+    extensions::{self, starter},
+    formats::slice_to_text,
+    model::{Node, Slice},
     state::{
-        Decoration, DecorationSet, EditorState, EditorStateConfig, Plugin, PluginKey, PluginSpec,
-        TextSelection,
+        Decoration, DecorationSet, EditorState, EditorStateConfig, NodeSelection, Plugin,
+        PluginKey, PluginSpec, TextSelection,
     },
-    view::{EditorSession, NodeViews, PartStyles, RichEditorStyles, rich_editor},
+    view::{
+        EditorSession, NodeView, NodeViewCx, NodeViews, PartStyles, RichEditorStyles, rich_editor,
+    },
 };
 use nsh_base::text_view::PartStyle;
 use nsh_core::element::{Style, StyleRefinement};
@@ -36,6 +39,11 @@ use serde_json::{Value, json};
 
 use super::text_field::{
     FIELD_BORDER, FIELD_GROUP, FIELD_OUTER_RADIUS, FIELD_RADIUS, field_outline,
+};
+use crate::math::element as math_element;
+use crate::math::{
+    MATH_BLOCK_TYPE, MATH_INLINE_TYPE, MathDisplayMode, MathExpression, expression_of,
+    is_math_node, math_node, math_schema, sanitized_size,
 };
 use crate::theme::{FluentTheme, Palette};
 
@@ -265,24 +273,29 @@ fn ensure_selection_ink(editor: &EditorSession, class: &str) {
 /// and shared by the editor view, formatting buttons and the caller.
 pub type RichEditSession = EditorSession;
 
-/// A new empty editable session over NSH's starter schema and plugins.
+/// A new empty editable session over the starter schema plus the formula
+/// node types, and the starter plugins.
 ///
 /// The schema has paragraphs, headings, quotes, lists, code blocks, rules,
-/// images and the starter marks. The plugins give the document input rules,
-/// Markdown paste, the base keymap and history. Use [`EditorSession`]'s own
-/// API for commands, selection, HTML paste and observation.
+/// images, inline and block formulas, and the starter marks. The plugins give
+/// the document input rules, Markdown paste, the base keymap and history. Use
+/// [`EditorSession`]'s own API for commands, selection, HTML paste and
+/// observation.
 pub fn rich_edit_session() -> EditorSession {
-    session_for_state(text_state(&starter::schema(), ""))
+    session_for_state(text_state(&math_schema(), ""))
 }
 
 /// A new starter session whose document is plain text split into paragraphs.
 /// Every line, including an empty one, becomes a paragraph.
 pub fn rich_edit_session_with_text(text: &str) -> EditorSession {
-    let schema = starter::schema();
+    let schema = math_schema();
     session_for_state(text_state(&schema, text))
 }
 
 fn session_for_state(state: EditorState) -> EditorSession {
+    // No node views yet: a node view holds reactive props, which only exist
+    // inside the runtime that builds the control. `fluent_rich_edit_box`
+    // installs the formula views when it is built.
     EditorSession::new(state, NodeViews::new())
 }
 
@@ -322,7 +335,9 @@ fn text_document(schema: &nsh_base::rich_editor::model::Schema, text: &str) -> N
 pub fn rich_edit_plain_text(editor: &EditorSession) -> String {
     let state = editor.state();
     let doc = state.doc();
-    doc.text_between(0, doc.content().size(), Some("\n"), None)
+    // The format writer, not `text_between`: a formula node's `render_text`
+    // projects its source, which `text_between` does not consult.
+    slice_to_text(&Slice::new(doc.content().clone(), 0, 0))
 }
 
 /// Replaces the document with plain text split into paragraphs, like
@@ -382,6 +397,237 @@ pub fn rich_edit_is_mark_active(editor: &EditorSession, mark: &str) -> bool {
     commands::is_mark_active(&state, &ty)
 }
 
+/// A node view that draws a formula inside the editor.
+///
+/// It reads the source from the node's attributes, typesets it at the
+/// editor's font size and paints it in the text colour. A selected formula
+/// gets the selection colour and a readable ink, like selected text.
+struct MathNodeView {
+    font_size: Prop<f32>,
+    foreground: Option<Prop<AdaptiveColor>>,
+    block: bool,
+}
+
+impl MathNodeView {
+    fn new(settings: RichEditBoxSettings, block: bool) -> Self {
+        Self {
+            font_size: settings.font_size,
+            foreground: settings.foreground,
+            block,
+        }
+    }
+}
+
+impl NodeView for MathNodeView {
+    fn create(&self, cx: &NodeViewCx, _node: &Node) -> AnyElement {
+        let palette = FluentTheme::current().palette();
+        let font_size = self.font_size;
+        let foreground = self.foreground;
+        let block = self.block;
+        let node = cx.node();
+        let selected = cx.selected();
+        let selection = palette.focus;
+        let selected_ink = AdaptiveColor {
+            light: selection.light.readable_text(),
+            dark: selection.dark.readable_text(),
+        };
+        dynamic(move || {
+            let current = node.get();
+            let expression = expression_of(&current).unwrap_or_default();
+            let size = sanitized_size(font_size.get());
+            let is_selected = selected.get();
+            let color = if is_selected {
+                Some(selected_ink)
+            } else {
+                foreground.map(|color| color.get())
+            };
+            // No padding: the box is the formula's own, so its middle stays
+            // the math axis the node style aligns on.
+            let mut formula =
+                view()
+                    .flex_none()
+                    .child(math_element::formula(&expression, size, color));
+            if is_selected {
+                formula = formula
+                    .bg(selection)
+                    .rounded(px(2.0))
+                    .outline(px(1.0))
+                    .outline_color(selection);
+            }
+            if block {
+                view()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .justify_center()
+                    .py(px(4.0))
+                    .child(formula)
+                    .into_element()
+            } else {
+                formula.align_middle().into_element()
+            }
+        })
+    }
+}
+
+/// Gives `editor` the formula node views when it has none, so a formula in
+/// its document is drawn rather than left as an empty atom.
+///
+/// A session made by [`rich_edit_session`] already has them at the default
+/// size; the control passes its own settings. The first settings a session is
+/// given win, so two controls sharing one session draw at one font size.
+fn install_math_node_views(editor: &EditorSession, settings: RichEditBoxSettings) {
+    let mut views = editor.node_views();
+    let mut changed = false;
+    if views.get(MATH_INLINE_TYPE).is_none() {
+        views.insert(
+            MATH_INLINE_TYPE,
+            Arc::new(MathNodeView::new(settings, false)),
+        );
+        changed = true;
+    }
+    if views.get(MATH_BLOCK_TYPE).is_none() {
+        views.insert(MATH_BLOCK_TYPE, Arc::new(MathNodeView::new(settings, true)));
+        changed = true;
+    }
+    if changed {
+        editor.set_node_views(views);
+    }
+}
+
+/// Inserts `expression` at the caret, or over the selection, as one document
+/// node: in the flow of the paragraph, or as a block of its own.
+///
+/// The insertion is an ordinary transaction, so it is one undo step, it fires
+/// the session's listeners, and it leaves the caret after the formula. The
+/// expression's [`MathDisplayMode`] picks the node type. Returns whether the
+/// schema has formula nodes and NSH applied the transaction.
+pub fn rich_edit_insert_math(editor: &EditorSession, expression: &MathExpression) -> bool {
+    let state = editor.state();
+    let Some(node) = math_node(state.schema(), expression) else {
+        return false;
+    };
+    let mut tr = state.tr();
+    state.selection().replace_with(&mut tr, node);
+    tr.scroll_into_view();
+    editor.dispatch(tr).is_ok()
+}
+
+/// Inserts `expression` as a display formula on a block of its own, whatever
+/// its mode says.
+pub fn rich_edit_insert_math_block(editor: &EditorSession, expression: &MathExpression) -> bool {
+    let block = expression.clone().display_mode(MathDisplayMode::Block);
+    rich_edit_insert_math(editor, &block)
+}
+
+/// The formula the selection covers, when it covers exactly one formula node.
+///
+/// A caret inside a paragraph returns nothing: a formula is selected whole, so
+/// this is what a formatting toolbar checks and what
+/// [`rich_edit_replace_math`] edits.
+pub fn rich_edit_selected_math(editor: &EditorSession) -> Option<MathExpression> {
+    let state = editor.state();
+    let selection = state.selection();
+    let from = selection.from();
+    let to = selection.to();
+    let node = state.doc().node_at(from)?;
+    if !is_math_node(&node) || to != from + node.node_size() {
+        return None;
+    }
+    expression_of(&node)
+}
+
+/// Whether the selection covers exactly one formula.
+pub fn rich_edit_is_math_selected(editor: &EditorSession) -> bool {
+    rich_edit_selected_math(editor).is_some()
+}
+
+/// Replaces the source of the selected formula, keeping its place and the
+/// text around it. Returns whether a formula was selected and the transaction
+/// applied.
+pub fn rich_edit_replace_math(editor: &EditorSession, expression: &MathExpression) -> bool {
+    let state = editor.state();
+    let selection = state.selection();
+    let from = selection.from();
+    let to = selection.to();
+    let Some(current) = state.doc().node_at(from) else {
+        return false;
+    };
+    if !is_math_node(&current) || to != from + current.node_size() {
+        return false;
+    }
+    let Some(node) = math_node(state.schema(), expression) else {
+        return false;
+    };
+    let inline = node.is_inline();
+    let mut tr = state.tr();
+    if tr.replace_range_with(from, to, node).is_err() {
+        return false;
+    }
+    let next = if inline {
+        TextSelection::create(tr.doc(), to, None)
+    } else {
+        NodeSelection::create(tr.doc(), from)
+    };
+    tr.set_selection(next);
+    editor.dispatch(tr).is_ok()
+}
+
+/// Undoes the last document change through the session's history,
+/// returning whether there was one. NSH's starter keymap binds `Ctrl+Z` to
+/// the same command while the editor has focus.
+pub fn rich_edit_undo(editor: &EditorSession) -> bool {
+    editor.run(&(commands::command(extensions::undo) as commands::BoxCommand))
+}
+
+/// Redoes the last undone change, returning whether there was one (`Ctrl+Y`
+/// and `Ctrl+Shift+Z` in the editor).
+pub fn rich_edit_redo(editor: &EditorSession) -> bool {
+    editor.run(&(commands::command(extensions::redo) as commands::BoxCommand))
+}
+
+/// The session's document, selection and plugin states as JSON: what
+/// [`rich_edit_restore_document`] reads back.
+pub fn rich_edit_save_document(editor: &EditorSession) -> Value {
+    editor.state().to_json()
+}
+
+/// Replaces the session's document and selection with a saved one. Formula
+/// nodes come back from their stored source, so nothing is lost to pixels.
+/// Returns whether the value was a document this schema reads.
+pub fn rich_edit_restore_document(editor: &EditorSession, document: &Value) -> bool {
+    let state = editor.state();
+    let config = EditorStateConfig::new(state.schema().clone()).plugins(state.plugins().to_vec());
+    match EditorState::from_json(config, document) {
+        Ok(next) => {
+            editor.update_state(next);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Deletes the current selection, returning whether there was one. A
+/// selection that covers a formula deletes the whole formula.
+pub fn rich_edit_delete_selection(editor: &EditorSession) -> bool {
+    editor.run(&(commands::command(commands::delete_selection) as commands::BoxCommand))
+}
+
+/// [`rich_edit_save_document`] as JSON text, for a file or a settings store.
+pub fn rich_edit_save_document_text(editor: &EditorSession) -> String {
+    rich_edit_save_document(editor).to_string()
+}
+
+/// [`rich_edit_restore_document`] from the JSON text
+/// [`rich_edit_save_document_text`] wrote. Returns whether it was a document
+/// this schema reads.
+pub fn rich_edit_restore_document_text(editor: &EditorSession, document: &str) -> bool {
+    match serde_json::from_str::<Value>(document) {
+        Ok(value) => rich_edit_restore_document(editor, &value),
+        Err(_) => false,
+    }
+}
+
 /// A WinUI `RichEditBox` over `editor`, with its Fluent field chrome.
 ///
 /// `header` is the label above the field and the editor's accessible name
@@ -416,6 +662,8 @@ pub fn fluent_rich_edit_box(
         let class = selection_ink(p, settings);
         ensure_selection_ink(&ink_editor, &class);
     });
+    // Formulas need a node view to be drawn; the settings fix its size.
+    install_math_node_views(&editor, settings);
 
     let chrome = view()
         .absolute()
@@ -660,6 +908,14 @@ fn editor_styles(
         ),
     ];
     nodes.push(("paragraph", style(StyleRefinement::default())));
+    // A formula in a line stands on the math axis: `place` builds its box so
+    // the axis is the box's middle, which is what `align-middle` puts on the
+    // line's baseline. A block formula is centred by its own node view.
+    nodes.push((
+        MATH_INLINE_TYPE,
+        style(StyleRefinement::default().align_middle()),
+    ));
+    nodes.push((MATH_BLOCK_TYPE, style(StyleRefinement::default())));
 
     let marks: Vec<(&str, Style)> = vec![
         (
@@ -793,6 +1049,165 @@ mod tests {
         assert_eq!(session.state().doc().child_count(), 2);
         rich_edit_set_text(&session, "");
         assert_eq!(rich_edit_plain_text(&session), "");
+    }
+
+    #[test]
+    fn a_formula_is_inserted_in_the_flow_and_selected_whole() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("Area ");
+            rich_edit_set_selection(&session, 6, 6);
+            let expression = MathExpression::new("x^2");
+            assert!(rich_edit_insert_math(&session, &expression));
+            assert_eq!(rich_edit_plain_text(&session), "Area $x^2$");
+            let at = first_math_position(&session).expect("the paragraph has a formula");
+            let state = session.state();
+            let node = state.doc().node_at(at).expect("a node starts there");
+            rich_edit_set_selection(&session, at as u32, (at + node.node_size()) as u32);
+            assert_eq!(
+                rich_edit_selected_math(&session).map(|found| found.source().to_owned()),
+                Some(String::from("x^2"))
+            );
+            assert!(rich_edit_is_math_selected(&session));
+        });
+    }
+
+    #[test]
+    fn a_selected_formula_can_be_replaced_and_deleted() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("");
+            let expression = MathExpression::new("a+b");
+            assert!(rich_edit_insert_math(&session, &expression));
+            let at = first_math_position(&session).expect("the paragraph has a formula");
+            select_math_at(&session, at);
+            assert!(rich_edit_replace_math(
+                &session,
+                &MathExpression::new("c-d")
+            ));
+            assert_eq!(rich_edit_plain_text(&session), "$c-d$");
+            let at = first_math_position(&session).expect("the replaced formula is there");
+            select_math_at(&session, at);
+            let state = session.state();
+            let mut tr = state.tr();
+            tr.delete_selection();
+            assert!(session.dispatch(tr).is_ok());
+            assert_eq!(rich_edit_plain_text(&session), "");
+            assert!(first_math_position(&session).is_none());
+        });
+    }
+
+    #[test]
+    fn a_block_formula_gets_a_block_of_its_own_and_undoes() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("above");
+            // A block formula cannot sit inside the paragraph, so put the caret
+            // at the end of it: the insert point is then the position after it.
+            rich_edit_set_selection(&session, 6, 6);
+            let expression = MathExpression::new(r"\frac{a}{b}");
+            assert!(rich_edit_insert_math_block(&session, &expression));
+            let text = rich_edit_plain_text(&session);
+            // The formula is a block between paragraphs, not text in a line.
+            assert_eq!(text.trim_end(), "above\n$$\\frac{a}{b}$$", "{text}");
+            assert_eq!(session.state().doc().child_count(), 3);
+            let _ = &text;
+            let undo = nsh_base::rich_editor::commands::command(|state, dispatch| {
+                nsh_base::rich_editor::extensions::undo(state, dispatch)
+            });
+            assert!(session.run(&undo));
+            assert_eq!(rich_edit_plain_text(&session), "above");
+        });
+    }
+
+    #[test]
+    fn a_document_with_formulas_saves_and_restores() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("before");
+            assert!(rich_edit_insert_math(
+                &session,
+                &MathExpression::new("E = mc^2")
+            ));
+            let saved = rich_edit_save_document(&session);
+            let restored = rich_edit_session();
+            assert!(rich_edit_restore_document(&restored, &saved));
+            assert_eq!(rich_edit_plain_text(&restored), "$E = mc^2$before");
+            let at = first_math_position(&restored).expect("the formula came back");
+            let node = restored
+                .state()
+                .doc()
+                .node_at(at)
+                .expect("a node starts there");
+            assert_eq!(
+                expression_of(&node).map(|found| found.source().to_owned()),
+                Some(String::from("E = mc^2"))
+            );
+            assert!(!rich_edit_restore_document(&restored, &json!({"doc": 7})));
+        });
+    }
+
+    #[test]
+    fn a_broken_formula_stays_in_the_document_as_its_source() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("");
+            let expression = MathExpression::new(r"\frac{a}");
+            assert!(rich_edit_insert_math(&session, &expression));
+            assert_eq!(rich_edit_plain_text(&session), "$\\frac{a}$");
+            let at = first_math_position(&session).expect("it is still a node");
+            let node = session
+                .state()
+                .doc()
+                .node_at(at)
+                .expect("a node starts there");
+            assert_eq!(
+                expression_of(&node).map(|found| found.source().to_owned()),
+                Some(String::from(r"\frac{a}"))
+            );
+        });
+    }
+
+    #[test]
+    fn a_session_without_formula_nodes_refuses_to_insert_one() {
+        with_runtime(|| {
+            let state = text_state(&starter::schema(), "");
+            let session = EditorSession::new(state, NodeViews::new());
+            assert!(!rich_edit_insert_math(&session, &MathExpression::new("x")));
+            assert_eq!(rich_edit_plain_text(&session), "");
+        });
+    }
+
+    #[test]
+    fn typing_around_a_formula_keeps_it_and_keeps_selection_ink_working() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("");
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("y")));
+            rich_edit_set_selection(&session, 1, 1);
+            let state = session.state();
+            let mut tr = state.tr();
+            tr.insert_text("hi ", None, None);
+            assert!(session.dispatch(tr).is_ok());
+            assert_eq!(rich_edit_plain_text(&session), "hi $y$");
+            let class = selection_ink(Palette::STANDARD, RichEditBoxSettings::new());
+            ensure_selection_ink(&session, &class);
+            assert_eq!(rich_edit_plain_text(&session), "hi $y$");
+        });
+    }
+
+    fn first_math_position(session: &EditorSession) -> Option<usize> {
+        let state = session.state();
+        let doc = state.doc();
+        let mut found = None;
+        doc.nodes_between(0, doc.content().size(), &mut |node, offset, _, _| {
+            if found.is_none() && is_math_node(node) {
+                found = Some(offset);
+                return false;
+            }
+            true
+        });
+        found
+    }
+
+    fn select_math_at(session: &EditorSession, at: usize) {
+        let state = session.state();
+        let node = state.doc().node_at(at).expect("a node starts there");
+        rich_edit_set_selection(session, at as u32, (at + node.node_size()) as u32);
     }
 
     #[test]
