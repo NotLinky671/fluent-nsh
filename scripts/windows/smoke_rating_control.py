@@ -25,6 +25,7 @@ tests. The probe itself never moves the pointer.
 import argparse
 import contextlib
 import ctypes as c
+import math
 import sys
 import time
 from ctypes import wintypes
@@ -51,6 +52,7 @@ LOCKED = 'No clear'
 UNNAMED = ''
 
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
+WM_CAPTURECHANGED = 0x0215
 
 # The template's geometry, in DIP: the glyph cell `FontSize`, the
 # `ActualRatingFontSize` the star ink spans at rest, the default `ItemSpacing`,
@@ -150,15 +152,27 @@ def point(x, y):
     return (x & 0xFFFF) | ((y & 0xFFFF) << 16)
 
 
-def drag(probe, name, start, end):
-    """Press on star `start` and release on the client point `end`."""
+def drag(probe, name, start, end, steps=None):
+    """Press on star `start`, drag and release on the client point `end`.
+
+    The pointer travels in `steps` moves of about 3 DIP each instead of
+    jumping to the endpoint: NSH cancels a press as soon as the pointer has
+    gone 10 DIP (`PRESS_SLOP`), and a rating that committed on that cancel
+    would rate whatever star the pointer was over half way there.
+    """
     down = star_point(probe, name, start)
     post(probe.hwnd, WM_MOUSEMOVE, 0, point(*down))
     post(probe.hwnd, WM_LBUTTONDOWN, 1, point(*down))
     time.sleep(0.15)
-    # The button mask marks the move as a drag, which is what keeps the press
-    # alive out of the band.
-    post(probe.hwnd, WM_MOUSEMOVE, 1, point(*end))
+    # The button mask marks the move as a drag: the held button is what the
+    # platform tracks, the band included, until it is released.
+    span = math.hypot(end[0] - down[0], end[1] - down[1])
+    count = steps if steps is not None else max(1, round(span / (3.0 * probe.scale)))
+    for step in range(1, count + 1):
+        x = round(down[0] + (end[0] - down[0]) * step / count)
+        y = round(down[1] + (end[1] - down[1]) * step / count)
+        post(probe.hwnd, WM_MOUSEMOVE, 1, point(x, y))
+        time.sleep(0.02)
     time.sleep(0.15)
     post(probe.hwnd, WM_LBUTTONUP, 0, point(*end))
     time.sleep(0.1)
@@ -355,23 +369,63 @@ def check_pointer(probe):
 
 
 def check_drag(probe):
-    """A press rates where the button comes up, not where it went down.
+    """A slow drag rates where the button comes up, not where it went down.
 
     WinUI captures the pointer on press and rates in
     `OnPointerReleasedBackgroundStackPanel`, so dragging from the third star to
-    the fifth rates five and leaves the three it started on behind.
+    the fifth rates five and leaves the three it started on behind. The moves
+    take several steps (`drag`), so the press is already cancelled by NSH's
+    10 DIP `PRESS_SLOP` before the pointer gets to the fifth star.
     """
     press(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
+    before = changes(probe)
     _, y, _, height = strip(probe, RATING)
     drag(probe, RATING, 2, star_point(probe, RATING, 4))
     shows(probe, 'Value', '5.00')
+    # Nothing was asked for when the press was cancelled half way: the release
+    # at the fifth star is the one and only request.
+    eventually(lambda: changes(probe) == before + 1,
+               f'a slow drag asked {changes(probe) - before} times, not once')
     # Dragging back the other way rates the lower star.
     drag(probe, RATING, 4, star_point(probe, RATING, 1))
     shows(probe, 'Value', '2.00')
     # The row is 32 DIP tall; a drag that wanders off it vertically still rates
     # where it ends, because the press is captured.
     drag(probe, RATING, 1, (star_point(probe, RATING, 3)[0], y + height + 40))
+    shows(probe, 'Value', '4.00')
+
+
+def check_cancel(probe):
+    """A mouse capture lost mid-press resets the row and rates nothing.
+
+    NSH reports `TouchPhase::Cancel` for the mouse too, and fires `PressUp`
+    for the same gesture. Posting `WM_CAPTURECHANGED` while a button is down
+    is what the window does when another window steals its capture, so this is
+    the cancel XAML answers with `PointerCancelled`: reset, never rate.
+    """
+    press(probe, RATING, 1)
+    shows(probe, 'Value', '2.00')
+    before = changes(probe)
+    x, y = star_point(probe, RATING, 3)
+    post(probe.hwnd, WM_MOUSEMOVE, 0, point(x, y))
+    post(probe.hwnd, WM_LBUTTONDOWN, 1, point(x, y))
+    time.sleep(0.15)
+    # A press alone rates nothing until it is released...
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'a press asked the owner before its release'
+    # ...and losing the capture cancels it, mouse `Cancel` included.
+    assert u.PostMessageW(probe.hwnd, WM_CAPTURECHANGED, 0, 0)
+    time.sleep(0.2)
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'losing capture rated a value'
+    # The release that follows arrives for a pointer that was already ended.
+    post(probe.hwnd, WM_LBUTTONUP, 0, point(x, y))
+    time.sleep(0.15)
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'a cancelled press rated on its release'
+    # ...and the row is not stuck: the next press rates.
+    press(probe, RATING, 3)
     shows(probe, 'Value', '4.00')
 
 
@@ -724,6 +778,7 @@ def exercise(probe):
     check_pointer(probe)
     check_drag(probe)
     check_drag_out(probe)
+    check_cancel(probe)
     check_one_request(probe)
     check_locked(probe)
     check_caption(probe)

@@ -98,15 +98,15 @@ max(-0.0005 * pointerScalar * (starCenterX - starsScaleFocalPoint)² + pointerSc
 
 - 星带上**释放**时把 `ceil(percentage * MaxRating)` 作为请求值（上游 `OnPointerReleasedBackgroundStackPanel`），`percentage` 是相对整条星带的比例（不减首星偏移）。这使星带最右一像素也落在最后一颗星。
 - 按下后拖动，值在释放处决定：从第三颗星拖到第五颗星释放得到 5。拖动中的预览跟随指针（`PointerMoved` 期间就更新 `m_mousePercentage`）。
-- 向左拖出星带再释放，`ceil` 得负数，`SetRatingTo` 钳到 0：可清除的行被清空，`IsClearEnabled=false` 的行停在一颗星。NSH 用 `onPressUp` 结束一次按下——不管在哪里释放、坐标是负的都会送到——等价于 XAML 的「按下捕获 + `PointerReleased`」，所以这里不需要单独申请指针捕获。
-- 一次操作只提交一次：`onPress`（只有在内侧释放才触发）不再提交，避免按下、释放各提交一次。
+- 向左拖出星带再释放，`ceil` 得负数，`SetRatingTo` 钳到 0：可清除的行被清空，`IsClearEnabled=false` 的行停在一颗星。**提交只发生在 `on_touch` 的 `TouchPhase::End`**：NSH 对包括鼠标在内的每个指针都在释放位置报 `End`，并沿用按下时的触摸路径，指针拖出星带也会上报——等价于 XAML 的「按下捕获 + `PointerReleased`」。`onPressUp` 不能代替它：指针移动超过 10 DIP（`PRESS_SLOP`）时 NSH 会取消 Press 并当场发 `PressUp`，慢速拖动途中就会用中途位置评分；捕获丢失时它也会为取消的手势发 `PressUp`，而 XAML 的 `PointerCancelled` 只重置、不提交。
+- 一次操作只提交一次：`onPress` 与 `onPressUp` 都不提交，`TouchPhase::End` 只在按住状态（`Start` 记录、可编辑）下提交一次。
 - 指针悬停只做预览（`ceil` 到整星），不提交；移出后回到原值。
 - 按下值所在的星（且值不是满值，或按下的是满值的星）会清除；`IsClearEnabled=false` 时改为停在第一颗星。
 - 左右方向键一次一颗星；上下方向键与左右等价；`Home` 清空、`End` 填满。满值时再按右保持不动，不会绕回未评级。
 - 有小数时第一次按键先取整：右键向上取整后再加一，左键直接截断。
 - 指针处理器绑定在星带上而不是整行，所以点在标题上不会改值——与模板把处理器绑在 `RatingBackgroundStackPanel` 一致。
 - `is_read_only(true)` 时指针、方向键、`Home` / `End` 与辅助技术的增减动作都不改值，外观也不变（上游 `OnKeyDown` 与每个指针处理器都先查 `!IsReadOnly()`，`OnIsReadOnlyChanged` 是空实现）。`disabled` 另由平台禁用态拦住输入、焦点与点击。
-- 触摸由 `on_touch` 驱动（`Start` / `Move` 更新预览，`End` 结束、`Cancel` 同时取消这次提交），鼠标由 `on_mouse_enter/move/leave` 驱动：NSH 把抓过手势的指针（包括鼠标）一并走触摸相位上报，若不区分，鼠标点击会在释放相位清掉位置仍在其上的悬停预览。
+- 触摸与鼠标的按下、预览、释放、取消统一由 `on_touch` 驱动：`Start` 在可编辑时进入按住并记录位置，`Move` 更新预览，`End` 在释放点提交后按指针类型收尾（鼠标保留仍在其上的悬停预览，触摸结束预览），`Cancel`（含鼠标捕获丢失，NSH 以 `TouchPhase::Cancel` 上报）只清状态、不提交。`on_mouse_enter/move/leave` 只负责未按下的悬停预览：按住期间离开星带的 `MouseLeave` 不清预览（`Hover::leave` 在 `held` 时直接返回），与 XAML 捕获指针期间保持 `PointerOver` 一致。
 - 元素失焦时清掉悬停焦点（`on_blur`）。
 
 ## 无障碍
@@ -132,7 +132,7 @@ max(-0.0005 * pointerScalar * (starCenterX - starsScaleFocalPoint)² + pointerSc
 
 ## 验证
 
-[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：五行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、释放提交、拖动改值、向左拖出清除、`IsClearEnabled=false` 时拖出停在一颗星、每次操作只提交一次、再次按下值星清除、标题不响应点击、悬停不提交也不改变行尺寸、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下与常规渲染一致。
+[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：五行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、释放提交、拖动改值、**跨过 10 DIP `PRESS_SLOP` 的多点慢速拖动只在释放点提交一次**、**按住途中失去捕获（`WM_CAPTURECHANGED`）不提交且事后可继续评分**、向左拖出清除、`IsClearEnabled=false` 时拖出停在一颗星、每次操作只提交一次、再次按下值星清除、标题不响应点击、悬停不提交也不改变行尺寸、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下与常规渲染一致。运行前先 `cargo build -p fluent-nsh-showcase --bin rating_control`，探针只启动 `target/debug/rating_control.exe`，不会替你重建。
 
 样张本身也是设置页：占位行的 `PlaceholderValue` 由一支 `0..5`、步长 `0.5` 的滑块驱动，`IsClearEnabled` 复选框推翻 / 恢复「拖出停在一颗星」的下限，页面顶部的 `Dark theme` 开关在浅色与深色之间切换。探针把这三点也当契约：`End` / `Home` 把滑块推到两端后占位行分别五格全填与全空，勾选复选框后同一次拖出从 `1.00` 变成 `not set`、取消勾选又回到 `1.00`，切换开关后页面底色从 `#F3F3F3` 变成 `#202020` 再变回来。四张整窗截图加每行的裁切（浅色、深色、高对比度、减少动效）落在 `target/windows-rating-control/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
 

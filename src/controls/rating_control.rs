@@ -402,17 +402,15 @@ impl StarRow {
 }
 
 /// WinUI's pointer fields: `m_isPointerOver`, `m_isPointerDown` and the x the
-/// preview divides, plus the cancelled gesture that has no counterpart there
-/// because XAML's `PointerExited` already covers it. Every way a pointer can
-/// end — the mouse leaving, a touch lifting, a cancel, a blur — puts the
-/// pointer state back. A preview that kept `over` while the x fell to its
-/// `-100` floor would compute a negative fill and blank the stars.
+/// preview divides. Every way a pointer can end — the mouse leaving, a touch
+/// lifting, a cancel — puts the pointer state back. A preview that kept `over`
+/// while the x fell to its `-100` floor would compute a negative fill and blank
+/// the stars.
 #[derive(Clone, Copy)]
 struct Hover {
     over: Signal<bool>,
     held: Signal<bool>,
     pointer: Signal<f32>,
-    cancelled: Signal<bool>,
 }
 
 impl Hover {
@@ -421,7 +419,6 @@ impl Hover {
             over: signal(false),
             held: signal(false),
             pointer: signal(NO_POINTER),
-            cancelled: signal(false),
         }
     }
 
@@ -437,19 +434,34 @@ impl Hover {
         }
     }
 
-    /// `OnPointerExited...` for the mouse: a press that still holds the band
-    /// keeps the pointer position until it is released.
+    /// `OnPointerExited...`: XAML suppresses the exit while the control holds
+    /// the pointer, so a drag that leaves the band keeps previewing until it is
+    /// released.
     fn leave(&self) {
+        if self.held.get_untracked() {
+            return;
+        }
         self.over.set(false);
-        if !self.held.get_untracked() {
+        self.pointer.set(NO_POINTER);
+    }
+
+    /// `OnPointerReleased`: the press ends where the pointer is let go. A mouse
+    /// is still on the band afterwards and keeps its pointer-over state, as
+    /// `m_isPointerOver` survives a release; a finger has nothing hovering once
+    /// it lifts, so its preview ends here.
+    fn release(&self, x: f32, width: f32, hovering: bool) {
+        self.held.set(false);
+        if hovering && (0.0..width).contains(&x) {
+            self.over.set(true);
+            self.pointer.set(x);
+        } else {
+            self.over.set(false);
             self.pointer.set(NO_POINTER);
         }
     }
 
-    /// A touch lifted or a gesture was cancelled: there is no later `MouseLeave`
-    /// to wait for, so the press ends here and the preview with it. NSH reports
-    /// `TouchPhase::End` before `onPressUp`, so the release still commits from
-    /// its own position.
+    /// A gesture was cancelled or taken away: nothing rates and the next press
+    /// starts clean. XAML's `PointerCancelled` only resets.
     fn lift(&self) {
         self.held.set(false);
         self.over.set(false);
@@ -631,54 +643,42 @@ fn shell(
         .on_mouse_enter(move |event: &MouseEvent| track(event.position.x.0))
         .on_mouse_move(move |event: &MouseEvent| track(event.position.x.0))
         .on_mouse_leave(move |_: &MouseEvent| hover.leave())
-        .on_press_down(move |_: &PressEvent| {
-            if editable() {
-                hover.held.set(true);
-            }
-        })
-        .on_press_up(move |event: &PressEvent| {
-            // WinUI captures the pointer on press and rates on release
-            // (`OnPointerReleasedBackgroundStackPanel`), so a drag rates where
-            // the button comes up: inside the band, or out of it — where a drag
-            // to the left computes under zero and clears the value. NSH ends a
-            // press with `onPressUp` wherever it is released, and only a release
-            // inside reaches `onPress`, so the one commit lives here.
-            if hover.cancelled.get_untracked() {
-                hover.cancelled.set(false);
-                return;
-            }
-            if !editable() {
-                return;
-            }
-            hover.held.set(false);
-            let x = event.position.x.0;
-            commit_pointer(x);
-            // A release outside the band ends the press where no `MouseLeave`
-            // follows; WinUI clears `m_isPointerOver` in `PointerExitedImpl`.
-            if x < 0.0 || x >= width() {
-                hover.lift();
-            }
-        })
         .on_touch(move |event: &TouchEvent| {
             let Some(point) = event.points.iter().find(|point| point.changed) else {
                 return;
             };
-            // NSH reports every pointer that grabbed a gesture through touch
-            // phases, the mouse included. The mouse is tracked by `on_mouse_*`
-            // and rates on release, so its phases would clear the preview a
-            // click should leave standing where the pointer still is.
-            if matches!(point.pointer_type, PointerType::Mouse) {
-                return;
-            }
+            let x = point.location.x.0;
             match event.phase {
-                TouchPhase::Start | TouchPhase::Move => track(point.location.x.0),
-                TouchPhase::End => hover.lift(),
-                TouchPhase::Cancel => {
-                    // NSH ends a cancelled gesture with `onPressUp` too, which
-                    // must not rate: XAML's `PointerCancelled` only resets.
-                    hover.cancelled.set(true);
-                    hover.lift();
+                TouchPhase::Start => {
+                    if editable() {
+                        hover.held.set(true);
+                        hover.track(x, width());
+                    }
                 }
+                TouchPhase::Move => track(x),
+                TouchPhase::End => {
+                    // The one place a pointer rates. NSH reports `End` at the
+                    // release position for every pointer, the mouse included,
+                    // and keeps the touch path the gesture started on, so this
+                    // is XAML's `PointerReleased` wherever the pointer is let
+                    // go — inside the band, or out of it where a drag to the
+                    // left computes under zero and clears the value. A press's
+                    // `onPressUp` cannot stand in for it: the platform cancels
+                    // the press once the pointer travels `PRESS_SLOP` (10 DIP),
+                    // firing `PressUp` in the middle of a slow drag — and fires
+                    // `PressUp` again when a capture is cancelled, where XAML's
+                    // `PointerCancelled` must rate nothing. So no press handler
+                    // rates here at all.
+                    let held = hover.held.get_untracked();
+                    let hovering = matches!(point.pointer_type, PointerType::Mouse);
+                    if held {
+                        commit_pointer(x);
+                    }
+                    hover.release(x, width(), hovering);
+                }
+                // A cancelled gesture, the mouse's capture loss included:
+                // NSH still fires `PressUp` for it, which rates nothing now.
+                TouchPhase::Cancel => hover.lift(),
             }
         })
         .child(each(indices, |i| *i, move |i, _| row.cell(i)));
@@ -1046,28 +1046,49 @@ mod tests {
         let width = rating_width(5, 8.0);
         // A finger on the third star previews that star...
         let hover = Hover::new();
+        hover.held.set(true);
         hover.track(star_center(2, 8.0), width);
         assert!(hover.over.get(), "the finger is over the band");
         assert_near(hover.pointer.get(), star_center(2, 8.0), "the touch");
         // ...and lifting it ends the preview. Keeping `over` there while the
         // pointer x fell back to its floor would compute a negative fill and
         // blank a value the release had just committed.
-        hover.lift();
+        hover.release(star_center(2, 8.0), width, false);
         assert!(!hover.over.get(), "a lifted touch still previews");
         assert_near(hover.pointer.get(), NO_POINTER, "the x after a lift");
         assert!(!hover.held.get(), "the press ended");
 
-        // A mouse that leaves while it still holds the band keeps the pointer
-        // point: the press that ends the drag commits from its own position.
+        // The mouse stays on the band after it lets go, so its pointer-over
+        // state stays too — `m_isPointerOver` survives a release.
         let hover = Hover::new();
-        hover.track(star_center(2, 8.0), width);
         hover.held.set(true);
+        hover.track(star_center(2, 8.0), width);
+        hover.release(star_center(2, 8.0), width, true);
+        assert!(hover.over.get(), "a released mouse is still over the band");
+        assert_near(hover.pointer.get(), star_center(2, 8.0), "the release x");
+        assert!(!hover.held.get(), "the press ended");
+        // ...but not when it let go outside the band.
+        let hover = Hover::new();
+        hover.held.set(true);
+        hover.track(star_center(2, 8.0), width);
+        hover.release(-60.0, width, true);
+        assert!(!hover.over.get(), "the release outside is off the band");
+        assert_near(hover.pointer.get(), NO_POINTER, "the x outside");
+
+        // A mouse that leaves while it still holds the band keeps previewing:
+        // XAML suppresses the exit while the control holds the pointer.
+        let hover = Hover::new();
+        hover.held.set(true);
+        hover.track(star_center(2, 8.0), width);
         hover.leave();
-        assert!(!hover.over.get(), "a pointer that left is off the band");
+        assert!(hover.over.get(), "a held drag stopped previewing");
         assert_near(hover.pointer.get(), star_center(2, 8.0), "a held drag");
-        // A cancelled gesture has nothing to rate, and the next press must rate.
-        hover.cancelled.set(true);
-        assert!(hover.cancelled.get(), "a cancel is remembered");
+        // A cancel takes the press and the preview away; the next press starts
+        // clean and rates.
+        hover.lift();
+        assert!(!hover.over.get(), "a cancel kept the preview");
+        assert!(!hover.held.get(), "a cancel kept the press");
+        assert_near(hover.pointer.get(), NO_POINTER, "the x after a cancel");
     }
 
     #[test]
