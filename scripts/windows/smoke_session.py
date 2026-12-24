@@ -14,7 +14,14 @@ import time
 _deadline = ContextVar('smoke_deadline', default=float('inf'))
 
 
-def eventually(check, description, timeout=5):
+def eventually(check, description, timeout=5, interval=0.025):
+    """Poll `check` until it passes, or fail with `description`.
+
+    `interval` is the gap between polls. A check that walks the accessibility
+    tree for every attempt needs a wider gap than a cheap predicate: the
+    automation server answers from a tree it is rebuilding, and asking hundreds
+    of times a second can leave a read slow enough to look like a stale value.
+    """
     deadline = min(_deadline.get(), time.monotonic() + timeout)
     token = _deadline.set(deadline)
     try:
@@ -25,7 +32,7 @@ def eventually(check, description, timeout=5):
                 break
             if result:
                 return result
-            time.sleep(min(0.025, remaining))
+            time.sleep(min(interval, remaining))
         raise AssertionError(description)
     finally:
         _deadline.reset(token)
@@ -87,18 +94,18 @@ class Automation:
         except (OSError, EOFError, ValueError) as error:
             self._replies.put(error)
 
-    def request(self, command, timeout=5):
+    # The wait is this call's own `timeout`, not the enclosing `eventually`
+    # deadline: `eventually` already stops calling `check` once its deadline
+    # passes, so clamping here only shrinks a read that is already in flight,
+    # and a shrunk read that gives up desynchronises the pipe and kills the
+    # session. A slow read is recoverable; a closed session is not.
+    def request(self, command, timeout=20):
         if self._closed:
             raise RuntimeError(f'UI Automation session closed: {command}')
         started = time.monotonic()
-        deadline = min(_deadline.get(), started + timeout)
         try:
-            if time.monotonic() >= deadline:
-                raise Empty
             self._commands.put(command)
-            message = self._replies.get(timeout=max(0, deadline - time.monotonic()))
-            if time.monotonic() >= deadline:
-                raise Empty
+            message = self._replies.get(timeout=timeout)
             if isinstance(message, (EOFError, OSError)):
                 raise EOFError(f'UI Automation helper disconnected: {command} ({message})') from message
             if isinstance(message, ValueError):
