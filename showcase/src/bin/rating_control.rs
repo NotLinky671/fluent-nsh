@@ -8,10 +8,17 @@
 //! row writes its value out beside it so a probe can check the value without
 //! reading pixels, and the rating counts the changes it asks its owner for so a
 //! press that rated twice would show.
+//!
+//! The specimen is also the page to try the settings on: a slider drives the
+//! placeholder's value, the `IsClearEnabled` checkbox flips the last row, and
+//! a theme switch moves the whole page between light and dark.
 
 use fluent_nsh::{
-    controls::{RatingControlSettings, fluent_rating_control},
-    theme::{FluentTheme, Palette},
+    controls::{
+        CheckboxState, RatingControlSettings, SliderSettings, fluent_checkbox,
+        fluent_rating_control, fluent_slider, fluent_toggle_switch,
+    },
+    theme::{Appearance, FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
 use fluent_nsh_showcase::{specimen, specimen_theme_with_appearance};
@@ -37,7 +44,7 @@ fn readout(palette: Palette, label: &'static str, value: Signal<f64>) -> impl In
 
 #[component]
 fn RatingControlSpecimen() -> impl IntoElement {
-    let (theme, _appearance) = specimen_theme_with_appearance();
+    let (theme, appearance) = specimen_theme_with_appearance();
     fluent_window(
         "main",
         "RatingControl",
@@ -45,6 +52,21 @@ fn RatingControlSpecimen() -> impl IntoElement {
         theme,
         move || {
             let palette = FluentTheme::current().palette();
+            let dark = computed(move || appearance.get() == Appearance::Dark);
+            // The page's own switch: light and dark, with the high-contrast
+            // preview keeping its fixed palette so it stays readable there.
+            let theme_switch = fluent_toggle_switch(
+                Prop::bind(|| Some(SharedString::from("Dark theme"))),
+                dark,
+                palette.high_contrast,
+                move |checked| {
+                    appearance.set(if checked {
+                        Appearance::Dark
+                    } else {
+                        Appearance::Light
+                    });
+                },
+            );
             // The Gallery's first example: three stars, so the app owns the
             // value and the user moves it.
             let rating = signal(3.5_f64);
@@ -58,10 +80,17 @@ fn RatingControlSpecimen() -> impl IntoElement {
             // reads this count, so a stray key or click shows up as a number
             // instead of disappearing into a no-op callback.
             let requests = signal(0_u32);
+            // A placeholder the page can drive: `PlaceholderValue` fills the
+            // unrated row from zero up to `MaxRating`.
+            let placeholder = signal(2.5_f64);
+            // `IsClearEnabled` for the last row. Off by default so a drag out
+            // of the band stops at one star until the box is ticked.
+            let clear_enabled = signal(false);
             specimen(
                 view()
                     .items_start()
                     .gap(px(24.0))
+                    .child(theme_switch)
                     .child(
                         view()
                             .flex_row()
@@ -108,22 +137,41 @@ fn RatingControlSpecimen() -> impl IntoElement {
                                 .text_color(palette.muted),
                             ),
                     )
+                    // The placeholder row and the slider that drives it: the
+                    // slider sits under the row so the stars keep their own
+                    // line, and its box is explicit because a horizontal
+                    // slider stretches to its container as WinUI's default
+                    // alignment does.
                     .child(
                         view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(16.0))
-                            .child(fluent_rating_control(
-                                Prop::bind(|| None::<SharedString>),
-                                UNSET,
-                                RatingControlSettings::new().placeholder_value(2.5),
-                                |_| {},
-                            ))
+                            .flex_col()
+                            .items_start()
+                            .gap(px(8.0))
                             .child(
-                                text("Placeholder 2.5")
-                                    .text_size(px(14.0))
-                                    .text_color(palette.muted),
-                            ),
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(16.0))
+                                    .child(fluent_rating_control(
+                                        Prop::bind(|| None::<SharedString>),
+                                        UNSET,
+                                        RatingControlSettings::new().placeholder_value(placeholder),
+                                        |_| {},
+                                    ))
+                                    .child(
+                                        text(move || {
+                                            format!("PlaceholderValue: {:.1}", placeholder.get())
+                                        })
+                                        .text_size(px(14.0))
+                                        .text_color(palette.muted),
+                                    ),
+                            )
+                            .child(view().w(px(320.0)).child(fluent_slider(
+                                Prop::bind(|| Some(SharedString::from("Placeholder slider"))),
+                                placeholder,
+                                SliderSettings::new().range(0.0, 5.0).step(0.5),
+                                move |next| placeholder.set(next),
+                            ))),
                     )
                     .child(
                         view()
@@ -150,7 +198,7 @@ fn RatingControlSpecimen() -> impl IntoElement {
                             .child(fluent_rating_control(
                                 Prop::bind(|| Some(SharedString::from("No clear"))),
                                 rated,
-                                RatingControlSettings::new().is_clear_enabled(false),
+                                RatingControlSettings::new().is_clear_enabled(clear_enabled),
                                 move |next| {
                                     rated.set(next);
                                     changes.update(|count| *count += 1);
@@ -158,10 +206,24 @@ fn RatingControlSpecimen() -> impl IntoElement {
                             ))
                             .child(readout(palette, "Locked", rated))
                             .child(
-                                text("IsClearEnabled false")
+                                text(move || format!("IsClearEnabled {}", clear_enabled.get()))
                                     .text_size(px(14.0))
                                     .text_color(palette.muted),
-                            ),
+                            )
+                            .child(fluent_checkbox(
+                                "IsClearEnabled",
+                                computed(move || {
+                                    if clear_enabled.get() {
+                                        CheckboxState::Checked
+                                    } else {
+                                        CheckboxState::Unchecked
+                                    }
+                                }),
+                                false,
+                                move |state| {
+                                    clear_enabled.set(state == CheckboxState::Checked);
+                                },
+                            )),
                     ),
             )
             .into_element()

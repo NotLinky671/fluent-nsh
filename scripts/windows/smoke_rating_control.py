@@ -289,7 +289,10 @@ def closest(pixel, *candidates):
 def check_geometry(probe):
     """The template's numbers, read off the pixels and UI Automation."""
     left, top, width, height = row(probe, RATING)['bounds']
-    assert round(height / probe.scale) == ROW_HEIGHT, f'the row is {height / probe.scale} DIP tall'
+    # UIA rounds fractional bounds to whole pixels; a row sitting on a .5 px
+    # offset after the specimen grew a switch and a slider reads one short.
+    assert abs(height - ROW_HEIGHT * probe.scale) <= 1, (
+        f'the row is {height} px, not {ROW_HEIGHT} DIP ({ROW_HEIGHT * probe.scale} px)')
     strip_x, _, strip_width, _ = strip(probe, RATING)
     expected = round((STARS * STAR_INK + (STARS - 1) * ITEM_SPACING) * probe.scale)
     assert strip_width == expected, f'the glyph band is {strip_width / probe.scale} DIP wide'
@@ -635,6 +638,84 @@ def check_reduced(probe):
         clear_hover(probe)
 
 
+def control(probe, role, name):
+    matches = [node for node in probe.automation.request('tree')
+               if node['role'] == role and node['name'] == name]
+    assert len(matches) == 1, f'{role} {name!r} appears {len(matches)} times'
+    return matches[0]
+
+
+def check_settings(probe):
+    """The page's own drivers are wired to what they show.
+
+    The placeholder slider drives `PlaceholderValue`, the `IsClearEnabled`
+    checkbox lifts and restores the one-star floor, and the theme switch
+    repaints the page dark and back. Everything is put back as the other
+    checks expect to find it.
+    """
+    from smoke_windows import key
+    # The placeholder slider: 0..5 by 0.5, starting at 2.5.
+    slider = row(probe, 'Placeholder slider')
+    assert slider['range']['minimum'] == 0 and slider['range']['maximum'] == 5, slider['range']
+    assert slider['range']['value'] == 2.5, slider['range']
+    probe.automation.request('focus Placeholder slider')
+    eventually(lambda: row(probe, 'Placeholder slider')['focused'],
+               'the placeholder slider did not get focus')
+    key(probe.hwnd, 0x23)  # End
+    shows(probe, 'PlaceholderValue', '5.0')
+    time.sleep(0.2)
+    image = capture(probe.hwnd, output_size=None)
+    ink = [filled_ink(image, box, FILLED) for box in cells(probe, UNNAMED)]
+    assert all(count > 0 for count in ink), f'a placeholder of 5 leaves cells empty: {ink}'
+    key(probe.hwnd, 0x24)  # Home
+    shows(probe, 'PlaceholderValue', '0.0')
+    time.sleep(0.2)
+    image = capture(probe.hwnd, output_size=None)
+    ink = [filled_ink(image, box, FILLED) for box in cells(probe, UNNAMED)]
+    assert not any(ink), f'a placeholder of 0 still paints placeholder ink: {ink}'
+    for _ in range(5):
+        key(probe.hwnd, 0x27)  # Right, 0.5 a step
+    shows(probe, 'PlaceholderValue', '2.5')
+
+    # `IsClearEnabled`: unticked, a drag out stops at one star (`check_locked`);
+    # ticked, the same drag clears the row.
+    box = control(probe, 'ControlType.CheckBox', 'IsClearEnabled')
+    assert box['toggle'] == 'Off', box
+    probe.automation.request('toggle IsClearEnabled')
+    eventually(lambda: control(probe, 'ControlType.CheckBox', 'IsClearEnabled')['toggle'] == 'On',
+               'the IsClearEnabled checkbox did not tick')
+    assert 'IsClearEnabled true' in texts(probe), texts(probe)
+    press(probe, LOCKED, 2)
+    shows(probe, 'Locked', '3.00')
+    x, y, _, height = strip(probe, LOCKED)
+    drag(probe, LOCKED, 2, (max(x - 60, 2), y + height // 2))
+    shows(probe, 'Locked', 'not set')
+    probe.automation.request('toggle IsClearEnabled')
+    eventually(lambda: control(probe, 'ControlType.CheckBox', 'IsClearEnabled')['toggle'] == 'Off',
+               'the IsClearEnabled checkbox did not clear')
+    assert 'IsClearEnabled false' in texts(probe), texts(probe)
+    press(probe, LOCKED, 1)
+    shows(probe, 'Locked', '2.00')
+    drag(probe, LOCKED, 2, (max(x - 60, 2), y + height // 2))
+    shows(probe, 'Locked', '1.00')
+
+    # The theme switch: light canvas `#F3F3F3`, dark `#202020`.
+    light, dark = (0xF3, 0xF3, 0xF3), (0x20, 0x20, 0x20)
+
+    def page():
+        return capture(probe.hwnd, output_size=None).getpixel((10, 10))
+
+    switch = control(probe, 'ControlType.Button', 'Dark theme')
+    assert switch['toggle'] == 'Off', switch
+    assert near(page(), light, 12), f'the page is not light: {page()}'
+    probe.automation.request('toggle Dark theme')
+    eventually(lambda: near(page(), dark, 12), 'the page did not turn dark')
+    probe.automation.request('toggle Dark theme')
+    eventually(lambda: near(page(), light, 12), 'the page did not turn back to light')
+    eventually(lambda: control(probe, 'ControlType.Button', 'Dark theme')['toggle'] == 'Off',
+               'the theme switch did not go back off')
+
+
 def exercise(probe):
     check_geometry(probe)
     check_states(probe)
@@ -649,6 +730,7 @@ def exercise(probe):
     check_keyboard(probe)
     check_read_only(probe)
     check_disabled(probe)
+    check_settings(probe)
     # Last: it moves the window under the still pointer, and the platform's own
     # hover bookkeeping is not always happy afterwards. Nothing after it needs
     # the rating row to respond to a press.
