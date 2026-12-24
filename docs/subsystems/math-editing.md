@@ -144,6 +144,6 @@ Phase 1 文档（只有 `source`、缺 `syntax`）按 LaTeX 读取，照常可�
 
 ## 验证
 
-- 单元测试（`cargo test --workspace --locked`）：库 242 项，其中公式相关覆盖模式往返命名、切换清空内容与历史、同模式无操作、保存 / 恢复模式、两会话独立、空格构建与 `1/23` 分母增长、未完成表达式保留、普通词与 `a+b` 不构建、`NoMath` 不解释、撤销 / 重做链、覆盖公式回到线性、CJK 不误判、`SetMathML` 替换而非追加、原文格式保留、无公式时 `GetMathML` 为空、坏 MathML 保持文档 / 选区 / 历史、线性 setter 拒绝坏输入，以及三种格式的往返与 MathML 深度 / 长度限制。
+- 单元测试（`cargo test --workspace --locked`）：库 253 项（第二阶段提交时为 242 项，审核修复补了 11 项回归），其中公式相关覆盖模式往返命名、切换清空内容与历史、同模式无操作、保存 / 恢复模式、两会话独立、空格构建与 `1/23` 分母增长、未完成表达式保留、普通词与 `a+b` 不构建、`NoMath` 不解释、撤销 / 重做链、覆盖公式回到线性、CJK 不误判、`SetMathML` 替换而非追加、原文格式保留、无公式时 `GetMathML` 为空、坏 MathML 保持文档 / 选区 / 历史、线性 setter 拒绝坏输入，以及三种格式的往返与 MathML 深度 / 长度限制。
 - 原生探针：`smoke_rich_edit_math.py` 退出 0；数据与截图见 `target/rich-edit-math-probe` 与[最终 Windows 验证记录](../validation-windows.md#richeditboxmath)。Phase 1 的 `smoke_rich_edit_box.py`、`smoke_math_block.py` 仍退出 0，确认普通富文本与 MathBlock 未回归。
 - 未自动化 / 未验证：真实 WinUI 逐帧对照、真实 Cambria Math 字形与度量对照、系统高对比度主题（只用库内预览调色板）、macOS、真实输入法组合窗口、屏幕阅读器朗读公式、触控。
