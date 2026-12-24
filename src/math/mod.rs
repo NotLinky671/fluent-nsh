@@ -25,29 +25,41 @@
 
 use nsh_core::prelude::Painter;
 
+mod ast;
 mod cache;
+mod convert;
 pub(crate) mod element;
 mod error;
 mod expression;
 mod fonts;
+mod latex;
 mod layout;
+mod mathml;
 mod node;
 mod renderer;
+mod unicode_math;
 
+pub use self::ast::{MathAccent, MathNode, MathVariant};
 pub use self::cache::{
     MATH_CACHE_CAPACITY, clear_math_cache, math_layout_cache_len, math_paint_cache_len,
 };
+pub use self::convert::{MathInput, MathInputSyntax, read_math_input, write_math_input};
 pub use self::error::MathError;
 pub use self::expression::{MAX_EXPRESSION_LEN, MathDisplayMode, MathExpression, MathSyntax};
 pub use self::fonts::{math_font_loaded, math_fonts_loaded};
+pub use self::latex::{ast_from_latex, latex_from_ast};
 pub use self::layout::{
     MATH_AXIS, MathLayout, OVERSHOOT, inline_ascent, inline_baseline_shift, typeset,
+};
+pub use self::mathml::{
+    MATHML_NAMESPACE, MAX_MATHML_LEN, MathMlDocument, ast_from_mathml, mathml_from_ast,
 };
 pub use self::node::{
     ATTR_DISPLAY, ATTR_SOURCE, ATTR_SYNTAX, ATTR_VERSION, MATH_BLOCK_TYPE, MATH_INLINE_TYPE,
     MATH_NODE_VERSION, expression_of, is_math_node, math_node, math_schema,
 };
 pub use self::renderer::draw;
+pub use self::unicode_math::{MAX_UNICODE_MATH_LEN, ast_from_unicode_math, unicode_math_from_ast};
 
 /// The box `expression` takes at `size` DIPs per em: its width and height in
 /// DIPs, from the same layout the controls draw. Errors when the source does
@@ -111,7 +123,7 @@ mod test_sources {
     /// The formulas this component promises to set: powers, fractions, nested
     /// fractions, radicals and roots, scripts, Greek, sums, integrals, limits,
     /// the quadratic formula and a matrix.
-    pub const REQUIRED: [&str; 13] = [
+    pub const REQUIRED: [&str; 15] = [
         "E = mc^2",
         "x^2 + y^2 = z^2",
         "\\frac{a}{b}",
@@ -125,6 +137,8 @@ mod test_sources {
         "\\lim_{x \\to 0} \\frac{\\sin x}{x}",
         "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
         "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+        "\\frac{1}{2}",
+        "\\frac{a+b}{c+d}",
     ];
     /// A fraction.
     pub const BRACED: &str = "\\frac{a}{b}";

@@ -512,6 +512,7 @@ dependencies = [
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
+ "roxmltree 0.21.2",
  "serde_json",
  "skrifa",
  "windows",

@@ -1,6 +1,6 @@
 # MathBlock
 
-一个公式的排版与绘制。WinUI 3 **没有公开的数学控件或数学文本 API**：`RichEditBox` 的公式显示由内部数学渲染器完成，`Microsoft.UI.Xaml.Controls` 里没有 `MathBlock`，也没有可调用的数学排版接口。因此这是本库自己的扩展，不是 WinUI 控件的复刻；名字、属性和偏差都按本库的约定记录。
+一个公式的排版与绘制。WinUI 3 **没有公开的数学控件或数学文本 API**：`RichEditBox` 的公式显示由内部数学渲染器完成，`Microsoft.UI.Xaml.Controls` 里没有 `MathBlock`，也没有可调用的数学排版接口。因此这是本库自己的扩展，不是 WinUI 控件的复刻；名字、属性和偏差都按本库的约定记录。`MathExpression` 接受 LaTeX、UnicodeMath 与 MathML 三种原文，后两种在排版前换算成 LaTeX，文档里仍保存原文——范围见[数学格式与转换](../subsystems/math-formats.md)。
 
 实现位于 [`src/math/`](../../src/math) 与 [`src/controls/math_block.rs`](../../src/controls/math_block.rs)，样张是 [`showcase/src/bin/math_block.rs`](../../showcase/src/bin/math_block.rs)，Windows 探针是 [`scripts/windows/smoke_math_block.py`](../../scripts/windows/smoke_math_block.py)。上游参考：[WinUI RichEditBox 概览](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/rich-edit-box)、[microsoft-ui-xaml](https://github.com/microsoft/microsoft-ui-xaml)。公式输入按 LaTeX 写法接受，不声称与 WinUI 的 OMML / MathML 表示互通。
 
@@ -23,7 +23,7 @@ let formula = fluent_math_block(
 | 项 | 值 | 说明 |
 | --- | --- | --- |
 | `new(source)` | 任意源码 | 默认 `MathSyntax::Latex` + `MathDisplayMode::Inline`。 |
-| `.syntax(MathSyntax::Latex)` | `latex` | 目前唯一的语法；`from_str` 也接受 `tex` / `LaTeX`。 |
+| `.syntax(MathSyntax::…)` | `latex`（默认）、`unicodemath`、`mathml` | 三种写法；`from_str` 也接受 `tex` / `LaTeX`、`unicode-math` / `linear`、`mathml3`。非 LaTeX 原文由 `.resolved()` 换算后再排版。 |
 | `.display_mode(MathDisplayMode::Inline)` | `inline` | 文本流里的行内公式。 |
 | `.display_mode(MathDisplayMode::Block)` | `block` | 独立一行的展示公式；控件按 `alignment` 定位。 |
 | `.source()` / `.trimmed()` | `&str` | 原始源码；排版时去掉首尾空白。 |
@@ -48,7 +48,7 @@ let formula = fluent_math_block(
 
 ## 支持的语法与结构
 
-接受 KaTeX 的 LaTeX 数学子集。有测试与截图承诺的 13 个式子：
+接受 KaTeX 的 LaTeX 数学子集。有往返测试承诺的 15 个式子（含 `\frac{1}{2}` 与 `\frac{a+b}{c+d}`）：
 
 | 能力 | 源码 |
 | --- | --- |

@@ -3,12 +3,14 @@
 公式排版由三个可独立测试的阶段组成，控件只消费它们的公开结果：
 
 ```text
-LaTeX 源码 ──parse──▶ 节点树 ──layout──▶ MathLayout（em 盒模型）──draw──▶ NSH Painter ──▶ canvas
+MathExpression（源码 + syntax + display）──resolved──▶ LaTeX ──parse──▶ 节点树 ──layout──▶ MathLayout（em 盒模型）──draw──▶ NSH Painter ──▶ canvas
 ```
+
+LaTeX 表达式直接进入解析；UnicodeMath / MathML 表达式（Phase 2）先由 `MathExpression::resolved()` 转成 LaTeX 再解析，文档里保存的仍是调用方写下的原文。格式范围、转换入口与往返保证见[数学格式与转换](math-formats.md)。
 
 | 阶段 | 位置 | 输入 / 输出 |
 | --- | --- | --- |
-| 解析 | [`src/math/layout.rs`](../../src/math/layout.rs)（调 `ratex_parser`） | `&str` → 节点树；失败给出 `MathError::Syntax` |
+| 解析 | [`src/math/layout.rs`](../../src/math/layout.rs)（调 `ratex_parser`） | LaTeX `&str` → 节点树；失败给出 `MathError::Syntax`。非 LaTeX 语法先经 [`src/math/convert.rs`](../../src/math/convert.rs) 的 `read_math_input` 与 `resolved()` 落成 LaTeX |
 | 布局 | 同上（调 `ratex_layout`） | 节点树 + `MathStyle` → `MathLayout { width, above, below, top, baseline }`（em） |
 | 绘制 | [`src/math/renderer.rs`](../../src/math/renderer.rs) | `MathLayout` + 字号 → `Painter`（只含几何，无颜色常量） |
 | 元素 | [`src/math/element.rs`](../../src/math/element.rs) | 三种入口共用的 `AnyElement`（MathBlock / RichTextBlock 行内 / RichEditBox 节点视图） |
@@ -21,7 +23,7 @@ LaTeX 源码 ──parse──▶ 节点树 ──layout──▶ MathLayout（e
 - **几何唯一来源**：宽度、高度、基线、字形大小都出自同一次 `to_display_list`。控件不做 `height = lines × 常数`、`width = chars × 常数` 或针对某个样例写死的偏移。
 - **颜色不在几何里**：TeX 默认黑在绘制时映射为 NSH `CurrentColor`，由画布继承的文字色解析；只有显式 `\color{...}` 是字面颜色。因此切主题不重排。
 - **背景透明**：只画字形、横线和路径，没有底色或填充矩形。
-- **可恢复的数据只是源码**：画布、缓存中的 `Painter`、以及任何渲染结果都不是文档数据；文档里存的是 LaTeX 源码与显示属性。
+- **可恢复的数据只是源码**：画布、缓存中的 `Painter`、以及任何渲染结果都不是文档数据；文档里存的是 `source`（LaTeX / UnicodeMath / MathML 原文）、`syntax` 与显示属性。转换出的 LaTeX 只是派生视图，不写回节点。
 - **失败可见且可继续**：解析 / 布局失败返回 `MathError`，调用方渲染源码文本；从不 panic，也不吞掉用户的表达式。
 
 ## 行内基线
@@ -57,8 +59,8 @@ NSH 的行内附件（`TextAttachment`）只有四种对齐：`Baseline`（盒�
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
-| `source` | 字符串 | LaTeX 源码，唯一权威数据 |
-| `syntax` | 字符串 | 默认 `latex` |
+| `source` | 字符串 | 原文，唯一权威数据：LaTeX、UnicodeMath 或 MathML |
+| `syntax` | 字符串 | `latex`（默认，缺省也按它读）、`unicodemath`、`mathml` |
 | `display` | 字符串 | `inline` / `block` |
 | `version` | 数字 | 当前 `1`；缺失或旧值仍按 `source` 读取 |
 

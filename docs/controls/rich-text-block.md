@@ -49,7 +49,7 @@ fluent_rich_text_block(
 
 ### 行内公式
 
-`RichInline::Math(MathExpression)` 把一条 LaTeX 公式作为行内附件排进同一段落，与文字共享一个文本节点：
+`RichInline::Math(MathExpression)` 把一条公式作为行内附件排进同一段落，与文字共享一个文本节点。公式原文可以是 LaTeX，也可以是 UnicodeMath 或 MathML（`.unicode_math(…)` / `.mathml(…)`），排版前统一换算成 LaTeX，见[数学格式与转换](../subsystems/math-formats.md)：
 
 ```rust
 let content = RichText::new().paragraph(

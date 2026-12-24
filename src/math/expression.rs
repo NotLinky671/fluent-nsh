@@ -8,6 +8,8 @@ use std::fmt;
 
 use nsh_core::prelude::SharedString;
 
+use super::error::MathError;
+
 /// The longest source a formula may hold, in bytes. The bound keeps one
 /// formula from asking for unbounded parse and layout work; it is the length
 /// of the source, not of the document.
@@ -21,6 +23,11 @@ pub enum MathSyntax {
     /// carries over from WinUI 3 and KaTeX documents.
     #[default]
     Latex,
+    /// UnicodeMath linear input, as in `a/b` or `x^2`, the form WinUI 3's
+    /// math mode reads while a person types.
+    UnicodeMath,
+    /// Presentation MathML 3, as in `<math><mfrac>...</mfrac></math>`.
+    MathMl,
 }
 
 impl MathSyntax {
@@ -28,6 +35,8 @@ impl MathSyntax {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Latex => "latex",
+            Self::UnicodeMath => "unicodemath",
+            Self::MathMl => "mathml",
         }
     }
 
@@ -35,7 +44,18 @@ impl MathSyntax {
     pub fn parse_name(name: &str) -> Option<Self> {
         match name {
             "latex" | "tex" | "LaTeX" | "TeX" => Some(Self::Latex),
+            "unicodemath" | "unicode-math" | "linear" => Some(Self::UnicodeMath),
+            "mathml" | "MathML" => Some(Self::MathMl),
             _ => None,
+        }
+    }
+
+    /// The input bridge's name for the same syntax.
+    pub(crate) fn input_syntax(self) -> crate::math::MathInputSyntax {
+        match self {
+            Self::Latex => crate::math::MathInputSyntax::Latex,
+            Self::UnicodeMath => crate::math::MathInputSyntax::UnicodeMath,
+            Self::MathMl => crate::math::MathInputSyntax::MathMl,
         }
     }
 }
@@ -99,6 +119,21 @@ impl MathExpression {
         }
     }
 
+    /// The formula written in `source` as UnicodeMath linear input, set
+    /// inline. The linear text is converted when the formula is measured, so
+    /// an incomplete line costs a layout error, not an insertion error.
+    pub fn unicode_math(source: impl Into<SharedString>) -> Self {
+        Self::new(source).syntax(MathSyntax::UnicodeMath)
+    }
+
+    /// The formula written in `source` as Presentation MathML, set inline.
+    /// A `display="block"` document keeps its own mode when it is imported
+    /// by [`read_math_input`](crate::math::read_math_input); a formula built
+    /// here draws in the mode set on it.
+    pub fn mathml(source: impl Into<SharedString>) -> Self {
+        Self::new(source).syntax(MathSyntax::MathMl)
+    }
+
     /// The same formula written in `syntax`.
     pub fn syntax(mut self, syntax: MathSyntax) -> Self {
         self.syntax = syntax;
@@ -125,6 +160,30 @@ impl MathExpression {
     /// The syntax it is written in.
     pub fn math_syntax(&self) -> MathSyntax {
         self.syntax
+    }
+
+    /// The source as LaTeX: the form the document stores, the renderer parses
+    /// and the caches key. A LaTeX source is returned as written; the other
+    /// syntaxes are converted, and an unreadable source is the conversion's
+    /// error.
+    pub fn latex_source(&self) -> Result<String, MathError> {
+        match self.syntax {
+            MathSyntax::Latex => Ok(self.source.to_string()),
+            _ => self
+                .resolved()
+                .map(|expression| expression.source().to_owned()),
+        }
+    }
+
+    /// The formula rewritten as LaTeX in the same display mode, which is what
+    /// the typesetter reads. The original source and syntax stay in the
+    /// document, so a person still sees what was typed.
+    pub fn resolved(&self) -> Result<Self, MathError> {
+        if self.syntax == MathSyntax::Latex {
+            return Ok(self.clone());
+        }
+        let input = crate::math::read_math_input(self.trimmed(), self.syntax.input_syntax())?;
+        Ok(Self::new(input.latex).display_mode(self.display))
     }
 
     /// How it is set.

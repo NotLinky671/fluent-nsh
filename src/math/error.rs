@@ -23,6 +23,15 @@ pub enum MathError {
     /// The source parsed, but its layout cannot be drawn at a sane size: too
     /// many items, or a size that is not finite.
     Layout(String),
+    /// The formula holds something this version cannot carry into another
+    /// syntax, so the conversion stops instead of dropping part of it.
+    Unsupported(String),
+    /// The formula is past a size bound (nodes, nesting or written length),
+    /// so the work it would ask for is refused.
+    TooComplex(String),
+    /// A math-only operation was asked for while the session's math mode is
+    /// off. WinUI reports `E_INVALIDARG` for these; this version names them.
+    ModeOff,
 }
 
 impl MathError {
@@ -33,6 +42,9 @@ impl MathError {
             Self::TooLong { len, max } => format!("{len} bytes is over the {max} byte limit"),
             Self::Syntax(message) => message.clone(),
             Self::Layout(message) => message.clone(),
+            Self::Unsupported(message) => message.clone(),
+            Self::TooComplex(message) => message.clone(),
+            Self::ModeOff => String::from("math mode is off"),
         }
     }
 }

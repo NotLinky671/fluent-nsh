@@ -20,8 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nsh_base::rich_editor::{
-    commands,
-    extensions::{self, starter},
+    commands, extensions,
     formats::slice_to_text,
     model::{Node, Slice},
     state::{
@@ -37,13 +36,18 @@ use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
+use super::rich_edit_math::{
+    RichEditMathMode, current_math, linear_source, math_mode_of, math_mode_plugin, math_span,
+    require_math_mode, with_math_mode,
+};
 use super::text_field::{
     FIELD_BORDER, FIELD_GROUP, FIELD_OUTER_RADIUS, FIELD_RADIUS, field_outline,
 };
 use crate::math::element as math_element;
 use crate::math::{
-    MATH_BLOCK_TYPE, MATH_INLINE_TYPE, MathDisplayMode, MathExpression, expression_of,
-    is_math_node, math_node, math_schema, sanitized_size,
+    MATH_BLOCK_TYPE, MATH_INLINE_TYPE, MAX_EXPRESSION_LEN, MathDisplayMode, MathError,
+    MathExpression, MathInputSyntax, ast_from_latex, expression_of, is_math_node, math_node,
+    math_schema, read_math_input, sanitized_size, write_math_input,
 };
 use crate::theme::{FluentTheme, Palette};
 
@@ -301,7 +305,10 @@ fn session_for_state(state: EditorState) -> EditorSession {
 
 fn text_state(schema: &nsh_base::rich_editor::model::Schema, text: &str) -> EditorState {
     let doc = text_document(schema, text);
-    let plugins = starter::plugins(schema);
+    let mut plugins = super::rich_edit_math::starter_plugins(schema);
+    // Every session has a math mode, off by default, so a session that was
+    // never told otherwise reports one and a saved document restores it.
+    plugins.push(math_mode_plugin(RichEditMathMode::NoMath));
     EditorState::create(
         EditorStateConfig::new(schema.clone())
             .doc(doc)
@@ -520,6 +527,196 @@ pub fn rich_edit_insert_math_block(editor: &EditorSession, expression: &MathExpr
     rich_edit_insert_math(editor, &block)
 }
 
+/// Inserts a formula written in `syntax` at the caret, or over the selection,
+/// converting it to the TeX a document stores. The source's own display mode
+/// picks the node type (a `display="block"` MathML document becomes a block).
+pub fn rich_edit_insert_math_input(
+    editor: &EditorSession,
+    source: &str,
+    syntax: MathInputSyntax,
+) -> Result<bool, MathError> {
+    let input = read_math_input(source, syntax)?;
+    let expression = MathExpression::new(input.latex).display_mode(input.display);
+    check_layout(&expression)?;
+    Ok(rich_edit_insert_math(editor, &expression))
+}
+
+/// Replaces the selected formula's source with one written in `syntax`.
+pub fn rich_edit_replace_math_input(
+    editor: &EditorSession,
+    source: &str,
+    syntax: MathInputSyntax,
+) -> Result<bool, MathError> {
+    let input = read_math_input(source, syntax)?;
+    let expression = MathExpression::new(input.latex).display_mode(input.display);
+    check_layout(&expression)?;
+    Ok(rich_edit_replace_math(editor, &expression))
+}
+
+/// The selected formula written in `syntax`, or `None` when the selection is
+/// not exactly one formula (or the formula does not fit that syntax).
+pub fn rich_edit_math_in_syntax(editor: &EditorSession, syntax: MathInputSyntax) -> Option<String> {
+    let expression = rich_edit_selected_math(editor)?;
+    let resolved = expression.resolved().ok()?;
+    let ast = ast_from_latex(resolved.source()).ok()?;
+    write_math_input(&ast, syntax, expression.mode()).ok()
+}
+
+/// The selected formula as MathML 3, the form WinUI's `GetMathML` returns.
+pub fn rich_edit_math_mathml(editor: &EditorSession) -> Option<String> {
+    rich_edit_math_in_syntax(editor, MathInputSyntax::MathMl)
+}
+
+/// The selected formula as the linear text WinUI's math mode accepts.
+pub fn rich_edit_math_linear(editor: &EditorSession) -> Option<String> {
+    rich_edit_math_in_syntax(editor, MathInputSyntax::UnicodeMath)
+}
+
+/// The session's math mode: [`RichEditMathMode::NoMath`] until
+/// [`rich_edit_set_math_mode`] turns it on.
+///
+/// The mode is the session's, not the control's: every view over the session
+/// agrees, and a saved document restores it.
+pub fn rich_edit_math_mode(editor: &EditorSession) -> RichEditMathMode {
+    math_mode_of(&editor.state())
+}
+
+/// Sets the session's math mode, as `ITextDocument.SetMathMode` does.
+///
+/// A real switch starts a new, empty document: the content, the undo and redo
+/// history and the selection go, because the document a math editor holds and
+/// the one a rich text editor holds are not the same document. Setting the
+/// mode that is already set changes nothing, so a re-render, a theme change or
+/// a restored document cannot empty the editor.
+///
+/// Returns whether the mode changed.
+pub fn rich_edit_set_math_mode(editor: &EditorSession, mode: RichEditMathMode) -> bool {
+    let state = editor.state();
+    if math_mode_of(&state) == mode {
+        return false;
+    }
+    let schema = state.schema().clone();
+    let plugins = with_math_mode(state.plugins(), mode);
+    let doc = text_document(&schema, "");
+    let Ok(next) = EditorState::create(EditorStateConfig::new(schema).doc(doc).plugins(plugins))
+    else {
+        return false;
+    };
+    editor.update_state(next);
+    true
+}
+
+/// The current formula as MathML 3, the form WinUI's `GetMathML` returns.
+///
+/// The formula is the selected one, else the one the caret is inside or right
+/// beside, else the document's only formula. A document that holds more than
+/// that has no single current formula: the answer is the empty string, which
+/// is what WinUI returns for a multi-line equation. Nothing about the document,
+/// the selection, the focus or the history changes.
+///
+/// Fails with [`MathError::ModeOff`] while the session is not in math mode,
+/// like WinUI's `E_INVALIDARG`.
+pub fn rich_edit_get_mathml(editor: &EditorSession) -> Result<String, MathError> {
+    let state = editor.state();
+    require_math_mode(&state)?;
+    let Some(expression) = current_math(&state) else {
+        return Ok(String::new());
+    };
+    let resolved = expression.resolved()?;
+    let ast = ast_from_latex(resolved.source())?;
+    write_math_input(&ast, MathInputSyntax::MathMl, expression.mode())
+}
+
+/// Sets the current formula from MathML 3, as WinUI's `SetMathML` does.
+///
+/// The formula the caret is in, or the selected one, is replaced; with no
+/// formula in the document it is inserted at the caret. Either way it is one
+/// transaction, so it is one undo step and it is atomic: MathML this version
+/// cannot read leaves the document, the selection and the history untouched
+/// and returns the error, where WinUI clears the document on a malformed
+/// string (see the deviation in `docs/controls/rich-edit-box.md`).
+///
+/// Fails with [`MathError::ModeOff`] while the session is not in math mode,
+/// like WinUI's `E_INVALIDARG`; a rich text document is never rewritten by a
+/// math-only call.
+pub fn rich_edit_set_mathml(editor: &EditorSession, mathml: &str) -> Result<bool, MathError> {
+    let state = editor.state();
+    require_math_mode(&state)?;
+    let input = read_math_input(mathml, MathInputSyntax::MathMl)?;
+    let trimmed = mathml.trim();
+    // A formula-sized document is kept as it was written, so the node holds
+    // the original input and its format; a larger one is stored as the TeX it
+    // reads as, which is what the typesetter reads anyway.
+    let expression = if trimmed.len() <= MAX_EXPRESSION_LEN {
+        MathExpression::mathml(trimmed.to_owned())
+    } else {
+        MathExpression::new(input.latex)
+    }
+    .display_mode(input.display);
+    check_layout(&expression)?;
+    Ok(set_current_math(editor, &expression))
+}
+
+/// Replaces the current formula with the linear UnicodeMath `source`.
+///
+/// This is this library's extension, not a WinUI call: the node keeps the
+/// linear text that was given, so the document holds the input and not only
+/// the formula it means. It works in both modes, because it is the explicit
+/// setter; the automatic conversion is what math mode turns on.
+pub fn rich_edit_set_unicode_math(editor: &EditorSession, source: &str) -> Result<bool, MathError> {
+    let trimmed = source.trim();
+    read_math_input(trimmed, MathInputSyntax::UnicodeMath)?;
+    let expression = MathExpression::unicode_math(trimmed.to_owned());
+    check_layout(&expression)?;
+    Ok(set_current_math(editor, &expression))
+}
+
+/// The current formula as the LaTeX the document stores.
+///
+/// An extension beside [`rich_edit_get_mathml`], for a conversion demo that
+/// wants all three spellings of the same formula; the answer is the empty
+/// string when the document has no single current formula.
+pub fn rich_edit_get_latex(editor: &EditorSession) -> Result<String, MathError> {
+    let state = editor.state();
+    match current_math(&state) {
+        Some(expression) => Ok(expression.resolved()?.source().to_owned()),
+        None => Ok(String::new()),
+    }
+}
+
+/// The current formula as linear UnicodeMath text, the form math mode reads.
+///
+/// An extension of this library beside [`rich_edit_get_mathml`]; the answer is
+/// the empty string when the document has no single current formula.
+pub fn rich_edit_get_unicode_math(editor: &EditorSession) -> Result<String, MathError> {
+    let state = editor.state();
+    match current_math(&state) {
+        Some(expression) => linear_source(&expression),
+        None => Ok(String::new()),
+    }
+}
+
+/// Lays `expression` out once before a document change commits it.
+///
+/// A formula can parse and still not typeset: an unsupported construct, a
+/// matrix over the layout's size limit, a colour the typesetter cannot read.
+/// Inserting it would replace the reader's formula with the error fallback
+/// text, so a setter that reads a foreign syntax refuses it instead and leaves
+/// the document alone.
+fn check_layout(expression: &MathExpression) -> Result<(), MathError> {
+    crate::math::typeset(expression, expression.mode()).map(|_| ())
+}
+
+/// Replaces the current formula with `expression`, or inserts it when the
+/// document has none. One transaction, so one undo step.
+fn set_current_math(editor: &EditorSession, expression: &MathExpression) -> bool {
+    let state = editor.state();
+    match math_span(&state) {
+        Some((from, to)) => replace_span_with_math(editor, from, to, expression),
+        None => rich_edit_insert_math(editor, expression),
+    }
+}
+
 /// The formula the selection covers, when it covers exactly one formula node.
 ///
 /// A caret inside a paragraph returns nothing: a formula is selected whole, so
@@ -561,6 +758,18 @@ pub fn rich_edit_replace_math(editor: &EditorSession, expression: &MathExpressio
     if !is_math_node(&current) || to != from + current.node_size() {
         return false;
     }
+    replace_span_with_math(editor, from, to, expression)
+}
+
+/// Replaces the formula occupying `from..to` with `expression`; the caller has
+/// checked that the span is exactly one formula.
+fn replace_span_with_math(
+    editor: &EditorSession,
+    from: usize,
+    to: usize,
+    expression: &MathExpression,
+) -> bool {
+    let state = editor.state();
     let Some(node) = math_node(state.schema(), expression) else {
         return false;
     };
@@ -1000,7 +1209,8 @@ fn editor_styles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nsh_base::rich_editor::state::DecorationKind;
+    use nsh_base::rich_editor::extensions::starter;
+    use nsh_base::rich_editor::state::{DecorationKind, Transaction, TransactionOrigin};
     use nsh_core::element::Runtime;
 
     fn with_runtime<T>(f: impl FnOnce() -> T) -> T {
@@ -1488,6 +1698,361 @@ mod tests {
             assert!(session.run(&undo));
             assert_eq!(rich_edit_plain_text(&session), "a$x$bc");
             assert_eq!(session.state().doc().child_count(), 1);
+        });
+    }
+    /// A session in math mode, the way the samples switch one on.
+    fn math_session() -> EditorSession {
+        let session = rich_edit_session();
+        assert!(rich_edit_set_math_mode(
+            &session,
+            RichEditMathMode::MathOnly
+        ));
+        session
+    }
+
+    /// Types `text` the way the view does: every plugin's `handle_text_input`
+    /// in order, then the view's own insertion when none handled it.
+    fn type_text(session: &EditorSession, text: &str) {
+        for character in text.chars() {
+            let typed = character.to_string();
+            let state = session.state();
+            let selection = state.selection();
+            let (from, to) = (selection.from(), selection.to());
+            let mut transactions: Vec<Transaction> = Vec::new();
+            let handled = {
+                let mut dispatch = |tr: Transaction| transactions.push(tr);
+                state
+                    .plugins()
+                    .iter()
+                    .any(|plugin| plugin.handle_text_input(&state, from, to, &typed, &mut dispatch))
+            };
+            if !handled {
+                let mut tr = state.tr();
+                tr.insert_text(&typed, None, None);
+                tr.set_origin(TransactionOrigin::Input);
+                transactions.push(tr);
+            }
+            for tr in transactions {
+                session
+                    .dispatch(tr)
+                    .expect("the editor applies what is typed");
+            }
+        }
+    }
+
+    fn saved_formula(session: &EditorSession) -> Option<MathExpression> {
+        let at = first_math_position(session)?;
+        let state = session.state();
+        expression_of(&state.doc().node_at(at)?)
+    }
+
+    const A_FRACTION: &str = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#;
+
+    #[test]
+    fn a_new_session_is_rich_text() {
+        with_runtime(|| {
+            let session = rich_edit_session();
+            assert_eq!(rich_edit_math_mode(&session), RichEditMathMode::NoMath);
+            assert_eq!(rich_edit_get_mathml(&session), Err(MathError::ModeOff));
+            assert_eq!(
+                rich_edit_set_mathml(&session, A_FRACTION),
+                Err(MathError::ModeOff)
+            );
+            assert_eq!(rich_edit_plain_text(&session), "");
+        });
+    }
+
+    #[test]
+    fn the_modes_round_trip_and_keep_their_names() {
+        for mode in [RichEditMathMode::NoMath, RichEditMathMode::MathOnly] {
+            assert_eq!(RichEditMathMode::parse_name(mode.as_str()), Some(mode));
+        }
+        assert_eq!(RichEditMathMode::default(), RichEditMathMode::NoMath);
+        assert!(!RichEditMathMode::NoMath.is_math());
+        assert!(RichEditMathMode::MathOnly.is_math());
+        assert_eq!(
+            RichEditMathMode::parse_name("Math-Only"),
+            Some(RichEditMathMode::MathOnly)
+        );
+        assert_eq!(RichEditMathMode::parse_name("nonsense"), None);
+    }
+
+    #[test]
+    fn switching_the_mode_clears_the_document_and_its_history() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("abc");
+            type_text(&session, "de");
+            assert!(extensions::undo_depth(&session.state()) > 0);
+            assert!(rich_edit_set_math_mode(
+                &session,
+                RichEditMathMode::MathOnly
+            ));
+            assert_eq!(rich_edit_plain_text(&session), "");
+            assert_eq!(extensions::undo_depth(&session.state()), 0);
+            assert_eq!(extensions::redo_depth(&session.state()), 0);
+            assert!(session.state().selection().empty());
+            // The mode that is already set changes nothing: a re-render, a
+            // theme change or a restore cannot empty the editor.
+            type_text(&session, "x");
+            assert!(!rich_edit_set_math_mode(
+                &session,
+                RichEditMathMode::MathOnly
+            ));
+            assert_eq!(rich_edit_plain_text(&session), "x");
+        });
+    }
+
+    #[test]
+    fn the_mode_survives_a_saved_document_and_restores() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_mathml(&session, A_FRACTION).expect("MathML reads"));
+            let saved = rich_edit_save_document(&session);
+            let restored = rich_edit_session();
+            assert_eq!(rich_edit_math_mode(&restored), RichEditMathMode::NoMath);
+            assert!(rich_edit_restore_document(&restored, &saved));
+            assert_eq!(rich_edit_math_mode(&restored), RichEditMathMode::MathOnly);
+            // Restoring does not switch the mode, so it does not clear.
+            assert!(first_math_position(&restored).is_some());
+            assert!(
+                rich_edit_get_mathml(&restored)
+                    .expect("reads")
+                    .contains("mfrac")
+            );
+        });
+    }
+
+    #[test]
+    fn a_restored_math_only_session_keeps_typing_as_math() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "1/2");
+            let saved = rich_edit_save_document(&session);
+            let restored = rich_edit_session();
+            assert_eq!(rich_edit_math_mode(&restored), RichEditMathMode::NoMath);
+            assert!(rich_edit_restore_document(&restored, &saved));
+            assert_eq!(rich_edit_math_mode(&restored), RichEditMathMode::MathOnly);
+            assert_eq!(rich_edit_plain_text(&restored), "1/2");
+            // The restored session builds with the mode that came with the document,
+            // not with the mode its plugin was built with.
+            type_text(&restored, " ");
+            assert!(first_math_position(&restored).is_some());
+            assert_eq!(
+                saved_formula(&restored).map(|expression| expression.math_syntax()),
+                Some(crate::math::MathSyntax::UnicodeMath)
+            );
+        });
+    }
+
+    #[test]
+    fn two_sessions_keep_their_own_mode() {
+        with_runtime(|| {
+            let math = math_session();
+            let text = rich_edit_session();
+            assert_eq!(rich_edit_math_mode(&math), RichEditMathMode::MathOnly);
+            assert_eq!(rich_edit_math_mode(&text), RichEditMathMode::NoMath);
+        });
+    }
+
+    #[test]
+    fn a_fraction_builds_when_a_space_is_typed() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "1/2");
+            assert!(first_math_position(&session).is_none());
+            type_text(&session, " ");
+            assert_eq!(rich_edit_plain_text(&session), "$1/2$ ");
+            let formula = saved_formula(&session).expect("a formula is in the flow");
+            assert_eq!(formula.source(), "1/2");
+            assert_eq!(formula.math_syntax(), crate::math::MathSyntax::UnicodeMath);
+        });
+    }
+
+    #[test]
+    fn the_denominator_can_grow_before_it_builds() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "1/23");
+            assert!(first_math_position(&session).is_none());
+            assert_eq!(rich_edit_plain_text(&session), "1/23");
+            type_text(&session, " ");
+            assert_eq!(rich_edit_plain_text(&session), "$1/23$ ");
+        });
+    }
+
+    #[test]
+    fn an_unfinished_expression_stays_as_typed() {
+        with_runtime(|| {
+            let session = math_session();
+            for typed in ["1/", "x^", "x_", "\\fra", "(a+b"] {
+                rich_edit_set_text(&session, "");
+                rich_edit_set_selection(&session, 1, 1);
+                type_text(&session, typed);
+                type_text(&session, " ");
+                assert!(
+                    first_math_position(&session).is_none(),
+                    "{typed} must not become a formula"
+                );
+                assert_eq!(rich_edit_plain_text(&session), format!("{typed} "));
+            }
+        });
+    }
+
+    #[test]
+    fn plain_words_and_scripts_build_only_when_they_are_math() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "hello ");
+            assert!(first_math_position(&session).is_none());
+            rich_edit_set_text(&session, "");
+            rich_edit_set_selection(&session, 1, 1);
+            type_text(&session, "x^2 ");
+            assert_eq!(rich_edit_plain_text(&session), "$x^2$ ");
+        });
+    }
+
+    #[test]
+    fn nothing_is_interpreted_outside_math_mode() {
+        with_runtime(|| {
+            let session = rich_edit_session();
+            type_text(&session, "1/2 ");
+            assert!(first_math_position(&session).is_none());
+            assert_eq!(rich_edit_plain_text(&session), "1/2 ");
+        });
+    }
+
+    #[test]
+    fn a_built_formula_undoes_to_its_linear_text_and_redoes() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "1/2 ");
+            assert!(first_math_position(&session).is_some());
+            // The trigger space is part of the conversion, so the first undo
+            // returns the linear formula and the second removes the typing.
+            assert!(rich_edit_undo(&session));
+            assert_eq!(rich_edit_plain_text(&session), "1/2");
+            assert!(first_math_position(&session).is_none());
+            assert!(rich_edit_undo(&session));
+            assert_eq!(rich_edit_plain_text(&session), "");
+            assert!(rich_edit_redo(&session));
+            assert_eq!(rich_edit_plain_text(&session), "1/2");
+            assert!(rich_edit_redo(&session));
+            assert_eq!(rich_edit_plain_text(&session), "$1/2$ ");
+        });
+    }
+
+    #[test]
+    fn typing_over_a_formula_returns_it_to_linear_text() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "1/2 ");
+            let at = first_math_position(&session).expect("a formula is in the flow");
+            select_math_at(&session, at);
+            type_text(&session, "3");
+            assert!(first_math_position(&session).is_none());
+            assert_eq!(rich_edit_plain_text(&session), "1/23 ");
+        });
+    }
+
+    #[test]
+    fn cjk_text_is_not_mistaken_for_a_formula() {
+        with_runtime(|| {
+            let session = math_session();
+            type_text(&session, "\u{4f60}\u{597d} ");
+            assert!(first_math_position(&session).is_none());
+            assert_eq!(rich_edit_plain_text(&session), "\u{4f60}\u{597d} ");
+        });
+    }
+
+    #[test]
+    fn set_mathml_replaces_instead_of_appending_and_get_reads_it_back() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_mathml(&session, A_FRACTION).expect("reads"));
+            let first = rich_edit_get_mathml(&session).expect("reads");
+            assert!(first.contains("<mfrac>"), "{first}");
+            let square_root = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><msqrt><mi>x</mi></msqrt></math>"#;
+            assert!(rich_edit_set_mathml(&session, square_root).expect("reads"));
+            assert_eq!(session.state().doc().child_count(), 1);
+            let second = rich_edit_get_mathml(&session).expect("reads");
+            assert!(second.contains("<msqrt>"), "{second}");
+            assert!(!second.contains("<mfrac>"), "{second}");
+            assert_eq!(
+                rich_edit_plain_text(&session),
+                "$<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msqrt><mi>x</mi></msqrt></math>$"
+            );
+        });
+    }
+
+    #[test]
+    fn a_mathml_formula_keeps_its_original_format() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_mathml(&session, A_FRACTION).expect("reads"));
+            let formula = saved_formula(&session).expect("a formula is in the flow");
+            assert_eq!(formula.math_syntax(), crate::math::MathSyntax::MathMl);
+            assert!(formula.source().contains("mfrac"));
+        });
+    }
+
+    #[test]
+    fn get_mathml_is_empty_when_there_is_no_single_current_formula() {
+        with_runtime(|| {
+            let session = math_session();
+            rich_edit_set_text(&session, "abc");
+            rich_edit_set_selection(&session, 4, 4);
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            rich_edit_set_selection(&session, 1, 1);
+            assert_eq!(rich_edit_get_mathml(&session).expect("reads"), "");
+            rich_edit_set_selection(&session, 5, 5);
+            assert!(
+                rich_edit_get_mathml(&session)
+                    .expect("reads")
+                    .contains("<mi>x</mi>")
+            );
+        });
+    }
+
+    #[test]
+    fn a_malformed_mathml_leaves_the_document_selection_and_history_alone() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_mathml(&session, A_FRACTION).expect("reads"));
+            let document = rich_edit_save_document(&session);
+            let selection = session.state().selection().from();
+            let depth = extensions::undo_depth(&session.state());
+            let error = rich_edit_set_mathml(&session, "<math><mfrac></math>").expect_err("broken");
+            assert_ne!(error, MathError::ModeOff);
+            assert_eq!(rich_edit_save_document(&session), document);
+            assert_eq!(session.state().selection().from(), selection);
+            assert_eq!(extensions::undo_depth(&session.state()), depth);
+        });
+    }
+
+    #[test]
+    fn a_linear_formula_keeps_what_was_typed() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_unicode_math(&session, "1/2").expect("reads"));
+            let formula = saved_formula(&session).expect("a formula is in the flow");
+            assert_eq!(formula.source(), "1/2");
+            assert_eq!(formula.math_syntax(), crate::math::MathSyntax::UnicodeMath);
+            assert_eq!(rich_edit_get_unicode_math(&session).expect("reads"), "1/2");
+            assert!(
+                rich_edit_get_mathml(&session)
+                    .expect("reads")
+                    .contains("<mfrac>")
+            );
+        });
+    }
+
+    #[test]
+    fn a_linear_setter_refuses_what_it_cannot_read() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_unicode_math(&session, "1/").is_err());
+            assert!(first_math_position(&session).is_none());
+            assert_eq!(extensions::undo_depth(&session.state()), 0);
         });
     }
 }

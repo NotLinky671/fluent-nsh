@@ -10,7 +10,7 @@ use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
 use ratex_types::{Color as TexColor, DisplayList, MathStyle};
 
 use super::error::MathError;
-use super::expression::{MAX_EXPRESSION_LEN, MathDisplayMode, MathExpression};
+use super::expression::{MAX_EXPRESSION_LEN, MathDisplayMode, MathExpression, MathSyntax};
 
 /// How far the math axis sits above the baseline, in ems (TeX axis height,
 /// KaTeX 0.25): the middle of an inline formula.
@@ -81,6 +81,13 @@ pub fn typeset(
     expression: &MathExpression,
     mode: MathDisplayMode,
 ) -> Result<MathLayout, MathError> {
+    // A formula written in UnicodeMath or MathML is laid out from its LaTeX
+    // form: the document keeps the source it was typed in, the typesetter
+    // reads the one syntax it parses.
+    if expression.math_syntax() != MathSyntax::Latex {
+        let resolved = expression.resolved()?;
+        return typeset(&resolved, mode);
+    }
     let source = expression.trimmed();
     if source.is_empty() {
         return Err(MathError::Empty);

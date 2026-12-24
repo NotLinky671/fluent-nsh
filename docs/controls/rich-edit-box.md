@@ -1,8 +1,8 @@
 # RichEditBox
 
-可编辑富文本。WinUI 的 `Microsoft.UI.Xaml.Controls.RichEditBox` 在可滚动字段内提供带格式的文档编辑；本库把文本文档、选区和格式状态交给 Native Shell 的 `EditorSession`，在其上补齐 Fluent 标题、外壳、状态和主题排版。`change` 是文档变化通知，不是受控的 `String` 提案。
+可编辑富文本。WinUI 的 `Microsoft.UI.Xaml.Controls.RichEditBox` 在可滚动字段内提供带格式的文档编辑；本库把文本文档、选区和格式状态交给 Native Shell 的 `EditorSession`，在其上补齐 Fluent 标题、外壳、状态和主题排版。`change` 是文档变化通知，不是受控的 `String` 提案。公式是同一文档里的原子节点；`RichEditMathMode::MathOnly` 打开 UnicodeMath 线性输入与自动构建，`SetMathML` / `GetMathML` 与三种语法的转换也都接到这个会话上。
 
-实现位于 [`src/controls/rich_edit_box.rs`](../../src/controls/rich_edit_box.rs)，独立样张是 [`showcase/src/bin/rich_edit_box.rs`](../../showcase/src/bin/rich_edit_box.rs)，Windows 探针是 [`scripts/windows/smoke_rich_edit_box.py`](../../scripts/windows/smoke_rich_edit_box.py)。参考：[WinUI RichEditBox 概览](https://learn.microsoft.com/en-us/windows/apps/design/controls/rich-edit-box)、WinUI 主题模板快照 [`144a053` 的 RichEditBox_themeresources.xaml](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/RichEditBox_themeresources.xaml)。本轮没有在本地渲染 WinUI 对照。
+实现位于 [`src/controls/rich_edit_box.rs`](../../src/controls/rich_edit_box.rs)（数学模式与自动构建在 [`src/controls/rich_edit_math.rs`](../../src/controls/rich_edit_math.rs)），独立样张是 [`showcase/src/bin/rich_edit_box.rs`](../../showcase/src/bin/rich_edit_box.rs)，数学样张是 [`showcase/src/bin/rich_edit_math.rs`](../../showcase/src/bin/rich_edit_math.rs)，Windows 探针是 [`scripts/windows/smoke_rich_edit_box.py`](../../scripts/windows/smoke_rich_edit_box.py) 与 [`scripts/windows/smoke_rich_edit_math.py`](../../scripts/windows/smoke_rich_edit_math.py)。数学子系统见[数学编辑子系统](../subsystems/math-editing.md)与[数学格式与转换](../subsystems/math-formats.md)。参考：[WinUI RichEditBox 概览](https://learn.microsoft.com/en-us/windows/apps/design/controls/rich-edit-box)、WinUI 主题模板快照 [`144a053` 的 RichEditBox_themeresources.xaml](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/RichEditBox_themeresources.xaml)。本轮没有在本地渲染 WinUI 对照。
 
 ## 入口
 
@@ -48,7 +48,15 @@ fluent_rich_edit_box(
 | `rich_edit_replace_math(&EditorSession, &MathExpression) -> bool` | 就地替换选中公式的源码，保留前后文本；行内与块级可互换。替换后按**新文档**中的实际位置重建选区：行内公式留下插入点，块级公式整枚选中。 |
 | `rich_edit_delete_selection(&EditorSession) -> bool` | 删除选区；覆盖公式时整枚删除。 |
 | `rich_edit_undo` / `rich_edit_redo(&EditorSession) -> bool` | 走 NSH 会话历史的撤销 / 重做，插入 / 替换 / 删除公式都是普通历史步骤。 |
-| `rich_edit_save_document(&EditorSession) -> Value` / `rich_edit_restore_document(&EditorSession, &Value) -> bool` | 保存 / 恢复文档、选区与插件状态的 JSON。公式从 `source` 属性恢复，不是像素。 |
+| `rich_edit_save_document(&EditorSession) -> Value` / `rich_edit_restore_document(&EditorSession, &Value) -> bool` | 保存 / 恢复文档、选区与插件状态的 JSON。公式从 `source` 属性恢复，不是像素；数学模式也是插件状态的一部分。 |
+| `rich_edit_math_mode(&EditorSession) -> RichEditMathMode` | 当前数学模式，默认 `NoMath`。模式属于会话：同一会话的多个视图一致，控件重建不丢，保存 / 恢复带回。 |
+| `rich_edit_set_math_mode(&EditorSession, RichEditMathMode) -> bool` | 切换数学模式；**真正的切换会清空内容、选区与撤销 / 重做历史**（WinUI `SetMathMode` 语义）。设置相同模式返回 `false` 且什么都不改，重渲染 / 主题变化不会误清。 |
+| `rich_edit_get_mathml(&EditorSession) -> Result<String, MathError>` | 当前公式的 MathML 3。当前公式 = 选中的一枚，否则光标所在 / 紧邻的一枚，否则文档唯一的一枚；没有单一当前公式时返回空串（官方对多行公式的行为）。不改文档、选区、焦点或历史；非 `MathOnly` 返回 `MathError::ModeOff`。 |
+| `rich_edit_set_mathml(&EditorSession, &str) -> Result<bool, MathError>` | 用 MathML 3 替换当前公式（没有则插入光标处），一次 transaction，连续调用是替换不是追加。解析或排版失败时返回错误并保持文档、选区与历史不变；非 `MathOnly` 返回 `MathError::ModeOff`。 |
+| `rich_edit_set_unicode_math(&EditorSession, &str) -> Result<bool, MathError>` | 库扩展：用线性 UnicodeMath 替换当前公式，节点保存键入的线性原文。两种模式都可用（显式 setter，不依赖自动构建）。 |
+| `rich_edit_get_unicode_math` / `rich_edit_get_latex(&EditorSession) -> Result<String, MathError>` | 库扩展：当前公式的线性写法 / 规范 LaTeX；没有单一当前公式时为空串。 |
+| `rich_edit_insert_math_input(&EditorSession, &str, MathInputSyntax) -> Result<bool, MathError>` / `rich_edit_replace_math_input(…)` | 按 LaTeX / UnicodeMath / MathML 读入，检查可排版后插入或替换；失败返回 `MathError`，不改文档。 |
+| `rich_edit_math_in_syntax(&EditorSession, MathInputSyntax) -> Option<String>` / `rich_edit_math_mathml` / `rich_edit_math_linear` | 选区正好覆盖一枚公式时按指定语法写出，否则 `None`。 |
 | `rich_edit_save_document_text` / `rich_edit_restore_document_text` | 同上，JSON 字符串形式，便于写入文件或设置存储。 |
 
 内置 starter schema 的 mark 名称：`bold`、`italic`、`underline`、`strike`、`code`、`link`、`highlight`。NSH 原生编辑器提供键盘快捷键、输入法、剪贴板、撤销 / 重做与在固定高度字段内滚动；本模块不拦截它们。
@@ -92,7 +100,7 @@ fluent_rich_edit_box(
 | `mathInline` | 段落内的行内原子节点 | 与文字同排，随段落换行；左右方向键跨过它，退格 / 删除整枚移除 |
 | `mathBlock` | 段落之间的块级原子节点 | 独占一行并居中，块级选区整体选中；可从上下相邻位置选中 |
 
-节点属性：`source`（LaTeX 源码，唯一权威数据）、`syntax`（默认 `latex`）、`display`（`inline` / `block`）、`version`（当前 `1`）。源码始终在文档里，画布、缓存中的 `Painter` 和任何渲染结果都不是文档数据；保存 / 恢复读的是 `source`。
+节点属性：`source`（原文，唯一权威数据：LaTeX、UnicodeMath 或 MathML）、`syntax`（`latex` 默认 / `unicodemath` / `mathml`）、`display`（`inline` / `block`）、`version`（当前 `1`）。Phase 1 文档只有 `source` / `display`，仍按 LaTeX 加载。源码始终在文档里，画布、缓存中的 `Painter` 和任何渲染结果都不是文档数据；保存 / 恢复读的是 `source`。非 LaTeX 语法在排版前经 `MathExpression::resolved()` 转成 LaTeX，但转换不写回节点。
 
 绘制由 `fluent_rich_edit_box` 安装的私有 `NodeView` 完成：它和 [`MathBlock`](math-block.md) 共用 `crate::math` 的排版与画布，读取字段的响应式字号与前景色，公式被选中时改用选区底色与高对比度文字色。两枚节点类型在 `editor_styles` 里以 `mathInline` / `mathBlock` 映射到行内 `align-middle` 与块级容器样式，因此行内公式与前后文本同基线，块级公式不与相邻段落重叠。
 
@@ -105,18 +113,32 @@ fluent_rich_edit_box(
 - 只读 / 禁用沿字段整体状态：`readonly` 与 `disabled` 下不能打字，也不能插入或删除公式。
 - 与选区反色插件共存：公式的内联 decoration 不会把公式 span 当成普通文本，公式仍按节点选中态绘制。
 
-已知限制：没有结构化光标（不能进入分子、分母、根号内部）；没有数学输入法或工具栏（样张用普通 `TextBox` 改源码再 `rich_edit_replace_math`）；剪贴板跨进程粘贴为纯文本回退，不携带公式节点；NSH 的 HTML 复制用 `data-tex` 标记，跨应用粘贴不会还原成公式。
+### 数学模式
+
+`RichEditMathMode` 有 `NoMath`（默认）与 `MathOnly` 两种取值，属于会话（NSH 插件状态），不属于控件：同一会话的多个视图一致，控件重建不丢，随保存 / 恢复的 JSON 带回。`NoMath` 下键入的 `1/2` 永远是文本，只有显式公式 API 才会插入公式。`MathOnly` 下把完整表达式在边界处构建为公式节点：**在表达式后键入空格**、粘贴单行公式（MathML 或 UnicodeMath 文本）、调用显式 setter。回车、Tab、光标移开不构建；`1/`、`x^`、`√(`、`(a+b`、`\fra` 等未完成输入留在文本里，继续输入或退格即可。`1/23` 在空格前一直走文本，所以 `23` 能完整进入分母。
+
+`rich_edit_set_math_mode` 的真正切换会清空内容、选区与撤销 / 重做历史（与 WinUI `SetMathMode` 相同）；设置相同模式是无操作，所以重渲染、主题切换、恢复文档都不会误清。开启数学模式后 starter 的排版替换关闭了会吃掉数学字符的几条（`1/2 → ½`、上标数字、`*`、`+/-`、`!=`、左右箭头）。构建是一次 transaction，并用 `close_history` 成为独立历史事件：输入 `1/2`、空格构建后，撤销一次回到线性 `1/2`，再撤销一次才清掉输入，重做两步依次恢复。选中一枚公式后直接键入字符，会把它换回 UnicodeMath 线性源码并继续编辑。CJK 输入法组合中的文本不会进入文档，提交前不会被转换。详见[数学编辑子系统](../subsystems/math-editing.md)。
+
+### MathML 与格式转换
+
+`rich_edit_get_mathml` 只读地返回当前公式（选中一枚 → 光标所在或紧邻的一枚 → 文档唯一一枚）的 MathML 3；没有单一当前公式（多段落、多枚公式、空文档）时返回空串，对应 WinUI 对多行公式的返回。`rich_edit_set_mathml` 在 `MathOnly` 下用 MathML 替换当前公式、没有则插入光标处，一次 transaction，连续调用不会追加；非数学模式下这两个调用返回 `MathError::ModeOff`（对应 `E_INVALIDARG`）。`rich_edit_set_unicode_math` / `rich_edit_get_unicode_math` / `rich_edit_get_latex` 与 `rich_edit_insert_math_input` / `rich_edit_replace_math_input` / `rich_edit_math_in_syntax` 是库扩展的转换入口，读写 LaTeX、UnicodeMath 与 MathML；能读入但无法排版的输入同样被拒绝，文档不被改成错误文本。三种语法的支持范围、上限与往返保证见[数学格式与转换](../subsystems/math-formats.md)。
+
+格式转换的 MathML 读取使用 `roxmltree`（真实 XML 解析，非正则），接受默认命名空间与 `mml:` 等自定义前缀，拒绝 DTD / 外部实体 / 未知元素 / 超长或过深文档；写出总是带标准命名空间。`mathcolor` 记为显式字面颜色（亮 / 暗主题都不变），未指定颜色的公式继承主题前景。引擎仍是 KaTeX 的 19 个 OFL 字体而非系统 Cambria Math：接受 UnicodeMath / MathML 的语义，但字形与度量与 WinUI 不逐像素一致。
+
+已知限制：没有结构化光标或矩阵单元编辑（不能进入分子、分母、根号内部，Phase 3 范围）；没有可视化数学工具栏（画廊的转换区块用普通 `TextBox` 输入源码，再调用下面的真实 API）；剪贴板跨进程粘贴为纯文本回退，不携带公式节点；NSH 的 HTML 复制用 `data-tex` 标记，跨应用粘贴不会还原成公式。
 
 ## 无障碍与动效
 
 - 字段外壳由原生编辑框提供可访问角色，内部浏览器 / 编辑区暴露为可编辑 `Edit`。可访问名称优先取非空标题，否则取占位符；辅助文本来自文档内容。**UIA `Value` 可能保持空串**（原生编辑器的暴露限制），使用名称、帮助文本、只读标志、动作和像素核对，不把 `Value` 当文档读取接口。文档内容以共享 session 的纯文本投影为准。
 - `readonly(true)` 与 `disabled(true)` 都使编辑器只读 / 不可编辑；`disabled` 还去掉可聚焦性并应用禁用外观。UIA `IsEnabled` 在该宿主可能仍为真，探针以 `IsKeyboardFocusable` / `readonly`、输入和像素验证实际状态。没有新增自定义 Tab 停点，编辑区由 NSH 处理焦点与快捷键。
+- **数学的无障碍与动效**：公式在文档里以原文参与纯文本投影与序列化，画布是节点视图，可访问文本来自源码而不是排好的几何。MathOnly 的自动构建、模式切换与 MathML 替换都在触发它们的同一次状态更新里完成，没有补间动画——官方 Gallery 样例只给出 `SetMathMode` / `GetMathML` 调用，没有过渡时长或曲线证据；`--reduced-motion` 与普通主题的像素比较见验证。真实屏幕阅读器与输入法组合窗口未自动化。
 - **动效验收**：见上述固定版本的 WinUI 主题模板。其中 `CommonStates`（Disabled / PointerOver / Focused）的所有 Storyboard 只有 `ObjectAnimationUsingKeyFrames` + `DiscreteObjectKeyFrame KeyTime="0"`，没有时长型补间或 `BrushTransition`；实现因此不加入背景、边框、文字、字号或高度的过渡。所有状态、尺寸和文档重绘即时落到新帧；`--reduced-motion` 与 light 截图逐字节相同。模板的 Focused 状态切换边框资源，本库用共享外壳在同一底部带画 2 DIP 强调色，避免改变盒子几何。此走查来自上游 XAML 与本机探针，不是 WinUI 逐帧录像对照。
 
 ## 已知偏差与未覆盖
 
 - **文档 API 不同**：WinUI 通过 `ITextDocument` / `ITextSelection`、`Document` 属性、事件与格式类型提供完整富文本域；本库直接共享 NSH `EditorSession`。本轮只包装纯文本创建 / 投影 / 替换、选区和 7 个 starter mark，格式化样式表中另有标题 / 代码块 / 引用等映射，但未提供一套模仿 WinUI 文档对象的 API。没有声称完整覆盖 WinUI 全部富文本编辑功能、自定义 IME 扩展或所有剪贴板格式。
-- **公式不是 WinUI 的数学文档模型**：本库用 `mathInline` / `mathBlock` 两个原子节点表达公式，源码存 LaTeX，没有实现 OMML / MathML 的导入导出、`RichEditMathMode::MathOnly`、结构化光标、数学工具栏或 RTF 公式。WinUI 的公式能力在原生 `RichEditBox` 内部，没有可调用的公开 API，因此这里是扩展而不是复刻；细节与偏差见[MathBlock](math-block.md)和[数学排版子系统](../subsystems/math-rendering.md)。
+- **公式不是 WinUI 的数学文档模型**：本库用 `mathInline` / `mathBlock` 两个原子节点表达公式，节点保存原文与语法（LaTeX / UnicodeMath / MathML）。没有 OMML、RTF 公式、结构化光标、矩阵单元编辑或可视化数学工具栏；WinUI 的 OMML 文档对象与段落级数学区没有一一对应，这里是库扩展而不是复刻。细节见[数学排版子系统](../subsystems/math-rendering.md)、[数学编辑子系统](../subsystems/math-editing.md)与[数学格式与转换](../subsystems/math-formats.md)。
+- **数学模式与 MathML 的声明偏差**：① WinUI `SetMathMode` 连设相同模式也会清空，本库相同模式是无操作（返回 `false`），只有真正的切换才清空内容、选区与撤销 / 重做历史；② WinUI `SetMathML` 遇到坏 MathML 会清空文档，本库保持文档、选区、历史与选择不变并返回 `MathError`；③ `GetMathML` 对多行公式返回空串，本库把它定义为「没有单一的当前公式」（空文档、多段落、多枚公式、选区跨多枚），光标落在某一枚公式上时仍返回那一枚；④ 自动构建只在空格、粘贴与显式 setter 触发，不在每个字符、回车、Tab 或失焦时触发；⑤ 超过 4096 字节的 MathML 改存其规范 LaTeX（MathML 读入上限仍是 1 MiB）；⑥ 排版字体是 KaTeX 的 19 个 OFL 字体而非系统 Cambria Math，字形与度量不逐像素一致。
 - **spell_check ≠ 拼写检查 UI**：仅映射 NSH 自动更正开关；不绘制波浪线、不提供候选菜单，也不实现 WinUI `IsSpellCheckEnabled` 的全部行为。
 - **选区文字色依赖本控件的插件**：选中字形反色来自 `fluent_rich_edit_box` 安装的私有 inline decoration 插件。共享会话若同时交给其他 RichEditor 视图，它们也会读到该 decoration，但只有本控件挂载时才会安装 / 更新；同一会话上挂两个本控件且选区色不同时，最后安装的颜色会统一作用于该文档状态。直接自建 `RichEditor` 或绕过本控件的视图没有这层文字色。文字色是具体 Tailwind 颜色类，不是动态主题 token；`selection_color` 变化会重建插件，主题切换由 `dark:` 变体处理。高对比度预览靠调色板对比度选黑字，不代表真实系统高对比度资源。
 - **无清空按钮 / 格式工具栏**：裸模板本来不内建工具栏，样张的 Bold / Italic / Underline / Strike / Code 是调用方按钮调用 `rich_edit_toggle_mark`；未新增 TextBox 式清空按钮。WinUI `Paste` / `Copy` / `Cut`、只读限制、撤销 / 重做等由 NSH 编辑器提供；若目标应用另行禁用命令，需通过 `EditorSession` 自行配置。
@@ -126,6 +148,8 @@ fluent_rich_edit_box(
 
 ## 验证
 
-- **21 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化、选区文字色的对比度选择 / decoration 范围 / 换色幂等，以及公式插入后整枚选中、选中公式替换与删除、行内→块级与块级→行内双向替换后的选区与撤销、块级公式独占一块并可撤销、含公式文档保存与恢复、坏源码仍留存在文档里、没有公式 schema 的会话拒绝插入、公式前后打字不破坏公式与选区反色插件。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
+- **242 项单元测试**（`cargo test -p fluent-nsh --lib --locked`；其中 `math` 前缀 71 项）：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化、选区文字色的对比度选择 / decoration 范围 / 换色幂等，以及公式插入后整枚选中、选中公式替换与删除、行内→块级与块级→行内双向替换后的选区与撤销、块级公式独占一块并可撤销、含公式文档保存与恢复、坏源码仍留存在文档里、没有公式 schema 的会话拒绝插入、公式前后打字不破坏公式与选区反色插件。数学部分覆盖三种语法的读写与往返（15 条语料）、MathML 命名空间 / 实体 / 坏 XML / 超长 / 过深上限、UnicodeMath 子集与未完成输入、默认 `NoMath` 与切换清空历史、相同模式无操作、模式随保存恢复、恢复进另一会话后仍按文档模式继续构建、两个会话互不影响、`1/2` 空格构建与撤销 / 重做链、`1/23` 分母增长、键入覆盖公式回到线性、CJK 组合文本不构建、`SetMathML` 替换不追加且坏 MathML 保持文档、`GetMathML` 无单一公式时为空。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
 - **原生非交互探针**：`python scripts/windows/smoke_rich_edit_box.py --exe target/debug/rich_edit_box.exe --out target/rich-edit-box-probe`，退出 0。它抓取四外观和画廊亮 / 暗，检查背景、主题 / 自定义选区色、自定义蓝色前景、UIA 文本与只读标志、几何和重绘；还检查选中字形为白 / 黑反色、高亮内没有残留正文墨色、亮边越过最后一列字形，并在画廊双击选中 `toolbar` 重跑同一组像素断言。详细数据见[最终 Windows 验证记录](../validation-windows.md#richeditbox)和 `target/rich-edit-box-notes/probe.log`。
 - **公式探针**：`python scripts/windows/smoke_math_block.py --exe target/debug/math_block.exe --out target/math-block-probe` 退出 0，其中编辑区一段依次验证插入行内公式、选中整枚、替换、删除、撤销、重做、保存、清空与恢复，再选中行内公式替换成块级公式，确认不崩溃、新公式整枚选中、删除后其余文本完好；四种外观下都跑这段。数据见[最终 Windows 验证记录](../validation-windows.md#mathblock)。
+- **数学编辑探针**：`python scripts/windows/smoke_rich_edit_math.py`（默认 `--exe target/debug/rich_edit_math.exe --out target/rich-edit-math-probe`）退出 0。它只投递窗口消息并按位置点击，运行 `showcase/src/bin/rich_edit_math.rs --probe` 的固定夹具：真实键入 `1/2` + 空格构建、`4^2`、`x_1`、`(a+b)/(c+d)`、`1/23`，未完成的 `1/` 与 `x^` 仍是文本；撤销 / 重做逐步核对；分数、上标、根号、矩阵按几何断言（分数线两侧都非空、上标高于基线、根号覆盖被开方体、矩阵行列数）；`Set MathML` / `Clear formula` 与画廊亮暗 MathML 代码区；`NoMath` / `MathOnly` 切换清空与历史、保存 / 恢复、只读 / 禁用拒绝输入、四种外观与减少动画下的像素比较。数据见[最终 Windows 验证记录](../validation-windows.md#richeditboxmath)。
+- **数学样张**：`cargo run -p fluent-nsh-showcase --bin rich_edit_math -- --light` 打开与 Gallery 对应的 Math Mode、Working with MathML，以及标注为库扩展的格式转换与模式切换区块；全部按钮调用上面的真实 API，不预置公式节点。

@@ -17,6 +17,7 @@ mod number_box;
 mod password_box;
 mod radio;
 mod rich_edit_box;
+mod rich_edit_math;
 mod rich_text_block;
 mod selection_pill;
 mod slider;
@@ -51,13 +52,17 @@ pub use self::radio::{
 };
 pub use self::rich_edit_box::{
     RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_delete_selection,
-    rich_edit_insert_math, rich_edit_insert_math_block, rich_edit_is_mark_active,
-    rich_edit_is_math_selected, rich_edit_plain_text, rich_edit_redo, rich_edit_replace_math,
-    rich_edit_restore_document, rich_edit_restore_document_text, rich_edit_save_document,
-    rich_edit_save_document_text, rich_edit_selected_math, rich_edit_session,
-    rich_edit_session_with_text, rich_edit_set_selection, rich_edit_set_text,
-    rich_edit_toggle_mark, rich_edit_undo,
+    rich_edit_get_latex, rich_edit_get_mathml, rich_edit_get_unicode_math, rich_edit_insert_math,
+    rich_edit_insert_math_block, rich_edit_insert_math_input, rich_edit_is_mark_active,
+    rich_edit_is_math_selected, rich_edit_math_in_syntax, rich_edit_math_linear,
+    rich_edit_math_mathml, rich_edit_math_mode, rich_edit_plain_text, rich_edit_redo,
+    rich_edit_replace_math, rich_edit_replace_math_input, rich_edit_restore_document,
+    rich_edit_restore_document_text, rich_edit_save_document, rich_edit_save_document_text,
+    rich_edit_selected_math, rich_edit_session, rich_edit_session_with_text,
+    rich_edit_set_math_mode, rich_edit_set_mathml, rich_edit_set_selection, rich_edit_set_text,
+    rich_edit_set_unicode_math, rich_edit_toggle_mark, rich_edit_undo,
 };
+pub use self::rich_edit_math::RichEditMathMode;
 pub use self::rich_text_block::{
     RichHyperlink, RichInline, RichParagraph, RichRun, RichSpan, RichText, RichTextBlockSettings,
     RichTextStyle, TextDecorations, fluent_rich_text_block,
