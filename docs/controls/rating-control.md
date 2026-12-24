@@ -94,11 +94,14 @@ fluent_rating_control(
 - 左右方向键一次一颗星；上下方向键与左右等价；`Home` 清空、`End` 填满。满值时再按右保持不动，不会绕回未评级。
 - 有小数时第一次按键先取整：右键向上取整后再加一，左键直接截断。
 - 指针处理器绑定在星带上而不是整行，所以点在标题上不会改值——与模板把处理器绑在 `RatingBackgroundStackPanel` 一致。
+- `is_read_only(true)` 时指针、方向键、`Home` / `End` 与辅助技术的增减动作都不改值，外观也不变（上游 `OnKeyDown` 与每个指针处理器都先查 `!IsReadOnly()`，`OnIsReadOnlyChanged` 是空实现）。`disabled` 另由平台禁用态拦住输入、焦点与点击。
+- 触摸抬起结束预览，按住拖动期间预览继续跟随；元素失焦时清掉悬停焦点并落位到停止值。
 
 ## 无障碍
 
-- 角色是 `Slider`（`AccessibilityRole::Adjustable`），带 `RangeValuePattern`：`Minimum=0`、`Maximum=MaxRating`、`SmallChange=(max-min)/20`、`LargeChange=(max-min)/5`。
+- 角色是 `Slider`（`AccessibilityRole::Adjustable`），带 `RangeValuePattern`：`Minimum=0`、`Maximum=MaxRating`。本库的 `AccessibilityValue` 只有 `min` / `max` / `now` / `text`，`SmallChange` / `LargeChange` 由平台按 `Adjustable` 统一映射成 `(max-min)/20` 与 `/5`；上游两者都是 `1.0`，但一次一颗星的步进与上游一致。
 - `Value` 把未评级报成 `0`，`IsReadOnly` 由是否存在增减动作推导——所以 `is_read_only(true)` 时辅助技术看到只读。
+- 值文本是 `3.5 of 5`，未评级时 `Not rated of 5`；上游用本地化资源串（`BasicRatingString` / `CommunityRatingString`），这里尚未本地化。
 - 名称取 `caption`；无标题时（样张的占位行）不设名称，辅助技术只能用角色与值识别。
 - 星形本身对辅助技术隐藏（`accessibility_elements_hidden`），只有整行是一个可访问元素。
 
@@ -119,6 +122,10 @@ fluent_rating_control(
 [独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：四行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、指针预览与按下提交、再次按下值星清除、标题不响应点击、悬停时指针下的星最宽、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下直接落位。四张截图（浅色、深色、高对比度、减少动效）落在 `target/windows-rating-control/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
 
 探针的所有输入都用 `PostMessageW` 投递，不移动真实指针。
+
+因为不移动真实指针，“悬停时指针下的星最宽”只能在真实指针恰好位于样张窗口上时断言：平台把 `WM_MOUSEMOVE` 当成用户的指针，首次投递后立刻武装 `TrackMouseEvent(TME_LEAVE)`，指针不在窗口上时系统随即补一个 `WM_MOUSELEAVE`，预览被清掉。探针用 `WindowFromPoint` 判断这个前提，不成立时打印跳过说明。预览算术由单元测试覆盖：`ceil` 到整星、越过右端钳到 `MaxRating`、星带下限 `-8` 处的空填充，以及悬停未清而焦点落到 `-100` 时会算出负填充、把整行星裁空的那个顺序。
+
+只读守卫另做过负向对照：去掉守卫后 `Home` / `End` 各发一次请求，读数从 `4.25 (0 requests)` 变成 `4.25 (2 requests)`；恢复后回到 `0 requests`。
 
 ## 用法
 

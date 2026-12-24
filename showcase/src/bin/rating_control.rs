@@ -48,6 +48,10 @@ fn RatingControlSpecimen() -> impl IntoElement {
             let rating = signal(3.5_f64);
             // ...and the second: a read-only average the app sets to 4.25.
             let read_only = signal(4.25_f64);
+            // A read-only row must never ask its owner to change it. The probe
+            // reads this count, so a stray key or click shows up as a number
+            // instead of disappearing into a no-op callback.
+            let requests = signal(0_u32);
             specimen(
                 view()
                     .items_start()
@@ -76,9 +80,19 @@ fn RatingControlSpecimen() -> impl IntoElement {
                                 RatingControlSettings::new()
                                     .is_read_only(true)
                                     .placeholder_value(UNSET),
-                                |_| {},
+                                move |_| requests.update(|count| *count += 1),
                             ))
-                            .child(readout(palette, "Read-only", read_only)),
+                            .child(
+                                text(move || {
+                                    format!(
+                                        "Read-only: {} ({} requests)",
+                                        state(read_only.get()),
+                                        requests.get()
+                                    )
+                                })
+                                .text_size(px(14.0))
+                                .text_color(palette.muted),
+                            ),
                     )
                     .child(
                         view()

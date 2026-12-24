@@ -410,6 +410,85 @@ impl StarRow {
 /// being the shortest step WinUI's composition animation reads as a slide.
 const SCALE_MS: f32 = 167.0;
 
+/// WinUI's three pointer fields: `m_isPointerOver`, `m_isPointerDown` and
+/// `starsScaleFocalPoint`, with the scalar the expression reads. Every way a
+/// pointer can end — the mouse leaving, a touch lifting, a cancel, a blur —
+/// goes through `PointerExitedImpl` and puts the pointer state back. A preview
+/// that kept `over` while `focal` fell to its `-100` floor would compute a
+/// negative fill and blank the stars.
+#[derive(Clone, Copy)]
+struct Hover {
+    over: Signal<bool>,
+    held: Signal<bool>,
+    focal: Signal<f32>,
+    scalar: Signal<f32>,
+}
+
+impl Hover {
+    fn new() -> Self {
+        Self {
+            over: signal(false),
+            held: signal(false),
+            focal: signal(NO_FOCAL),
+            scalar: signal(MOUSE_SCALE),
+        }
+    }
+
+    /// `OnPointerEnteredBackgroundStackPanel` and `OnPointerMovedOver...`:
+    /// `inside` while the pointer is still on the star band. `touch` picks the
+    /// larger scale a finger gets.
+    fn track(&self, x: f32, touch: bool, width: f32) {
+        let inside = x < width;
+        self.over.set(inside);
+        if inside {
+            self.focal.set(x);
+            self.scalar
+                .set(if touch { TOUCH_SCALE } else { MOUSE_SCALE });
+        } else if !self.held.get_untracked() {
+            self.focal.set(NO_FOCAL);
+        }
+    }
+
+    /// `OnPointerExited...` for the mouse: a press that still holds the band
+    /// keeps the focal point until it is released.
+    fn leave(&self) {
+        self.over.set(false);
+        if !self.held.get_untracked() {
+            self.focal.set(NO_FOCAL);
+        }
+    }
+
+    /// A touch lifted or was cancelled: there is no later `MouseLeave` to wait
+    /// for, so the press ends here and the preview with it. NSH reports
+    /// `TouchPhase::End` before the press event the release becomes, and the
+    /// press still commits the value from its own position.
+    fn lift(&self) {
+        self.held.set(false);
+        self.over.set(false);
+        self.focal.set(NO_FOCAL);
+    }
+}
+
+/// `UpdateRatingItemsAppearance`'s value while the pointer is over the band:
+/// `ceil((x - firstItemOffset) / ActualRatingWidth * MaxRating)`, where the
+/// first item's offset is the template's `-8` margin. `None` when no pointer
+/// is over the band — the caller shows the value (or placeholder) instead.
+///
+/// The two inputs must be cleared together: the focal point falls back to its
+/// `-100` floor whenever `over` is cleared, and `preview_value(true, -100.0,
+/// ..)` is negative, which would clip every star away. `Hover` keeps the pair
+/// in one type so no path can clear only one of them.
+fn preview_value(over: bool, focal: f32, width: f32, max: i32) -> Option<f64> {
+    if !over {
+        return None;
+    }
+    let fraction = f64::from((focal - ITEM_MARGIN) / width.max(1.0));
+    // `OnPointerReleased` divides the raw x and takes `ceil`, so the band's
+    // last pixels compute past `MaxRating`; every star is full either way, and
+    // the state only asks whether the preview is at least one star.
+    Some((fraction * f64::from(max)).ceil().min(f64::from(max)))
+}
+
 fn shell(
     theme: FluentTheme,
     caption: Prop<Option<SharedString>>,
@@ -419,10 +498,7 @@ fn shell(
 ) -> View {
     let palette = theme.palette;
     let change: Rc<dyn Fn(f64)> = Rc::new(change);
-    let over = signal(false);
-    let focal = signal(NO_FOCAL);
-    let scalar = signal(MOUSE_SCALE);
-    let held = signal(false);
+    let hover = Hover::new();
 
     // The value the row draws: WinUI coerces it once, and everything below
     // reads the coercion so a caller's raw fraction cannot skew the geometry.
@@ -487,6 +563,11 @@ fn shell(
     let jump: Rc<dyn Fn(f64)> = {
         let propose = Rc::clone(&propose);
         Rc::new(move |request: f64| {
+            // `OnKeyDown` guards every rating key — the arrows and these two
+            // alike — with `!IsReadOnly()`.
+            if settings.is_read_only.get_untracked() || settings.disabled.get_untracked() {
+                return;
+            }
             let old = coerce_value(value.get_untracked(), max_rating());
             if let Some(next) = set_rating_to(
                 request,
@@ -502,14 +583,10 @@ fn shell(
     // `UpdateRatingItemsAppearance`: the pointer previews `ceil(fraction *
     // MaxRating)`, and an unset control falls back to its placeholder.
     let preview = move || {
-        let pointing = over.get() && !settings.is_read_only.get() && !settings.disabled.get();
-        if pointing {
-            // `(x - firstItemOffset) / CalculateActualRatingWidth()`, where the
-            // first item's offset is the template's `-8` margin.
-            let fraction = f64::from((focal.get() - ITEM_MARGIN) / width().max(1.0));
-            (fraction * f64::from(max_rating())).ceil()
-        } else {
-            shown()
+        let pointing = hover.over.get() && !settings.is_read_only.get() && !settings.disabled.get();
+        match preview_value(pointing, hover.focal.get(), width(), max_rating()) {
+            Some(previewed) => previewed,
+            None => shown(),
         }
     };
     let state = move || {
@@ -517,7 +594,7 @@ fn shell(
             return RatingState::Disabled;
         }
         let rated = coerce_value(value.get(), max_rating()) != UNSET;
-        let pointing = over.get() && !settings.is_read_only.get();
+        let pointing = hover.over.get() && !settings.is_read_only.get();
         match (pointing, rated) {
             (false, true) => RatingState::Set,
             (false, false) => RatingState::Placeholder,
@@ -542,19 +619,7 @@ fn shell(
         if settings.is_read_only.get_untracked() || settings.disabled.get_untracked() {
             return;
         }
-        let inside = x < width();
-        over.set(inside);
-        if inside {
-            focal.set(x);
-            scalar.set(if touch { TOUCH_SCALE } else { MOUSE_SCALE });
-        } else if !held.get_untracked() {
-            focal.set(NO_FOCAL);
-        }
-    };
-    let release = move || {
-        if !held.get_untracked() {
-            focal.set(NO_FOCAL);
-        }
+        hover.track(x, touch, width());
     };
 
     let indices = move || (0..max_rating().max(0) as usize).collect::<Vec<usize>>();
@@ -567,8 +632,8 @@ fn shell(
         outline,
         state: drawn_state,
         value: drawn,
-        focal,
-        scalar,
+        focal: hover.focal,
+        scalar: hover.scalar,
         item_spacing,
     };
     let stars = view()
@@ -581,20 +646,21 @@ fn shell(
         // band is therefore where a press, a hover and the drag preview happen.
         .on_mouse_enter(move |event: &MouseEvent| track(event.position.x.0, false))
         .on_mouse_move(move |event: &MouseEvent| track(event.position.x.0, false))
-        .on_mouse_leave(move |_: &MouseEvent| {
-            over.set(false);
-            release();
-        })
+        .on_mouse_leave(move |_: &MouseEvent| hover.leave())
         .on_press_down(move |_: &PressEvent| {
             if !settings.is_read_only.get_untracked() && !settings.disabled.get_untracked() {
-                held.set(true);
+                hover.held.set(true);
             }
         })
-        .on_press_up(move |_: &PressEvent| held.set(false))
+        .on_press_up(move |_: &PressEvent| hover.held.set(false))
         .on_press(move |event: &PressEvent| {
-            // A keyboard or assistive-technology press reports no position, so
-            // only a press that the band itself took sets a rating.
-            if over.get_untracked() {
+            // A keyboard or assistive-technology press reaches this handler as
+            // `PressEvent::default` — `clicks` 0 at position 0, 0. Only a press
+            // a pointer made on the band counts its clicks, and only such a
+            // press sets a rating. A touch clears the hover in `TouchPhase::End`
+            // just before NSH turns the release into this press, so the guard
+            // cannot depend on `over` still being set.
+            if event.clicks > 0 {
                 commit_pointer(event.position.x.0);
             }
         })
@@ -610,8 +676,7 @@ fn shell(
                     );
                 }
                 TouchPhase::End | TouchPhase::Cancel => {
-                    held.set(false);
-                    release();
+                    hover.lift();
                 }
             }
         })
@@ -711,11 +776,7 @@ fn shell(
         })
         .group_named(GROUP)
         .focus_visible(move |style| focus(style, palette))
-        .on_blur(move || {
-            over.set(false);
-            held.set(false);
-            focal.set(NO_FOCAL);
-        })
+        .on_blur(move || hover.lift())
         .child(stars)
         .child(
             view()
@@ -761,6 +822,7 @@ pub fn fluent_rating_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_core::element::Runtime;
 
     fn assert_near(actual: f32, expected: f32, what: &str) {
         assert!(
@@ -956,5 +1018,60 @@ mod tests {
             palette.disabled_text,
             "SystemColorGrayTextColor"
         );
+    }
+
+    #[test]
+    fn a_lifted_touch_ends_the_preview_a_held_drag_keeps() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let width = rating_width(5, 8.0);
+        // A finger on the third star scales it to `c_touchOverScale`...
+        let hover = Hover::new();
+        hover.track(star_center(2, 8.0), true, width);
+        assert!(hover.over.get(), "the finger is over the band");
+        assert_near(
+            star_scale(star_center(2, 8.0), hover.focal.get(), hover.scalar.get()),
+            TOUCH_SCALE,
+            "the touched star",
+        );
+        // ...and lifting it ends the preview. Keeping `over` there while the
+        // focal point fell back to its floor would compute a negative fill and
+        // blank a value the release had just committed.
+        hover.lift();
+        assert!(!hover.over.get(), "a lifted touch still previews");
+        assert_near(hover.focal.get(), NO_FOCAL, "the focal point after a lift");
+        assert!(!hover.held.get(), "the press ended");
+        assert_near(
+            star_scale(star_center(2, 8.0), hover.focal.get(), hover.scalar.get()),
+            MIN_SCALE,
+            "the star settles back to the floor",
+        );
+
+        // A mouse that leaves while it still holds the band keeps the focal
+        // point: the press that ends the drag commits from its own position.
+        let hover = Hover::new();
+        hover.track(star_center(2, 8.0), false, width);
+        hover.held.set(true);
+        hover.leave();
+        assert!(!hover.over.get(), "a pointer that left is off the band");
+        assert_near(hover.focal.get(), star_center(2, 8.0), "a held drag");
+    }
+
+    #[test]
+    fn a_pointer_previews_whole_stars_and_nothing_at_the_floor() {
+        let width = rating_width(5, 8.0);
+        // No pointer over the band: the caller shows the value instead.
+        assert_eq!(preview_value(false, NO_FOCAL, width, 5), None);
+        assert_eq!(preview_value(false, 56.0, width, 5), None);
+        // Under the pointer: `ceil((x + 8) / 112 * 5)`. Centres and edges.
+        assert_eq!(preview_value(true, 8.0, width, 5), Some(1.0));
+        assert_eq!(preview_value(true, 56.0, width, 5), Some(3.0));
+        assert_eq!(preview_value(true, 104.0, width, 5), Some(5.0));
+        assert_eq!(preview_value(true, width, width, 5), Some(5.0));
+        // This is the blank row's arithmetic: `over` left set while the focal
+        // point fell back to its floor yields a negative fill. The fix is to
+        // clear `over` whenever the focal point is reset, so this branch is
+        // never reached — `preview_value(false, ..)` is `None`.
+        assert_eq!(preview_value(true, NO_FOCAL, width, 5), Some(-4.0));
     }
 }

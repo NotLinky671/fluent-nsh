@@ -10,12 +10,21 @@ and reduced-motion renders.
 
 Nothing here moves the real pointer: every press and hover is posted to the
 window with `PostMessageW`, so a run leaves the user's mouse alone.
+
+That has one consequence the hover checks have to allow for. A posted move
+arms the platform's leave tracking, and `TrackMouseEvent` posts a leave at once
+when the real pointer is not inside the window — that leave clears the hover
+the move just set. So the two preview assertions only run while the pointer
+happens to be inside the specimen; otherwise they print why they were skipped
+instead of failing, and the preview's arithmetic stays covered by the unit
+tests. The probe itself never moves the pointer.
 """
 
 import argparse
 import ctypes as c
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from smoke_windows import ROOT, capture, click, eventually, helpers, named, post, specimen, u
@@ -116,6 +125,28 @@ def star_centre(probe, name, index):
 def hover(probe, x, y):
     post(probe.hwnd, 0x0200, 0, (x & 0xFFFF) | ((y & 0xFFFF) << 16))
     time.sleep(0.12)
+
+
+def pointer_inside(probe):
+    """Whether the real pointer is over the specimen, which is what makes a
+    posted move's hover survive.
+
+    `WindowFromPoint` rather than the client rectangle: another window on top
+    of the specimen keeps the system from having the pointer in it, and the
+    immediate leave comes anyway.
+    """
+    point = wintypes.POINT()
+    if not u.GetCursorPos(c.byref(point)):
+        return False
+    return u.WindowFromPoint(point) == probe.hwnd
+
+
+def skip_preview(probe, what):
+    print(
+        f'{what}: not asserted — the real pointer is not over the window, so the platform '
+        'leaves right after a posted move; preview arithmetic is unit-tested',
+        flush=True,
+    )
 
 
 def clear_hover(probe):
@@ -273,6 +304,11 @@ def check_hover(probe):
     boxes = cells(probe, RATING)
     resting_ink = [filled_ink(resting, box, ACCENT) for box in boxes]
     assert resting_ink[2] == 0, f'the unrated third cell already paints {resting_ink[2]}'
+    if not pointer_inside(probe):
+        skip_preview(probe, 'pointer preview')
+        clear_hover(probe)
+        shows(probe, 'Value', '2.00')
+        return
     x = star_centre(probe, RATING, 2)
     y = strip(probe, RATING)[1] + strip(probe, RATING)[3] // 2
     hover(probe, x, y)
@@ -318,15 +354,22 @@ def check_keyboard(probe):
 
 
 def check_read_only(probe):
-    """A read-only row keeps its value against presses and keys."""
+    """A read-only row keeps its value against presses and every rating key.
+
+    The sample counts the requests a read-only row sends its owner, so a key
+    that slipped past the guard shows as a request even though the app would
+    refuse it. `Home` and `End` jump instead of stepping and had no guard of
+    their own in the first cut.
+    """
     probe.automation.request(f'focus {AVERAGE}')
     eventually(lambda: row(probe, AVERAGE)['focused'], 'the read-only row did not get focus')
     press(probe, AVERAGE, 0)
     from smoke_windows import key
-    key(probe.hwnd, 0x27)
-    key(probe.hwnd, 0x24)
+    # Right, Up, Down, Left, Home, End.
+    for code in (0x27, 0x26, 0x28, 0x25, 0x24, 0x23):
+        key(probe.hwnd, code)
     time.sleep(0.3)
-    shows(probe, 'Read-only', '4.25')
+    shows(probe, 'Read-only', '4.25 (0 requests)')
 
 
 def check_disabled(probe):
@@ -385,6 +428,9 @@ def check_reduced(probe):
     boxes = cells(probe, RATING)
     resting = capture(probe.hwnd, output_size=None)
     resting_ink = [filled_ink(resting, box, ACCENT) for box in boxes]
+    if not pointer_inside(probe):
+        skip_preview(probe, 'reduced-motion preview')
+        return
     x = star_centre(probe, RATING, 2)
     _, y, _, height = strip(probe, RATING)
     # One frame after the move the star already sits at its new scale: with no
