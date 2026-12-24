@@ -306,7 +306,12 @@ fn convert_unstyled(node: XmlNode<'_, '_>, name: &str) -> Result<MathNode, MathE
             let mut body = Vec::new();
             for (index, child) in children.iter().enumerate() {
                 if index > 0 && !separators.is_empty() {
-                    let separator = separators[(index - 1) % separators.len()];
+                    // MathML 3 repeats the LAST separator when the list runs
+                    // out; cycling would turn 8+3-2-1 into 8+3-2+1.
+                    let separator = separators
+                        .get(index - 1)
+                        .copied()
+                        .unwrap_or_else(|| separators[separators.len() - 1]);
                     body.push(MathNode::Operator(separator.to_string()));
                 }
                 body.push(convert_element(*child)?);
@@ -809,6 +814,17 @@ mod tests {
         let source = document(r#"<mfenced separators=";"><mn>1</mn><mn>2</mn></mfenced>"#);
         let node = ast_from_mathml(&source).expect("reads").node;
         assert_eq!(node.plain(), "(1;2)");
+    }
+
+    #[test]
+    fn a_mfenced_group_repeats_its_last_separator() {
+        // MathML 3: a separator list shorter than the gaps repeats its last
+        // entry. Cycling instead reads 8+3-2-1 as 8+3-2+1, a different number.
+        let source = document(
+            "<mfenced separators=\"+-\"><mn>8</mn><mn>3</mn><mn>2</mn><mn>1</mn></mfenced>",
+        );
+        let node = ast_from_mathml(&source).expect("reads").node;
+        assert_eq!(node.plain(), "(8+3-2-1)");
     }
 
     #[test]

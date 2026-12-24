@@ -88,7 +88,7 @@ LaTeX 是 Phase 1 起一直使用的内部写法，读取由 RaTeX 0.1.16 解析
 | `msqrt` `mroot` | 平方根；`mroot` 恰两个子元素（先被开方式，后根指数） |
 | `msub` `msup` `msubsup` `munder` `mover` `munderover` | 上下标与上下限；子元素个数必须正好是 2（`msubsup` / `munderover` 为 3），少一个或多一个都报 `Syntax`，不静默补空、不丢弃多余子节点；`accent="true"` / `accentunder="true"` 记为对应重音 |
 | `mtable` `mtr` `mlabeledtr` `mtd` | 矩阵 / 表格的行与单元格；可按 `mtr` / `mtd` 隐式包裹 |
-| `mfenced` | `open`（默认 `(`）`close`（默认 `)`）与子元素 → `Delimited`；`separators` 默认 `,`（缺省即 MathML 的默认），支持声明单个或轮换分隔符，分隔符作为运算符子节点写入 body，因此 `(1,2)` 不会并成 `(12)` |
+| `mfenced` | `open`（默认 `(`）`close`（默认 `)`）与子元素 → `Delimited`；`separators` 默认 `,`（缺省即 MathML 的默认）；列表按 MathML 3 逐个取用，**不足时重复最后一个**（不是取模循环，`separators="+-"` 的四个子元素是 `8+3-2-1` 而不是 `8+3-2+1`）；分隔符作为运算符子节点写入 body，因此 `(1,2)` 不会并成 `(12)` |
 | `mstyle` `mpadded` `mphantom` `merror` | 样式 / 占位包裹层：保留子元素语义；`mstyle` 的 `mathvariant` `mathcolor` `mathbackground` 成为 `Style` |
 | `semantics` | 取第一个非 `annotation` / `annotation-xml` 子元素；注释不进入结构 |
 | `mspace` | `width` 的 em / px / % → `Space`（默认 0.25em） |

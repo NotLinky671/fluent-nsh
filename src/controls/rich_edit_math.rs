@@ -502,6 +502,12 @@ pub(crate) fn math_span(state: &EditorState) -> Option<(usize, usize)> {
     {
         return Some((from, to));
     }
+    // A non-empty selection that is not a formula is not a caret: what it
+    // covers is about to be replaced, so a formula beside it must be left
+    // alone instead of being read as the thing that was selected.
+    if from != to {
+        return None;
+    }
     if let Some(at) = math_at(state, from) {
         return Some((at, at + 1));
     }

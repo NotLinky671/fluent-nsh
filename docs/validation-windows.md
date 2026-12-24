@@ -1040,3 +1040,12 @@ python scripts/windows/smoke_dialog_specimen.py --exe target/debug/dialog.exe --
 - **文档同步**：[`docs/subsystems/math-formats.md`](subsystems/math-formats.md) 的 `mfenced` 与上下标行改为「分隔符保留、子节点个数必须精确」，有损点段落改述 `mfenced` 写出形态；[`docs/subsystems/math-editing.md`](subsystems/math-editing.md)「当前公式」一节补上「贴着某一侧」的判定与块级覆盖的插入点说明。
 - **复验**：`cargo fmt --all --check` 0；`cargo clippy --workspace --all-targets --locked --offline -- -D warnings` 0；`cargo test --workspace --locked --offline` 0（`fluent-nsh` 库 **253 项通过**，比上一提交多 11 项：数学侧 5 项、`RichEditBox` 侧 6 项；按名过滤 `math` 77 项、`controls::rich_edit_box` 47 项）；`cargo build --workspace --bins --locked --offline` 0；`cargo deny --locked check` 0；`cargo doc` 两条命令 0。三个 Windows 探针重跑均退出 0：`smoke_rich_edit_box.py`、`smoke_math_block.py`、`smoke_rich_edit_math.py`。日志：`target/review-fix-validation.log`、`target/review-fix-validation2.log`。
 
+### 后续修正二（2026-12-24，按第二阶段第二次审核反馈订正）
+
+`653c41b` 之后的复审确认上次四个 P1 全部通过，但补测又发现两个 P1，本轮同样各留一条回归测试。
+
+- **P1-1 选中正文时仍覆盖相邻公式**：`math_span` 把非空选区的起点当光标再判一次邻接，文档 `$x$abcdef` 中选中 `abc` 后 `rich_edit_set_unicode_math("y^2")` 得到 `$y^2$abcdef`（未选中的 `$x$` 被一起替换）。修复后只有**空选区**（真正光标）才走邻接判定，不是一整枚公式的非空选区直接返回「没有当前公式」，写入于是替换选区本身：`$x$$y^2$def`。回归：`a_selected_text_range_is_replaced_instead_of_the_formula_beside_it`。
+- **P1-2 `mfenced` 多分隔符按取模循环**：`separators="+-"` 的四个子元素曾读成 `8+3-2+1`（值 10），MathML 3 要求分隔符不足时**重复最后一个**，正确结果是 `8+3-2-1`（值 8）。修复改用 `separators.get(index - 1)` 并在越界时取最后一项。回归：`a_mfenced_group_repeats_its_last_separator`（`(8+3-2-1)`）。
+- **文档同步**：[`docs/subsystems/math-formats.md`](subsystems/math-formats.md) 的 `mfenced` 行明确「逐个取用、不足时重复最后一个，不是取模循环」；[`docs/subsystems/math-editing.md`](subsystems/math-editing.md)「当前公式」一节补上非空选区的排除规则与 `$x$$y^2$def` 示例。
+- **复验**：同上一节的全套命令重跑均退出 0（日志 `target/review2-validation.log`），`fluent-nsh` 库 **255 项通过**（`math` 前缀 78 项、`controls::rich_edit_box` 48 项）；三个 Windows 探针重跑退出 0。
+

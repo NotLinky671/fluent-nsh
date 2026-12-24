@@ -1371,6 +1371,22 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_text_range_is_replaced_instead_of_the_formula_beside_it() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            rich_edit_set_selection(&session, 2, 2);
+            type_text(&session, "abcdef");
+            assert_eq!(rich_edit_plain_text(&session), "$x$abcdef");
+            // Selecting the text is not putting the caret there: what is
+            // selected is replaced, and the formula before it stays.
+            rich_edit_set_selection(&session, 2, 5);
+            assert!(rich_edit_set_unicode_math(&session, "y^2").expect("reads"));
+            assert_eq!(rich_edit_plain_text(&session), "$x$$y^2$def");
+        });
+    }
+
+    #[test]
     fn an_insert_touching_a_formula_replaces_it() {
         with_runtime(|| {
             let session = math_session();
