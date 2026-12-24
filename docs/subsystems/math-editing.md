@@ -76,7 +76,7 @@ WinUI 的 `RichEditBox` 有 `RichEditMathMode`：默认 `NoMath` 是普通富文
 「当前公式」的判定顺序对读取与写入一致：
 
 1. 选区正好覆盖一整枚公式节点；
-2. 否则光标在公式内或紧邻一侧；
+2. 否则光标在公式内，或**正好贴着**公式的某一侧（位置等于公式起点或终点；只是在同一段文本里靠近不算）；
 3. 否则整篇文档只有一枚公式。
 
 都不满足时没有单一当前公式。`rich_edit_set_mathml` 在这个情形下按 WinUI 的行为**插入**到光标处；`rich_edit_get_mathml` 返回空字符串——这就是官方对「多行公式」的返回值：多段落、多枚公式或没有公式都算「没有单一当前公式」，与视觉换行无关；改窗口宽度不改变内容，也不改变这个判定。
@@ -90,7 +90,9 @@ WinUI 的 `RichEditBox` 有 `RichEditMathMode`：默认 `NoMath` 是普通富文
 | `rich_edit_insert_math_input` / `rich_edit_replace_math_input` | 无 | 解析 `MathInputSyntax`（LaTeX / UnicodeMath / MathML）、检查排版、再插入或替换；失败返回 `MathError`，不动文档 |
 | `rich_edit_math_in_syntax` / `rich_edit_math_mathml` / `rich_edit_math_linear` | 无 | 选区正好是一枚公式时按指定语法写出，否则 `None` |
 
-写入后的选区沿用 Phase 1 的映射规则：行内公式留下插入点，块级公式整枚选中，跨类型替换也不复用旧位置。错误类型见 `MathError`：`Empty`、`TooLong`、`Syntax`、`Layout`、`Unsupported`、`TooComplex`、`ModeOff`；`message()` 给出可读文本，调用方可以原样展示。
+「贴着一侧」是逐子节点累加偏移后比较的，不是「看相邻子节点序号」：`$x$abcdef` 把光标放在 `c` 与 `d` 之间，既不在公式里也不贴着公式，写入会插入到光标处而不是替换 `$x$`。
+
+写入后的选区沿用 Phase 1 的映射规则：行内公式留下插入点，块级公式整枚选中，跨类型替换也不复用旧位置。块级公式在重新线性编辑时会先转成段落，转换本身多出一个开头位置，插入点要把它算进去，否则连续键入的字符会反过来（`ab` 变成 `ba`）。错误类型见 `MathError`：`Empty`、`TooLong`、`Syntax`、`Layout`、`Unsupported`、`TooComplex`、`ModeOff`；`message()` 给出可读文本，调用方可以原样展示。
 
 **偏差要与官方行为对照阅读**：WinUI 的 `SetMathML` 在格式错误时清空文档，本库保留文档并返回错误（任务要求的「失败不破坏文档」）；WinUI 对同一模式重复调用 `SetMathMode` 也清空，本库视为无操作（避免渲染 / 主题变化误清）；WinUI 的 `GetMathML` 多行返回空串，本库定义为「没有单一当前公式」——多段落、多公式、无公式都返回空串，而不是按视觉行数判断。
 

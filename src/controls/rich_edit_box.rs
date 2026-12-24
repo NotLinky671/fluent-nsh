@@ -1337,6 +1337,52 @@ mod tests {
     }
 
     #[test]
+    fn typing_after_a_block_formula_keeps_the_order() {
+        with_runtime(|| {
+            let session = math_session();
+            rich_edit_set_selection(&session, 0, 0);
+            assert!(rich_edit_insert_math_block(
+                &session,
+                &MathExpression::new("x")
+            ));
+            let at = first_math_position(&session).expect("a block formula");
+            select_math_at(&session, at);
+            type_text(&session, "a");
+            type_text(&session, "b");
+            // The block becomes a paragraph, so the text starts after its
+            // opening position and each typed character lands after the last.
+            assert_eq!(rich_edit_plain_text(&session).trim_end(), "xab");
+        });
+    }
+
+    #[test]
+    fn an_insert_far_from_a_formula_does_not_replace_it() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            rich_edit_set_selection(&session, 2, 2);
+            type_text(&session, "abcdef");
+            assert_eq!(rich_edit_plain_text(&session), "$x$abcdef");
+            // Between the c and the d: beside the formula is not at it.
+            rich_edit_set_selection(&session, 5, 5);
+            assert!(rich_edit_set_unicode_math(&session, "y^2").expect("reads"));
+            assert_eq!(rich_edit_plain_text(&session), "$x$abc$y^2$def");
+        });
+    }
+
+    #[test]
+    fn an_insert_touching_a_formula_replaces_it() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            // The caret right after the formula is at the formula.
+            rich_edit_set_selection(&session, 2, 2);
+            assert!(rich_edit_set_unicode_math(&session, "y^2").expect("reads"));
+            assert_eq!(rich_edit_plain_text(&session), "$y^2$");
+        });
+    }
+
+    #[test]
     fn a_block_formula_gets_a_block_of_its_own_and_undoes() {
         with_runtime(|| {
             let session = rich_edit_session_with_text("above");
@@ -2026,6 +2072,63 @@ mod tests {
             assert_eq!(rich_edit_save_document(&session), document);
             assert_eq!(session.state().selection().from(), selection);
             assert_eq!(extensions::undo_depth(&session.state()), depth);
+        });
+    }
+
+    #[test]
+    fn a_script_without_its_script_is_refused_and_keeps_the_document() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_set_unicode_math(&session, "1/2").expect("reads"));
+            let document = rich_edit_save_document(&session);
+            let text = rich_edit_plain_text(&session);
+            let error = rich_edit_set_mathml(
+                &session,
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>x</mi></msup></math>"#,
+            )
+            .expect_err("a script needs its script");
+            assert!(matches!(error, MathError::Syntax(_)));
+            assert_eq!(rich_edit_save_document(&session), document);
+            assert_eq!(rich_edit_plain_text(&session), text);
+        });
+    }
+
+    #[test]
+    fn a_fenced_group_keeps_its_separators_in_the_document() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(
+                rich_edit_set_mathml(
+                    &session,
+                    r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfenced><mn>1</mn><mn>2</mn></mfenced></math>"#,
+                )
+                .expect("reads")
+            );
+            assert_eq!(
+                rich_edit_get_latex(&session).expect("reads"),
+                r"\left(1,2\right)"
+            );
+        });
+    }
+
+    #[test]
+    fn a_caret_in_the_text_after_a_formula_inserts_there() {
+        with_runtime(|| {
+            let session = math_session();
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            type_text(&session, "abcdef");
+            // The caret after the c is in the text, not at the formula.
+            let state = session.state();
+            let doc = state.doc();
+            let at = first_math_position(&session).expect("the formula");
+            let size = doc.node_at(at).expect("a node there").node_size();
+            let caret = at + size + 3;
+            let mut tr = state.tr();
+            tr.set_selection(TextSelection::create(doc, caret, None));
+            session.dispatch(tr).expect("the caret moves");
+            assert!(rich_edit_set_unicode_math(&session, "y^2").expect("reads"));
+            let text = rich_edit_plain_text(&session);
+            assert_eq!(text, "$x$abc$y^2$def");
         });
     }
 

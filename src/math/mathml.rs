@@ -241,21 +241,19 @@ fn convert_unstyled(node: XmlNode<'_, '_>, name: &str) -> Result<MathNode, MathE
             })
         }
         "msub" | "msup" | "msubsup" => {
-            let children = elements(node);
-            let mut subscript = None;
-            let mut superscript = None;
-            if name != "msup" && children.len() >= 2 {
-                subscript = Some(Box::new(convert_element(children[1])?));
-            }
-            if name != "msub" && children.len() >= 2 {
+            let expected = if name == "msubsup" { 3 } else { 2 };
+            let children = exact_children(node, name, expected)?;
+            let base = convert_element(children[0])?;
+            let subscript = if name == "msup" {
+                None
+            } else {
+                Some(Box::new(convert_element(children[1])?))
+            };
+            let superscript = if name == "msub" {
+                None
+            } else {
                 let index = if name == "msubsup" { 2 } else { 1 };
-                if children.len() > index {
-                    superscript = Some(Box::new(convert_element(children[index])?));
-                }
-            }
-            let base = match children.first() {
-                Some(base) => convert_element(*base)?,
-                None => MathNode::Row(Vec::new()),
+                Some(Box::new(convert_element(children[index])?))
             };
             Ok(MathNode::Scripts {
                 base: Box::new(base),
@@ -264,22 +262,20 @@ fn convert_unstyled(node: XmlNode<'_, '_>, name: &str) -> Result<MathNode, MathE
             })
         }
         "munder" | "mover" | "munderover" => {
-            let children = elements(node);
-            let base = match children.first() {
-                Some(base) => convert_element(*base)?,
-                None => MathNode::Row(Vec::new()),
+            let expected = if name == "munderover" { 3 } else { 2 };
+            let children = exact_children(node, name, expected)?;
+            let base = convert_element(children[0])?;
+            let under = if name == "mover" {
+                None
+            } else {
+                Some(Box::new(convert_element(children[1])?))
             };
-            let mut under = None;
-            let mut over = None;
-            if name != "mover" && children.len() >= 2 {
-                under = Some(Box::new(convert_element(children[1])?));
-            }
-            if name != "munder" {
+            let over = if name == "munder" {
+                None
+            } else {
                 let index = if name == "munderover" { 2 } else { 1 };
-                if children.len() > index {
-                    over = Some(Box::new(convert_element(children[index])?));
-                }
-            }
+                Some(Box::new(convert_element(children[index])?))
+            };
             let accent = node.attribute("accent") == Some("true");
             let accent_under = node.attribute("accentunder") == Some("true");
             Ok(MathNode::UnderOver {
@@ -300,10 +296,25 @@ fn convert_unstyled(node: XmlNode<'_, '_>, name: &str) -> Result<MathNode, MathE
         "mfenced" => {
             let open = node.attribute("open").unwrap_or("(").to_owned();
             let close = node.attribute("close").unwrap_or(")").to_owned();
+            // MathML 3 leaves the separators to mfenced; dropping them would
+            // join 1 and 2 into 12, so each gap keeps the character it had.
+            let separators: Vec<char> = match node.attribute("separators") {
+                None => vec![','],
+                Some(list) => list.chars().filter(|c| !c.is_whitespace()).collect(),
+            };
+            let children = elements(node);
+            let mut body = Vec::new();
+            for (index, child) in children.iter().enumerate() {
+                if index > 0 && !separators.is_empty() {
+                    let separator = separators[(index - 1) % separators.len()];
+                    body.push(MathNode::Operator(separator.to_string()));
+                }
+                body.push(convert_element(*child)?);
+            }
             Ok(MathNode::Delimited {
                 open,
                 close,
-                body: Box::new(convert_children(node)?),
+                body: Box::new(MathNode::row(body)),
             })
         }
         "menclose" => {
@@ -321,6 +332,22 @@ fn convert_unstyled(node: XmlNode<'_, '_>, name: &str) -> Result<MathNode, MathE
             "this version cannot carry the <{other}> element"
         ))),
     }
+}
+
+/// The element children of `node`, when there are exactly `expected` of them.
+fn exact_children<'a, 'b>(
+    node: XmlNode<'a, 'b>,
+    name: &str,
+    expected: usize,
+) -> Result<Vec<XmlNode<'a, 'b>>, MathError> {
+    let children = elements(node);
+    if children.len() != expected {
+        return Err(MathError::Syntax(format!(
+            "<{name}> needs {expected} child elements, found {}",
+            children.len()
+        )));
+    }
+    Ok(children)
 }
 
 fn table_rows(node: XmlNode<'_, '_>) -> Result<Vec<Vec<MathNode>>, MathError> {
@@ -745,6 +772,55 @@ mod tests {
         };
         assert_eq!(open, "(");
         assert_eq!(close, ")");
+    }
+
+    #[test]
+    fn a_script_without_its_script_is_refused() {
+        let source = document("<msup><mi>x</mi></msup>");
+        assert!(matches!(
+            ast_from_mathml(&source),
+            Err(MathError::Syntax(_))
+        ));
+    }
+
+    #[test]
+    fn extra_children_in_a_script_are_refused_not_dropped() {
+        let source = document("<msup><mi>x</mi><mn>2</mn><mn>3</mn></msup>");
+        assert!(matches!(
+            ast_from_mathml(&source),
+            Err(MathError::Syntax(_))
+        ));
+        let source = document("<munderover><mo>∑</mo><mi>i</mi></munderover>");
+        assert!(matches!(
+            ast_from_mathml(&source),
+            Err(MathError::Syntax(_))
+        ));
+    }
+
+    #[test]
+    fn a_mfenced_group_keeps_its_separators() {
+        let source = document("<mfenced><mn>1</mn><mn>2</mn></mfenced>");
+        let node = ast_from_mathml(&source).expect("reads").node;
+        assert_eq!(node.plain(), "(1,2)");
+    }
+
+    #[test]
+    fn a_mfenced_group_keeps_a_declared_separator() {
+        let source = document(r#"<mfenced separators=";"><mn>1</mn><mn>2</mn></mfenced>"#);
+        let node = ast_from_mathml(&source).expect("reads").node;
+        assert_eq!(node.plain(), "(1;2)");
+    }
+
+    #[test]
+    fn a_mfenced_group_round_trips_with_its_separators() {
+        let source = document("<mfenced><mn>1</mn><mn>2</mn></mfenced>");
+        let read = ast_from_mathml(&source).expect("reads");
+        let xml = mathml_from_ast(&read.node, MathDisplayMode::Inline).expect("writes");
+        let back = ast_from_mathml(&xml).expect("reads back");
+        // The writer spells mfenced as an mrow with fence operators, so the
+        // wrapper may change; what a reader sees must not.
+        assert_eq!(back.node.plain(), read.node.plain());
+        assert_eq!(back.node.plain(), "(1,2)");
     }
 
     #[test]

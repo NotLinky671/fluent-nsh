@@ -86,9 +86,9 @@ LaTeX 是 Phase 1 起一直使用的内部写法，读取由 RaTeX 0.1.16 解析
 | `mi` `mn` `mo` `mtext` `ms` | 标识符 / 数字 / 运算符（纯空白变 `Space(0.25em)`）/ 文本；`mathvariant="normal"` 且内容为函数名时成为 `Function` |
 | `mfrac` | 必须恰好两个子元素；`linethickness="0"` → `bar: false`；否则 `Syntax` |
 | `msqrt` `mroot` | 平方根；`mroot` 恰两个子元素（先被开方式，后根指数） |
-| `msub` `msup` `msubsup` `munder` `mover` `munderover` | 上下标与上下限；`accent="true"` / `accentunder="true"` 记为对应重音 |
+| `msub` `msup` `msubsup` `munder` `mover` `munderover` | 上下标与上下限；子元素个数必须正好是 2（`msubsup` / `munderover` 为 3），少一个或多一个都报 `Syntax`，不静默补空、不丢弃多余子节点；`accent="true"` / `accentunder="true"` 记为对应重音 |
 | `mtable` `mtr` `mlabeledtr` `mtd` | 矩阵 / 表格的行与单元格；可按 `mtr` / `mtd` 隐式包裹 |
-| `mfenced` | `open`（默认 `(`）`close`（默认 `)`）与子元素 → `Delimited`；`separators` 未逐一保留 |
+| `mfenced` | `open`（默认 `(`）`close`（默认 `)`）与子元素 → `Delimited`；`separators` 默认 `,`（缺省即 MathML 的默认），支持声明单个或轮换分隔符，分隔符作为运算符子节点写入 body，因此 `(1,2)` 不会并成 `(12)` |
 | `mstyle` `mpadded` `mphantom` `merror` | 样式 / 占位包裹层：保留子元素语义；`mstyle` 的 `mathvariant` `mathcolor` `mathbackground` 成为 `Style` |
 | `semantics` | 取第一个非 `annotation` / `annotation-xml` 子元素；注释不进入结构 |
 | `mspace` | `width` 的 em / px / % → `Space`（默认 0.25em） |
@@ -124,7 +124,7 @@ DTD、外部实体、`annotation-xml` 内的 HTML / 脚本、`<script>` 等一�
 - **UnicodeMath 输入 → AST → 写出 → 重读**：`unicode_math.rs` 的 `a_linear_formula_round_trips_through_the_writer` 覆盖分数、括号、角标、根式、上下限、矩阵与文本。
 - 页面层：`RichEditBox` 单测覆盖 MathML / UnicodeMath 节点保存恢复后 `source` 与 `syntax` 不变，并再经 `resolved()` 取值；画廊自带的那条 `mml:` 样本是 `mathml.rs` 的 `the_gallery_formula_reads_with_its_display_and_colours`（8 个子节点全部保留，`mfenced` 成为 `Delimited`）。
 
-**有损点要如实说明**：MathML 的布局提示属性（上表「只容忍」项）与 `annotation` 文本不进入 AST，写出后不再保留；`mphantom` / `merror` 等同为包裹层，语义子节点留下而错误标记不保留；`menclose` 的盒形装饰不保留；`mfenced` 的 `separators` 不逐一保留。这些是 declared subset 的边界，不支持的元素或结构不做静默改写，直接返回错误。
+**有损点要如实说明**：MathML 的布局提示属性（上表「只容忍」项）与 `annotation` 文本不进入 AST，写出后不再保留；`mphantom` / `merror` 等同为包裹层，语义子节点留下而错误标记不保留；`menclose` 的盒形装饰不保留；`mfenced` 的 `separators` 会变成 body 里的运算符子节点，写出时是 `mrow` 加围栏 `mo` 而非 `mfenced`，读者看到的字符与分组不变。这些是 declared subset 的边界，不支持的元素或结构不做静默改写，直接返回错误。
 
 ## 与 RichEditBox 的关系
 

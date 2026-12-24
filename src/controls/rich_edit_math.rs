@@ -369,9 +369,12 @@ fn edit_formula(
         return false;
     };
     let typed = format!("{linear}{text}");
+    // A block formula becomes a paragraph of its own, so the text starts one
+    // position after the node; an inline formula becomes text in place.
+    let opening = if node.is_inline() { 0 } else { 1 };
     let mut tr = state.tr();
     tr.insert_text(&typed, Some(from), Some(to));
-    let caret = (from + utf16_len(&typed)).min(tr.doc().content().size());
+    let caret = (from + opening + utf16_len(&typed)).min(tr.doc().content().size());
     tr.set_selection(TextSelection::create(tr.doc(), caret, None));
     tr.set_origin(TransactionOrigin::Input);
     tr.scroll_into_view();
@@ -505,24 +508,25 @@ pub(crate) fn math_span(state: &EditorState) -> Option<(usize, usize)> {
     only_math(state)
 }
 
-/// The position of the formula beside the caret.
+/// The position of the formula the caret sits right before or right after.
+///
+/// Being inside the same text block is not enough: a caret three characters
+/// into the text after a formula must not be read as that formula, or an
+/// insertion would replace the formula instead of inserting beside the caret.
 fn math_at(state: &EditorState, at: usize) -> Option<usize> {
     let resolved = state.doc().resolve(at).ok()?;
     let parent = resolved.parent();
     if !parent.is_textblock() {
         return None;
     }
-    let index = resolved.index(resolved.depth);
     let mut offset = resolved.start(resolved.depth);
     for candidate in 0..parent.child_count() {
         let child = parent.child(candidate);
-        if candidate == index && is_math_node(child) {
+        let size = child.node_size();
+        if is_math_node(child) && (at == offset || at == offset + size) {
             return Some(offset);
         }
-        if candidate + 1 == index && is_math_node(child) {
-            return Some(offset);
-        }
-        offset += child.node_size();
+        offset += size;
     }
     None
 }
