@@ -9,9 +9,18 @@
 //! leaves one star half filled; the same two layers are drawn here.
 //!
 //! Two things make the control more than a range input: pressing the star the
-//! value already sits on clears it (`IsClearEnabled`), and the stars under the
-//! pointer grow while their neighbours shrink toward the `0.5` floor of WinUI's
-//! scale expression, which is also why every star rests at half size.
+//! value already sits on clears it (`IsClearEnabled`), and a drag rates where
+//! it is released.
+//!
+//! The scale expression WinUI starts on every star (`ApplyScaleExpressionAnimation`)
+//! can grow the star under the pointer, and WinUI 2 does: its
+//! `OnPointerMovedOverBackgroundStackPanel` writes `starsScaleFocalPoint` on
+//! every move. On the WinUI 3 line nothing writes it after construction — the
+//! moved handler stores `m_mousePercentage` and nothing else, so the focal point
+//! stays at `c_noPointerOverMagicNumber` and the expression always clamps to its
+//! `max(.., 0.5)` floor. Every star therefore draws at half its 32 DIP box and
+//! hovering changes the fill and the state brush only; this port follows WinUI
+//! 3.
 
 use std::rc::Rc;
 
@@ -36,14 +45,13 @@ const ITEM_SIZE: f32 = FONT_SIZE / 2.0;
 const ITEM_MARGIN: f32 = (ITEM_SIZE - FONT_SIZE) / 2.0;
 /// `c_captionSpacing`: the gap after the last star's glyph box.
 const CAPTION_SPACING: f32 = 12.0;
-/// `c_noPointerOverMagicNumber`: no pointer, so every star sits at the floor.
-const NO_FOCAL: f32 = -100.0;
-/// `c_mouseOverScale` and `c_touchOverScale`: the scale under the pointer.
-const MOUSE_SCALE: f32 = 0.8;
-const TOUCH_SCALE: f32 = 1.0;
-/// The `max(.., 0.5)` floor of WinUI's scale expression, which is also the
-/// rest size: a star draws at half its 32 DIP box.
-const MIN_SCALE: f32 = 0.5;
+/// `c_noPointerOverMagicNumber`: the x the pointer properties hold when no
+/// pointer is over the band.
+const NO_POINTER: f32 = -100.0;
+/// The `max(.., 0.5)` floor of WinUI's scale expression, which is what the
+/// expression always evaluates to on the WinUI 3 line, so it is also the size
+/// every star draws at: half of its 32 DIP box (`ActualRatingFontSize`).
+const REST_SCALE: f32 = 0.5;
 /// `c_noValueSetSentinel`: `Value` when nothing is set. WinUI reports both `0`
 /// and `-1` as this, so "no stars" is never a rating of zero.
 const UNSET: f64 = -1.0;
@@ -286,11 +294,12 @@ fn star_left(index: usize, item_spacing: f32) -> f32 {
     star_center(index, item_spacing) - FONT_SIZE / 2.0
 }
 
-/// The scale expression WinUI starts on every star's `Scale.X` and `Scale.Y`:
-/// `max(-0.0005 * scalar * (centre - focal)^2 + scalar, 0.5)`.
-fn star_scale(center: f32, focal: f32, scalar: f32) -> f32 {
-    let distance = center - focal;
-    (-0.0005 * scalar * distance * distance + scalar).max(MIN_SCALE)
+/// `OnPointerReleasedBackgroundStackPanel`'s value for a release at `x`:
+/// `ceil(x / ActualRatingWidth * MaxRating)`. Unlike the hover preview it takes
+/// the raw x, with no first-item offset, so a release left of the band computes
+/// under zero and clears a clearable row. `SetRatingTo` clamps the result.
+fn release_value(x: f32, width: f32, max_rating: i32) -> f64 {
+    (f64::from(x / width.max(1.0)) * f64::from(max_rating)).ceil()
 }
 
 /// How far each star's foreground is left unclipped: whole stars fill, the next
@@ -342,32 +351,27 @@ const FALLBACK_STAR: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\
 <path fill=\"currentColor\" d=\"M16 3.5 19.7 11.2 28.2 12.3 22 18.4 23.5 26.8 16 22.7 8.5 26.8 10 18.4 3.8 12.3 12.3 11.2Z\"/></svg>";
 
 /// What every star of one row shares: the two glyphs, the state and value it
-/// draws, the pointer's scale and the template's spacing.
+/// draws, and the template's spacing.
 #[derive(Clone)]
 struct StarRow {
-    theme: FluentTheme,
+    palette: Palette,
     filled: ImageSrc,
     outline: ImageSrc,
     state: Signal<RatingState>,
     value: Signal<f64>,
-    focal: Signal<f32>,
-    scalar: Signal<f32>,
     item_spacing: Prop<f32>,
 }
 
 impl StarRow {
-    /// One star: the quiet `UnsetGlyph` underneath, the filled glyph over it
-    /// cut to the value, and both scaled together by the pointer's distance.
+    /// One star: the quiet `UnsetGlyph` underneath and the filled glyph over it
+    /// cut to the value. Both draw at `REST_SCALE`, the floor WinUI's expression
+    /// sits on, which is what makes the 32 DIP box paint the 16 DIP of ink
+    /// `CalculateStarCenter` spaces.
     fn cell(&self, index: ReadSignal<usize>) -> View {
-        let palette = self.theme.palette;
-        let theme = self.theme;
+        let palette = self.palette;
         let spacing = self.item_spacing;
-        let (focal, scalar, value) = (self.focal, self.scalar, self.value);
+        let value = self.value;
         let (filled, outline) = (self.filled.clone(), self.outline.clone());
-        let scale = move || {
-            let centre = star_center(index.get(), spacing.get());
-            star_scale(centre, focal.get(), scalar.get())
-        };
         let clip = move || {
             let width = star_clip_width(index.get(), value.get(), FONT_SIZE);
             ClipInset::new().right(px(FONT_SIZE - width))
@@ -380,16 +384,7 @@ impl StarRow {
             .size(px(FONT_SIZE))
             .pointer_events(PointerEvents::None)
             .accessibility_elements_hidden(true)
-            .scale(scale)
-            .transition_transform()
-            .duration(move || {
-                if theme.reduced_motion() {
-                    0.0
-                } else {
-                    SCALE_MS
-                }
-            })
-            .ease_bezier(0.0, 0.0, 0.0, 1.0)
+            .scale(REST_SCALE)
             .child(svg(outline).size(px(FONT_SIZE)).text_color(palette.muted))
             .child(
                 view()
@@ -406,22 +401,18 @@ impl StarRow {
     }
 }
 
-/// How long a star takes to settle after the pointer moves, `ControlNormal`
-/// being the shortest step WinUI's composition animation reads as a slide.
-const SCALE_MS: f32 = 167.0;
-
-/// WinUI's three pointer fields: `m_isPointerOver`, `m_isPointerDown` and
-/// `starsScaleFocalPoint`, with the scalar the expression reads. Every way a
-/// pointer can end — the mouse leaving, a touch lifting, a cancel, a blur —
-/// goes through `PointerExitedImpl` and puts the pointer state back. A preview
-/// that kept `over` while `focal` fell to its `-100` floor would compute a
-/// negative fill and blank the stars.
+/// WinUI's pointer fields: `m_isPointerOver`, `m_isPointerDown` and the x the
+/// preview divides, plus the cancelled gesture that has no counterpart there
+/// because XAML's `PointerExited` already covers it. Every way a pointer can
+/// end — the mouse leaving, a touch lifting, a cancel, a blur — puts the
+/// pointer state back. A preview that kept `over` while the x fell to its
+/// `-100` floor would compute a negative fill and blank the stars.
 #[derive(Clone, Copy)]
 struct Hover {
     over: Signal<bool>,
     held: Signal<bool>,
-    focal: Signal<f32>,
-    scalar: Signal<f32>,
+    pointer: Signal<f32>,
+    cancelled: Signal<bool>,
 }
 
 impl Hover {
@@ -429,43 +420,40 @@ impl Hover {
         Self {
             over: signal(false),
             held: signal(false),
-            focal: signal(NO_FOCAL),
-            scalar: signal(MOUSE_SCALE),
+            pointer: signal(NO_POINTER),
+            cancelled: signal(false),
         }
     }
 
     /// `OnPointerEnteredBackgroundStackPanel` and `OnPointerMovedOver...`:
-    /// `inside` while the pointer is still on the star band. `touch` picks the
-    /// larger scale a finger gets.
-    fn track(&self, x: f32, touch: bool, width: f32) {
+    /// `inside` while the pointer is still on the star band.
+    fn track(&self, x: f32, width: f32) {
         let inside = x < width;
         self.over.set(inside);
         if inside {
-            self.focal.set(x);
-            self.scalar
-                .set(if touch { TOUCH_SCALE } else { MOUSE_SCALE });
+            self.pointer.set(x);
         } else if !self.held.get_untracked() {
-            self.focal.set(NO_FOCAL);
+            self.pointer.set(NO_POINTER);
         }
     }
 
     /// `OnPointerExited...` for the mouse: a press that still holds the band
-    /// keeps the focal point until it is released.
+    /// keeps the pointer position until it is released.
     fn leave(&self) {
         self.over.set(false);
         if !self.held.get_untracked() {
-            self.focal.set(NO_FOCAL);
+            self.pointer.set(NO_POINTER);
         }
     }
 
-    /// A touch lifted or was cancelled: there is no later `MouseLeave` to wait
-    /// for, so the press ends here and the preview with it. NSH reports
-    /// `TouchPhase::End` before the press event the release becomes, and the
-    /// press still commits the value from its own position.
+    /// A touch lifted or a gesture was cancelled: there is no later `MouseLeave`
+    /// to wait for, so the press ends here and the preview with it. NSH reports
+    /// `TouchPhase::End` before `onPressUp`, so the release still commits from
+    /// its own position.
     fn lift(&self) {
         self.held.set(false);
         self.over.set(false);
-        self.focal.set(NO_FOCAL);
+        self.pointer.set(NO_POINTER);
     }
 }
 
@@ -474,15 +462,15 @@ impl Hover {
 /// first item's offset is the template's `-8` margin. `None` when no pointer
 /// is over the band — the caller shows the value (or placeholder) instead.
 ///
-/// The two inputs must be cleared together: the focal point falls back to its
+/// The two inputs must be cleared together: the pointer x falls back to its
 /// `-100` floor whenever `over` is cleared, and `preview_value(true, -100.0,
 /// ..)` is negative, which would clip every star away. `Hover` keeps the pair
 /// in one type so no path can clear only one of them.
-fn preview_value(over: bool, focal: f32, width: f32, max: i32) -> Option<f64> {
+fn preview_value(over: bool, pointer: f32, width: f32, max: i32) -> Option<f64> {
     if !over {
         return None;
     }
-    let fraction = f64::from((focal - ITEM_MARGIN) / width.max(1.0));
+    let fraction = f64::from((pointer - ITEM_MARGIN) / width.max(1.0));
     // `OnPointerReleased` divides the raw x and takes `ceil`, so the band's
     // last pixels compute past `MaxRating`; every star is full either way, and
     // the state only asks whether the preview is at least one star.
@@ -520,14 +508,10 @@ fn shell(
     let commit_pointer: Rc<dyn Fn(f32)> = {
         let propose = Rc::clone(&propose);
         Rc::new(move |x: f32| {
-            let target =
-                if settings.is_read_only.get_untracked() || settings.disabled.get_untracked() {
-                    return;
-                } else {
-                    // `OnPointerReleasedBackgroundStackPanel` divides the raw x, with
-                    // no first-item offset, unlike the hover preview above it.
-                    f64::from(x / width().max(1.0)) * f64::from(max_rating())
-                };
+            if settings.is_read_only.get_untracked() || settings.disabled.get_untracked() {
+                return;
+            }
+            let target = release_value(x, width(), max_rating());
             let old = coerce_value(value.get_untracked(), max_rating());
             if let Some(next) = set_rating_to(
                 target.ceil(),
@@ -584,7 +568,7 @@ fn shell(
     // MaxRating)`, and an unset control falls back to its placeholder.
     let preview = move || {
         let pointing = hover.over.get() && !settings.is_read_only.get() && !settings.disabled.get();
-        match preview_value(pointing, hover.focal.get(), width(), max_rating()) {
+        match preview_value(pointing, hover.pointer.get(), width(), max_rating()) {
             Some(previewed) => previewed,
             None => shown(),
         }
@@ -615,11 +599,13 @@ fn shell(
     // `-100` — the far floor — the rest of the time. WinUI listens on the
     // background stack panel, which holds only the glyphs: the caption is a
     // sibling that cannot be hit, so hovering or clicking it rates nothing.
-    let track = move |x: f32, touch: bool| {
-        if settings.is_read_only.get_untracked() || settings.disabled.get_untracked() {
+    let editable =
+        move || !settings.is_read_only.get_untracked() && !settings.disabled.get_untracked();
+    let track = move |x: f32| {
+        if !editable() {
             return;
         }
-        hover.track(x, touch, width());
+        hover.track(x, width());
     };
 
     let indices = move || (0..max_rating().max(0) as usize).collect::<Vec<usize>>();
@@ -627,13 +613,11 @@ fn shell(
     let filled = glyph(IconStyle::Filled);
     let outline = glyph(IconStyle::Regular);
     let row = StarRow {
-        theme,
+        palette,
         filled,
         outline,
         state: drawn_state,
         value: drawn,
-        focal: hover.focal,
-        scalar: hover.scalar,
         item_spacing,
     };
     let stars = view()
@@ -644,38 +628,55 @@ fn shell(
         // WinUI binds every pointer handler to `RatingBackgroundStackPanel`,
         // which holds only the glyphs; the caption beside it cannot be hit. The
         // band is therefore where a press, a hover and the drag preview happen.
-        .on_mouse_enter(move |event: &MouseEvent| track(event.position.x.0, false))
-        .on_mouse_move(move |event: &MouseEvent| track(event.position.x.0, false))
+        .on_mouse_enter(move |event: &MouseEvent| track(event.position.x.0))
+        .on_mouse_move(move |event: &MouseEvent| track(event.position.x.0))
         .on_mouse_leave(move |_: &MouseEvent| hover.leave())
         .on_press_down(move |_: &PressEvent| {
-            if !settings.is_read_only.get_untracked() && !settings.disabled.get_untracked() {
+            if editable() {
                 hover.held.set(true);
             }
         })
-        .on_press_up(move |_: &PressEvent| hover.held.set(false))
-        .on_press(move |event: &PressEvent| {
-            // A keyboard or assistive-technology press reaches this handler as
-            // `PressEvent::default` — `clicks` 0 at position 0, 0. Only a press
-            // a pointer made on the band counts its clicks, and only such a
-            // press sets a rating. A touch clears the hover in `TouchPhase::End`
-            // just before NSH turns the release into this press, so the guard
-            // cannot depend on `over` still being set.
-            if event.clicks > 0 {
-                commit_pointer(event.position.x.0);
+        .on_press_up(move |event: &PressEvent| {
+            // WinUI captures the pointer on press and rates on release
+            // (`OnPointerReleasedBackgroundStackPanel`), so a drag rates where
+            // the button comes up: inside the band, or out of it — where a drag
+            // to the left computes under zero and clears the value. NSH ends a
+            // press with `onPressUp` wherever it is released, and only a release
+            // inside reaches `onPress`, so the one commit lives here.
+            if hover.cancelled.get_untracked() {
+                hover.cancelled.set(false);
+                return;
+            }
+            if !editable() {
+                return;
+            }
+            hover.held.set(false);
+            let x = event.position.x.0;
+            commit_pointer(x);
+            // A release outside the band ends the press where no `MouseLeave`
+            // follows; WinUI clears `m_isPointerOver` in `PointerExitedImpl`.
+            if x < 0.0 || x >= width() {
+                hover.lift();
             }
         })
         .on_touch(move |event: &TouchEvent| {
             let Some(point) = event.points.iter().find(|point| point.changed) else {
                 return;
             };
+            // NSH reports every pointer that grabbed a gesture through touch
+            // phases, the mouse included. The mouse is tracked by `on_mouse_*`
+            // and rates on release, so its phases would clear the preview a
+            // click should leave standing where the pointer still is.
+            if matches!(point.pointer_type, PointerType::Mouse) {
+                return;
+            }
             match event.phase {
-                TouchPhase::Start | TouchPhase::Move => {
-                    track(
-                        point.location.x.0,
-                        !matches!(point.pointer_type, PointerType::Mouse),
-                    );
-                }
-                TouchPhase::End | TouchPhase::Cancel => {
+                TouchPhase::Start | TouchPhase::Move => track(point.location.x.0),
+                TouchPhase::End => hover.lift(),
+                TouchPhase::Cancel => {
+                    // NSH ends a cancelled gesture with `onPressUp` too, which
+                    // must not rate: XAML's `PointerCancelled` only resets.
+                    hover.cancelled.set(true);
                     hover.lift();
                 }
             }
@@ -880,29 +881,47 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_expression_rests_at_half_and_peaks_under_the_pointer() {
-        // Without a pointer every star sits on the `max(.., 0.5)` floor.
+    fn every_star_draws_at_the_floor_of_a_focal_point_that_never_moves() {
+        // WinUI 3 starts the same expression WinUI 2 does, but nothing writes
+        // the `starsScaleFocalPoint` it reads: the moved handler only stores
+        // `m_mousePercentage`, and `PointerExitedImpl` puts the focal point
+        // back at `c_noPointerOverMagicNumber`. `-0.0005 * 0.8 * d^2 + 0.8`
+        // with `d` measured from `-100` never rises to the floor the rest of
+        // the control draws at, which is why a star keeps `REST_SCALE`.
         for index in 0..5 {
-            assert_near(
-                star_scale(star_center(index, 8.0), NO_FOCAL, MOUSE_SCALE),
-                0.5,
-                "rest",
+            let center = star_center(index, 8.0);
+            let distance = center - NO_POINTER;
+            let expression = -0.0005 * 0.8 * distance * distance + 0.8;
+            assert!(
+                expression < REST_SCALE,
+                "the expression lifts star {index} to {expression}"
             );
         }
-        // Under the pointer the star there draws at `c_mouseOverScale`...
-        assert_near(star_scale(56.0, 56.0, MOUSE_SCALE), 0.8, "pointer star");
-        assert_near(star_scale(56.0, 56.0, TOUCH_SCALE), 1.0, "touch star");
-        // ...and its neighbours shrink toward the floor.
-        let neighbour = star_scale(32.0, 56.0, MOUSE_SCALE);
-        assert!(neighbour < 0.8 && neighbour > 0.5, "neighbour {neighbour}");
-        // `-0.0005 * 0.8 * 24^2 + 0.8`.
-        assert_near(
-            star_scale(32.0, 56.0, MOUSE_SCALE),
-            0.5696,
-            "two pitch away",
+        // The constant is the expression's own `max(.., 0.5)` clamp, so the two
+        // cannot drift apart.
+        let farthest = -0.0005 * 0.8 * (0.0 - NO_POINTER).powi(2) + 0.8;
+        assert_near(REST_SCALE, farthest.max(0.5), "the floor of the expression");
+    }
+
+    #[test]
+    fn a_release_left_of_the_band_rates_under_zero() {
+        let width = rating_width(5, 8.0);
+        // `OnPointerReleased` divides the raw x: a drag 20 DIP out of the band
+        // computes `ceil(-0.89)`, which `SetRatingTo` clamps to no stars.
+        assert_near(release_value(-20.0, width, 5) as f32, -0.0, "outside");
+        assert_near(release_value(0.0, width, 5) as f32, 0.0, "the edge");
+        assert_near(release_value(1.0, width, 5) as f32, 1.0, "one DIP in");
+        // The hover preview rounds up inside the band, and so does a release.
+        assert_near(release_value(56.0, width, 5) as f32, 3.0, "the middle");
+        assert_near(release_value(width, width, 5) as f32, 5.0, "the last DIP");
+        // Past the right edge the fraction runs over `MaxRating` — the release
+        // has no `min` of its own, and `SetRatingTo` is what clamps it, so a
+        // drag that ends outside rates the maximum.
+        assert_near(release_value(width + 40.0, width, 5) as f32, 7.0, "past");
+        assert_eq!(
+            set_rating_to(release_value(152.0, width, 5), 3.0, 5, true, true),
+            Some(5.0)
         );
-        // Far enough away the expression clamps instead of going negative.
-        assert_near(star_scale(0.0, 56.0, TOUCH_SCALE), 0.5, "far neighbour");
     }
 
     #[test]
@@ -1025,53 +1044,47 @@ mod tests {
         let runtime = Runtime::default();
         let _entered = runtime.enter();
         let width = rating_width(5, 8.0);
-        // A finger on the third star scales it to `c_touchOverScale`...
+        // A finger on the third star previews that star...
         let hover = Hover::new();
-        hover.track(star_center(2, 8.0), true, width);
+        hover.track(star_center(2, 8.0), width);
         assert!(hover.over.get(), "the finger is over the band");
-        assert_near(
-            star_scale(star_center(2, 8.0), hover.focal.get(), hover.scalar.get()),
-            TOUCH_SCALE,
-            "the touched star",
-        );
+        assert_near(hover.pointer.get(), star_center(2, 8.0), "the touch");
         // ...and lifting it ends the preview. Keeping `over` there while the
-        // focal point fell back to its floor would compute a negative fill and
+        // pointer x fell back to its floor would compute a negative fill and
         // blank a value the release had just committed.
         hover.lift();
         assert!(!hover.over.get(), "a lifted touch still previews");
-        assert_near(hover.focal.get(), NO_FOCAL, "the focal point after a lift");
+        assert_near(hover.pointer.get(), NO_POINTER, "the x after a lift");
         assert!(!hover.held.get(), "the press ended");
-        assert_near(
-            star_scale(star_center(2, 8.0), hover.focal.get(), hover.scalar.get()),
-            MIN_SCALE,
-            "the star settles back to the floor",
-        );
 
-        // A mouse that leaves while it still holds the band keeps the focal
+        // A mouse that leaves while it still holds the band keeps the pointer
         // point: the press that ends the drag commits from its own position.
         let hover = Hover::new();
-        hover.track(star_center(2, 8.0), false, width);
+        hover.track(star_center(2, 8.0), width);
         hover.held.set(true);
         hover.leave();
         assert!(!hover.over.get(), "a pointer that left is off the band");
-        assert_near(hover.focal.get(), star_center(2, 8.0), "a held drag");
+        assert_near(hover.pointer.get(), star_center(2, 8.0), "a held drag");
+        // A cancelled gesture has nothing to rate, and the next press must rate.
+        hover.cancelled.set(true);
+        assert!(hover.cancelled.get(), "a cancel is remembered");
     }
 
     #[test]
     fn a_pointer_previews_whole_stars_and_nothing_at_the_floor() {
         let width = rating_width(5, 8.0);
         // No pointer over the band: the caller shows the value instead.
-        assert_eq!(preview_value(false, NO_FOCAL, width, 5), None);
+        assert_eq!(preview_value(false, NO_POINTER, width, 5), None);
         assert_eq!(preview_value(false, 56.0, width, 5), None);
         // Under the pointer: `ceil((x + 8) / 112 * 5)`. Centres and edges.
         assert_eq!(preview_value(true, 8.0, width, 5), Some(1.0));
         assert_eq!(preview_value(true, 56.0, width, 5), Some(3.0));
         assert_eq!(preview_value(true, 104.0, width, 5), Some(5.0));
         assert_eq!(preview_value(true, width, width, 5), Some(5.0));
-        // This is the blank row's arithmetic: `over` left set while the focal
-        // point fell back to its floor yields a negative fill. The fix is to
-        // clear `over` whenever the focal point is reset, so this branch is
+        // This is the blank row's arithmetic: `over` left set while the pointer
+        // x fell back to its floor yields a negative fill. The fix is to
+        // clear `over` whenever the pointer x is reset, so this branch is
         // never reached — `preview_value(false, ..)` is `None`.
-        assert_eq!(preview_value(true, NO_FOCAL, width, 5), Some(-4.0));
+        assert_eq!(preview_value(true, NO_POINTER, width, 5), Some(-4.0));
     }
 }

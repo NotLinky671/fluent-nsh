@@ -1,6 +1,6 @@
 # RatingControl
 
-对应 WinUI 的 `RatingControl`（`RatingControl.cpp` 与 `RatingControl_themeresources.xaml`）。外观按官方模板逐层复刻：每颗星是 32 DIP 的字形盒、星心间距由 `ActualRatingFontSize`（16 DIP）加 `ItemSpacing`（默认 8 DIP）决定、填充层被裁到值、指针下的星放大而邻星回落到 `0.5` 下限。填充与占位两个语义（`Value` / `PlaceholderValue`）、清除语义（`IsClearEnabled`）与只读、禁用两档守卫都保留。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/rating_control.rs`](../../src/controls/rating_control.rs)，回归在 [`scripts/windows/smoke_rating_control.py`](../../scripts/windows/smoke_rating_control.py)。
+对应 WinUI 3 的 `RatingControl`（`RatingControl.cpp` 与 `RatingControl_themeresources.xaml`）。外观按官方模板逐层复刻：每颗星是 32 DIP 的字形盒、星心间距由 `ActualRatingFontSize`（16 DIP）加 `ItemSpacing`（默认 8 DIP）决定、填充层被裁到值、每颗星恒定画在 `0.5` 缩放下限（WinUI 3 不会移动缩放表达式的焦点，悬停只改填充与配色，见[动画](#动画)与[已知偏差](#已知偏差)）。填充与占位两个语义（`Value` / `PlaceholderValue`）、清除语义（`IsClearEnabled`）与只读、禁用两档守卫都保留。外观取值依据见[WinUI 样式规范](../winui-style-guide.md)，逐项像素证据见[Windows 验证记录](../validation-windows.md)。源码在 [`src/controls/rating_control.rs`](../../src/controls/rating_control.rs)，回归在 [`scripts/windows/smoke_rating_control.py`](../../scripts/windows/smoke_rating_control.py)。
 
 ## 入口与参数
 
@@ -46,16 +46,15 @@ fluent_rating_control(
 | 行宽 | `MaxRating * 16 + (MaxRating - 1) * ItemSpacing` | `CalculateActualRatingWidth`。五星默认 112 DIP。 |
 | 行高 | 32 DIP | 模板 `Height="32"`。 |
 | 星形盒左边距 | `-8` DIP（首尾各外挂 8 DIP） | 模板两个 item 模板的 `Margin="-8,-8,0,0"`。 |
-| 静止缩放 | `0.5` | 缩放表达式 `max(…, 0.5)` 在没有指针时取到的值。 |
-| 指针下缩放 | 鼠标 `0.8`、触摸 `1.0` | `c_mouseOverScale` / `c_touchOverScale`。 |
-| 缩放表达式 | `max(-0.0005 * pointerScalar * (x - focal)² + pointerScalar, 0.5)` | `ApplyScaleExpressionAnimation`。 |
+| 星形缩放 | 恒定 `0.5` | 缩放表达式的 `max(…, 0.5)` 下限；WinUI 3 从不改写表达式读的 `starsScaleFocalPoint`，见[动画](#动画)。 |
+| 缩放表达式 | `max(-0.0005 * pointerScalar * (x - focal)² + pointerScalar, 0.5)` | `ApplyScaleExpressionAnimation`；`pointerScalar` 初值 `c_mouseOverScale`，`focal` 恒为 `c_noPointerOverMagicNumber`。 |
 | 缩放轴心 | 星心，即 `(16, 16)` 相对星盒 | 模板 `CenterPoint(16, 16, 0)`。 |
-| 缩放时长 | 167 ms，`cubic-bezier(0, 0, 0, 1)` | 表达式动画由合成器每帧求值；这里取 `ControlFastAnimationDuration` 与 `ControlFastOutSlowInKeySpline` 作为最接近的等价。 |
+| 缩放时长 | 无 | 不补间：表达式在 WinUI 3 上恒定取值，控件用常量 `REST_SCALE` 直接绘制。 |
 | 标题间距 | 12 DIP | `c_captionSpacing`。 |
 | 标题字号 | 14 DIP | 模板借用的 `CaptionTextBlockStyle`。 |
 | 焦点环 | 外描边 2 DIP，偏移 2 DIP，颜色 `ink`（高对比度用 `focus`） | 系统焦点视觉的本地等价实现。 |
 
-应用启用减少动效时，星形缩放直接落在目标姿态。
+减少动效设置对这个控件没有可去掉的动效：星形缩放恒定、填充裁剪本就是瞬时，见[动画](#动画)。
 
 ## 状态矩阵
 
@@ -75,27 +74,40 @@ fluent_rating_control(
 
 ## 动画
 
-指针进出星带时，每颗星的缩放同时补间：
+这个控件**没有缩放动效**，这是 WinUI 3 的实际行为，不是遗漏。
 
-- **触发**：指针移入、移出，或按下期间横向拖动。
-- **起态 → 终态**：指针下的星从 `0.5` 到 `0.8`（触摸 `1.0`），两跳以外的邻星留在 `0.5`。表达式是抛物线，距离星心越远越小，但不会低于 `0.5`。
-- **层与属性**：每颗星的 `Scale.X` / `Scale.Y` 共用同一个值，轴心是星心；填充层与轮廓层在同一个星盒里，一起缩放。
-- **时长与曲线**：167 ms，`cubic-bezier(0, 0, 0, 1)`。WinUI 的表达式动画由合成器逐帧求值、没有固定时长，这里取 `ControlFastAnimationDuration` 与 `ControlFastOutSlowInKeySpline` 作为最接近的等价。
-- **中断**：指针移出时立即反向补间；按下期间不重置焦点位置，因此拖动预览持续跟随；失焦与禁用直接落位；卸载时星盒随元素消失。
-- **减少动效**：补间时长取 `0`，直接落在目标姿态。
+上游 `ApplyScaleExpressionAnimation`（`RatingControl.cpp:371`）给每颗星的 `Scale.X` / `Scale.Y` 起同一个表达式动画：
 
-填充比例（`Clip`）不做补间：WinUI 的 `UpdateRatingItemsAppearance` 也是瞬时改裁剪矩形。
+```
+max(-0.0005 * pointerScalar * (starCenterX - starsScaleFocalPoint)² + pointerScalar, 0.5)
+```
+
+`starsScaleFocalPoint` 在构造时（`:114-115`）与 `PointerExitedImpl`（`:902`、`:1173`）都写成 `c_noPointerOverMagicNumber`（`-100`），而**指针移动的回调从不写它**：`OnPointerMovedOverBackgroundStackPanel`（`:842-857`）只算 `m_mousePercentage` 并调 `UpdateRatingItemsAppearance()`。焦点停在 `-100` 时，任何可达星心到焦点的距离都在 100 DIP 以上，抛物线项远小于 `0.5`，表达式恒等于下限——这正是每颗星只画 16 DIP（`ActualRatingFontSize = RenderingRatingFontSize / 2`）的原因。悬停因此只改两件事：填充到 `ceil(percentage * MaxRating)`，和 `CommonStates` 的填充画刷。
+
+- **触发 → 终态**：指针移入/移出只切填充与配色；星盒尺寸、轴心都不变，所以没有可补间的量。
+- **层与属性**：填充层与轮廓层同在一个 32 DIP 星盒内，两层一起保持在常量 `REST_SCALE = 0.5`。
+- **时长与曲线**：无。上一版按 `ControlFastAnimationDuration` 取 `167 ms` 并补间，属于自行发明的动效，已删除。
+- **中断**：因为无动效，没有中断、追赶或落位问题；快速划过时第一个可见帧就已经是终态。
+- **减少动效**：`--reduced-motion` 下画面与常规一致（探针在两种渲染下断言同样的像素），因为本来就没有动效可去。
+
+填充比例（`Clip`）同样不做补间：上游 `UpdateRatingItemsAppearance` 也是瞬时改裁剪矩形。
+
+`docs/winui-style-guide.md#动效核对方法` 的五步在本控件上的结论：触发与终态相同（只换填充），没有中间过程，没有中断与减少动效差异——都已在探针里逐帧断言。
 
 ## 指针与键盘
 
-- 星带上按下即把 `ceil(percentage * MaxRating)` 作为请求值，`percentage` 是相对整条星带的比例（不减首星偏移）。这使星带最右一像素也落在最后一颗星。
+- 星带上**释放**时把 `ceil(percentage * MaxRating)` 作为请求值（上游 `OnPointerReleasedBackgroundStackPanel`），`percentage` 是相对整条星带的比例（不减首星偏移）。这使星带最右一像素也落在最后一颗星。
+- 按下后拖动，值在释放处决定：从第三颗星拖到第五颗星释放得到 5。拖动中的预览跟随指针（`PointerMoved` 期间就更新 `m_mousePercentage`）。
+- 向左拖出星带再释放，`ceil` 得负数，`SetRatingTo` 钳到 0：可清除的行被清空，`IsClearEnabled=false` 的行停在一颗星。NSH 用 `onPressUp` 结束一次按下——不管在哪里释放、坐标是负的都会送到——等价于 XAML 的「按下捕获 + `PointerReleased`」，所以这里不需要单独申请指针捕获。
+- 一次操作只提交一次：`onPress`（只有在内侧释放才触发）不再提交，避免按下、释放各提交一次。
 - 指针悬停只做预览（`ceil` 到整星），不提交；移出后回到原值。
 - 按下值所在的星（且值不是满值，或按下的是满值的星）会清除；`IsClearEnabled=false` 时改为停在第一颗星。
 - 左右方向键一次一颗星；上下方向键与左右等价；`Home` 清空、`End` 填满。满值时再按右保持不动，不会绕回未评级。
 - 有小数时第一次按键先取整：右键向上取整后再加一，左键直接截断。
 - 指针处理器绑定在星带上而不是整行，所以点在标题上不会改值——与模板把处理器绑在 `RatingBackgroundStackPanel` 一致。
 - `is_read_only(true)` 时指针、方向键、`Home` / `End` 与辅助技术的增减动作都不改值，外观也不变（上游 `OnKeyDown` 与每个指针处理器都先查 `!IsReadOnly()`，`OnIsReadOnlyChanged` 是空实现）。`disabled` 另由平台禁用态拦住输入、焦点与点击。
-- 触摸抬起结束预览，按住拖动期间预览继续跟随；元素失焦时清掉悬停焦点并落位到停止值。
+- 触摸由 `on_touch` 驱动（`Start` / `Move` 更新预览，`End` 结束、`Cancel` 同时取消这次提交），鼠标由 `on_mouse_enter/move/leave` 驱动：NSH 把抓过手势的指针（包括鼠标）一并走触摸相位上报，若不区分，鼠标点击会在释放相位清掉位置仍在其上的悬停预览。
+- 元素失焦时清掉悬停焦点（`on_blur`）。
 
 ## 无障碍
 
@@ -111,19 +123,18 @@ fluent_rating_control(
 - 图标包里的 `star 32` 带内边距，这里把 `viewBox` 收到墨迹边界（`3.4512 2.7202 25.0976 25.6839`），使 32 DIP 盒里的墨迹正好是 16 DIP。
 - `RatingItemImageInfo`（`ItemInfo` 传图片）没有实现，只有字体/矢量路径。
 - `PointerOverPlaceholder` 与 `PointerOverUnselected` 在模板里是同一套配色；这里也只用一个状态表示。
-- 触摸的 `pointerScalar` 只能从触摸事件取到，鼠标路径恒为 `0.8`；手柄的 `PreviewKeyDown` 提交 / 取消（A / B）没有实现。
-- 缩放时长是等价近似：WinUI 的表达式动画没有时长，这里按 `ControlFastAnimationDuration` 取 167 ms。
+- **没有缩放动效，与 WinUI 2 不同**：WinUI 2 `dev` 分支的 `OnPointerMovedOverBackgroundStackPanel` 会写 `starsScaleFocalPoint`（并按 `c_touchOverScale` / `c_mouseOverScale` 切 `pointerScalar`），所以 WinUI 2 的星会在指针下放大。本库基准是 WinUI 3，按 WinUI 3 的行为恒定 `0.5`。若将来要跟随 WinUI 2，需要恢复焦点写入并补一个合成器动画，而不是加弹簧或猜测时长。
+- 无法在本机运行官方 WinUI 3 Gallery 做真实对照（没有可运行的 WinUI 3 应用），所以上述判断来自官方 main 分支源码（`RatingControl.cpp` 全文与线上原文逐行核对过）。这一点在[Windows 验证记录](../validation-windows.md)里同样标注为「未取得官方运行截图」。
+- 手柄的 `PreviewKeyDown` 提交 / 取消（A / B）没有实现。
 - 系统强调色的动态读取待实现，沿用 `#0067C0` 与 `#4CC2FF`。
 - 高对比度预览按 `Palette` 的静态映射取色，未读取系统 `Highlight` / `ButtonText` / `GrayText` 的实时值。
 - 当前布局只支持从左至右，未实现 RTL 镜像。
 
 ## 验证
 
-[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：四行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、指针预览与按下提交、再次按下值星清除、标题不响应点击、悬停时指针下的星最宽、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下直接落位。四张截图（浅色、深色、高对比度、减少动效）落在 `target/windows-rating-control/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
+[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：五行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、释放提交、拖动改值、向左拖出清除、`IsClearEnabled=false` 时拖出停在一颗星、每次操作只提交一次、再次按下值星清除、标题不响应点击、悬停不提交也不改变行尺寸、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下与常规渲染一致。四张整窗截图加每行的裁切（浅色、深色、高对比度、减少动效）落在 `target/windows-rating-control/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
 
-探针的所有输入都用 `PostMessageW` 投递，不移动真实指针。
-
-因为不移动真实指针，“悬停时指针下的星最宽”只能在真实指针恰好位于样张窗口上时断言：平台把 `WM_MOUSEMOVE` 当成用户的指针，首次投递后立刻武装 `TrackMouseEvent(TME_LEAVE)`，指针不在窗口上时系统随即补一个 `WM_MOUSELEAVE`，预览被清掉。探针用 `WindowFromPoint` 判断这个前提，不成立时打印跳过说明。预览算术由单元测试覆盖：`ceil` 到整星、越过右端钳到 `MaxRating`、星带下限 `-8` 处的空填充，以及悬停未清而焦点落到 `-100` 时会算出负填充、把整行星裁空的那个顺序。
+探针的所有输入都用 `PostMessageW` 投递，不移动真实指针。这决定了悬停能证到什么程度：平台用**真实指针**判断悬停，投递 `WM_MOUSEMOVE` 后马上武装 `TrackMouseEvent(TME_LEAVE)`，真实指针不在窗口上时系统立刻补 `WM_MOUSELEAVE`，预览被清掉；而探针若把窗口挪到静止指针下方，平台又会按真实指针重新推导位置、并不定期把悬停再擦一次。所以探针只断言悬停**不该**做的事——不提交值（`Value` 与 `Changes` 都不变）、不改变行与星带尺寸（UIA 尺寸与墨迹高度）、离开后不残留（像素回到静止值）——并把「悬停把第 `i+1` 颗星填满」的算术交给单元测试：`ceil(percentage * MaxRating)`、释放点越界、星带下限 `-8` 处的空填充，以及焦点落在 `-100` 时算出负填充、把整行星裁空的那个顺序。这些断言在悬停生效时才有意义，所以探针在拿不到悬停时打印说明而不是伪装通过。
 
 只读守卫另做过负向对照：去掉守卫后 `Home` / `End` 各发一次请求，读数从 `4.25 (0 requests)` 变成 `4.25 (2 requests)`；恢复后回到 `0 requests`。
 

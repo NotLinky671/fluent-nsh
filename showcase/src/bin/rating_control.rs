@@ -2,10 +2,12 @@
 //!
 //! WinUI Gallery's RatingControl page shows two examples: a rating the app
 //! sets and the user can change, and a read-only one that only displays an
-//! average. Both are here, plus the two states the page leaves out — an unrated
-//! row that draws its `PlaceholderValue`, and a disabled one. Each row writes
-//! its value out beside it so a probe can check the value without reading
-//! pixels.
+//! average. Both are here, plus the states the page leaves out — an unrated row
+//! that draws its `PlaceholderValue`, a disabled one, and one with
+//! `IsClearEnabled` off so a drag out of the band has a floor to stop at. Each
+//! row writes its value out beside it so a probe can check the value without
+//! reading pixels, and the rating counts the changes it asks its owner for so a
+//! press that rated twice would show.
 
 use fluent_nsh::{
     controls::{RatingControlSettings, fluent_rating_control},
@@ -46,6 +48,10 @@ fn RatingControlSpecimen() -> impl IntoElement {
             // The Gallery's first example: three stars, so the app owns the
             // value and the user moves it.
             let rating = signal(3.5_f64);
+            // Every change the app is asked for, so a press that rates on both
+            // the way down and the way up shows as two instead of one.
+            let changes = signal(0_u32);
+            let rated = signal(3.0_f64);
             // ...and the second: a read-only average the app sets to 4.25.
             let read_only = signal(4.25_f64);
             // A read-only row must never ask its owner to change it. The probe
@@ -65,9 +71,17 @@ fn RatingControlSpecimen() -> impl IntoElement {
                                 Prop::bind(|| Some(SharedString::from("Rating"))),
                                 rating,
                                 RatingControlSettings::new(),
-                                move |next| rating.set(next),
+                                move |next| {
+                                    rating.set(next);
+                                    changes.update(|count| *count += 1);
+                                },
                             ))
-                            .child(readout(palette, "Value", rating)),
+                            .child(readout(palette, "Value", rating))
+                            .child(
+                                text(move || format!("Changes: {}", changes.get()))
+                                    .text_size(px(14.0))
+                                    .text_color(palette.muted),
+                            ),
                     )
                     .child(
                         view()
@@ -124,6 +138,27 @@ fn RatingControlSpecimen() -> impl IntoElement {
                             ))
                             .child(
                                 text("Disabled, value 3")
+                                    .text_size(px(14.0))
+                                    .text_color(palette.muted),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(fluent_rating_control(
+                                Prop::bind(|| Some(SharedString::from("No clear"))),
+                                rated,
+                                RatingControlSettings::new().is_clear_enabled(false),
+                                move |next| {
+                                    rated.set(next);
+                                    changes.update(|count| *count += 1);
+                                },
+                            ))
+                            .child(readout(palette, "Locked", rated))
+                            .child(
+                                text("IsClearEnabled false")
                                     .text_size(px(14.0))
                                     .text_color(palette.muted),
                             ),
