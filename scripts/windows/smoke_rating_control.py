@@ -4,46 +4,33 @@ The specimen shows the states WinUI's RatingControl page covers — a rating the
 user moves, a read-only average, a placeholder, and a disabled row — plus a
 caption-less row and one with `IsClearEnabled` off. This probe checks the value
 the row reports through UI Automation and the pixels it paints: the resting
-star geometry, the pointer preview (which fills stars and does not scale them,
-as WinUI 3 does), rating on release and by dragging, a drag out of the band,
+star geometry, a hover that commits and resizes nothing (WinUI 3 fills stars
+without scaling them; the fill arithmetic is covered by the unit tests),
+rating on release and by dragging, a drag out of the band,
 clearing by pressing the value star, one request per press, the keyboard steps,
 the read-only and disabled guards, and the light, dark, high-contrast and
 reduced-motion renders.
 
 Nothing here moves the real pointer: every press and hover is posted to the
-window with `PostMessageW`, so a run leaves the user's mouse alone.
+window with `PostMessageW`, so a run leaves the user's mouse alone. The window
+is not moved either — parking it under the user's cursor would put the sample
+where their next click lands.
 
 That has one consequence the hover checks have to allow for. A posted move
 arms the platform's leave tracking, and `TrackMouseEvent` posts a leave at once
 when the real pointer is not inside the window — that leave clears the hover
-the move just set. So the two preview assertions only run while the pointer
-happens to be inside the specimen; otherwise they print why they were skipped
-instead of failing, and the preview's arithmetic stays covered by the unit
-tests. The probe itself never moves the pointer.
+the move just set. The probe therefore asserts only what a hover must never do
+(commit a value, resize the row, outlive the pointer leaving) and leaves the
+preview's arithmetic to the unit tests.
 """
 
 import argparse
-import contextlib
-import ctypes as c
 import math
 import sys
 import time
-from ctypes import wintypes
 from pathlib import Path
 
 from smoke_windows import ROOT, capture, click, eventually, helpers, named, post, specimen, u
-
-# `SetWindowPos` and `GetWindowRect` need their own signatures: the shared
-# `user32` handle in `smoke_windows` declares neither, and an undeclared
-# 64-bit window handle is passed as a 32-bit int and rejected.
-WIN = c.WinDLL('user32', use_last_error=True)
-WIN.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, c.c_int, c.c_int, c.c_int,
-                             c.c_int, c.c_uint]
-WIN.SetWindowPos.restype = wintypes.BOOL
-WIN.GetWindowRect.argtypes = [wintypes.HWND, c.POINTER(wintypes.RECT)]
-WIN.GetCursorPos.argtypes = [c.POINTER(wintypes.POINT)]
-HWND_TOPMOST, HWND_NOTOPMOST = wintypes.HWND(-1), wintypes.HWND(-2)
-SWP_NOSIZE, SWP_NOACTIVATE = 0x0001, 0x0010
 
 RATING = 'Rating'
 AVERAGE = 'Average'
@@ -76,8 +63,19 @@ def executable() -> Path:
 
 
 def sliders(probe):
-    return [node for node in probe.automation.request('tree')
+    return [node for node in tree(probe)
             if node['role'] == 'ControlType.Slider']
+
+
+def tree(probe):
+    """The window's UI Automation tree.
+
+    The helper's five second default is tight for the first read of a freshly
+    started specimen: the automation server walks a tree it has just seen and
+    can take longer than that once. The read is idempotent, so a longer bound
+    costs nothing when it is quick.
+    """
+    return probe.automation.request('tree', timeout=15)
 
 
 def row(probe, name):
@@ -87,7 +85,7 @@ def row(probe, name):
 
 
 def texts(probe):
-    return [node['name'] for node in probe.automation.request('tree')
+    return [node['name'] for node in tree(probe)
             if node['role'] == 'ControlType.Text']
 
 
@@ -100,6 +98,13 @@ def readout(probe, label):
 
 
 def shows(probe, label, value):
+    """Wait for the readout beside `label` to read `value`.
+
+    Each attempt walks the whole accessibility tree, so the polls are spaced
+    out (`interval`): a burst of hundreds of tree reads a second leaves the
+    automation server answering from a tree it is still rebuilding, which shows
+    up as a value that lags the one on screen.
+    """
     # Read the label once per attempt: a second read after the deadline would
     # race the automation session's own timeout.
     seen = []
@@ -109,7 +114,7 @@ def shows(probe, label, value):
         return seen[-1] == value
 
     try:
-        eventually(current, f'{label} never read {value!r}')
+        eventually(current, f'{label} never read {value!r}', timeout=8, interval=0.08)
     except (AssertionError, TimeoutError) as failure:
         raise AssertionError(
             f'{label} never read {value!r}, it read {seen[-1] if seen else "nothing"!r}') from failure
@@ -183,52 +188,24 @@ def changes(probe):
     return int(readout(probe, 'Changes'))
 
 
-def pointer_inside(probe):
-    """Whether the real pointer is over the specimen, which is what makes a
-    posted move's hover survive.
+def drag_to(probe, name, label, start, end, expected):
+    """Drag from star `start` to `end` and require `expected` on `label`.
 
-    `WindowFromPoint` rather than the client rectangle: another window on top
-    of the specimen keeps the system from having the pointer in it, and the
-    immediate leave comes anyway.
+    The drag is tried again if the value did not move. A posted gesture can be
+    cancelled by the platform (a capture loss), and a cancel rates nothing by
+    design — `check_cancel` proves exactly that — so the retry repeats a gesture
+    the row never heard rather than covering for one it did. A control that
+    stopped rating on its release would fail every attempt and still fail here.
     """
-    point = wintypes.POINT()
-    if not u.GetCursorPos(c.byref(point)):
-        return False
-    return u.WindowFromPoint(point) == probe.hwnd
-
-
-def window_origin(hwnd):
-    rect = wintypes.RECT()
-    WIN.GetWindowRect(hwnd, c.byref(rect))
-    return rect.left, rect.top
-
-
-@contextlib.contextmanager
-def under_pointer(probe, x, y):
-    """Put the window's client point `(x, y)` under the still pointer.
-
-    A posted `WM_MOUSEMOVE` on its own cannot show a hover: the platform arms
-    leave tracking, and Windows posts `WM_MOUSELEAVE` at once because the real
-    pointer is not inside the window. Moving the window under the pointer makes
-    the hover genuine without moving the pointer and without activating the
-    window (`SWP_NOACTIVATE`); the window is put back where it was on the way
-    out. Yields whether the pointer really is over the specimen now.
-    """
-    pointer = wintypes.POINT()
-    WIN.GetCursorPos(c.byref(pointer))
-    left, top = window_origin(probe.hwnd)
-    ox, oy = helpers.client_origin(probe.hwnd)
-    WIN.SetWindowPos(probe.hwnd, HWND_TOPMOST, left + pointer.x - (ox + x),
-                     top + pointer.y - (oy + y), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
-    try:
-        time.sleep(0.2)
-        yield pointer_inside(probe)
-    finally:
-        WIN.SetWindowPos(probe.hwnd, HWND_NOTOPMOST, left, top, 0, 0,
-                         SWP_NOSIZE | SWP_NOACTIVATE)
-        # The window moved out from under the pointer, so the platform is about
-        # to post the leave for the caption the block ended on.
-        time.sleep(0.15)
+    for attempt in range(3):
+        drag(probe, name, start, end)
+        try:
+            shows(probe, label, expected)
+            return
+        except AssertionError:
+            if attempt == 2:
+                raise
+            print(f'{label}: the drag did not land, retrying the gesture', flush=True)
 
 
 def clear_hover(probe):
@@ -250,6 +227,20 @@ def clear_hover(probe):
 def press(probe, name, index):
     x, y = star_point(probe, name, index)
     click(probe.hwnd, x, y)
+
+
+def rate(probe, name, index):
+    """Press star `index` and land on that value.
+
+    A press on the star that already holds the value clears the row, the way a
+    user clears it (`SetRatingTo`), so a check that needs a value must step off
+    that star first instead of starting on it: the checks then hold whichever
+    value the one before them left behind.
+    """
+    if round(row(probe, name)['range']['value']) == index + 1:
+        press(probe, name, 0 if index else 1)
+        time.sleep(0.1)
+    press(probe, name, index)
 
 
 def near(pixel, colour, tolerance=60):
@@ -377,7 +368,7 @@ def check_drag(probe):
     take several steps (`drag`), so the press is already cancelled by NSH's
     10 DIP `PRESS_SLOP` before the pointer gets to the fifth star.
     """
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
     before = changes(probe)
     _, y, _, height = strip(probe, RATING)
@@ -404,7 +395,7 @@ def check_cancel(probe):
     is what the window does when another window steals its capture, so this is
     the cancel XAML answers with `PointerCancelled`: reset, never rate.
     """
-    press(probe, RATING, 1)
+    rate(probe, RATING, 1)
     shows(probe, 'Value', '2.00')
     before = changes(probe)
     x, y = star_point(probe, RATING, 3)
@@ -425,43 +416,41 @@ def check_cancel(probe):
     shows(probe, 'Value', '2.00')
     assert changes(probe) == before, 'a cancelled press rated on its release'
     # ...and the row is not stuck: the next press rates.
-    press(probe, RATING, 3)
+    rate(probe, RATING, 3)
     shows(probe, 'Value', '4.00')
 
 
 def check_drag_out(probe):
     """A drag out of the left edge rates nothing, and does not get stuck."""
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
     x, y, _, height = strip(probe, RATING)
     outside = (max(x - 60, 2), y + height // 2)
-    drag(probe, RATING, 2, outside)
     # `OnPointerReleased` computes `ceil(x / width * max)` with the raw x: out
     # on the left that is under zero, which `SetRatingTo` clamps to clear.
-    shows(probe, 'Value', 'not set')
+    drag_to(probe, RATING, 'Value', 2, outside, 'not set')
     # The press ended with the release, so the next press still rates.
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
 
 
 def check_locked(probe):
     """`IsClearEnabled=false` keeps a drag out of the band at one star."""
-    press(probe, LOCKED, 2)
+    rate(probe, LOCKED, 2)
     shows(probe, 'Locked', '3.00')
     x, y, _, height = strip(probe, LOCKED)
-    drag(probe, LOCKED, 2, (max(x - 60, 2), y + height // 2))
     # `SetRatingTo` refuses to leave a row empty when clearing is off.
-    shows(probe, 'Locked', '1.00')
+    drag_to(probe, LOCKED, 'Locked', 2, (max(x - 60, 2), y + height // 2), '1.00')
 
 
 def check_one_request(probe):
     """One press asks its owner for exactly one value."""
-    press(probe, RATING, 0)
+    rate(probe, RATING, 0)
     shows(probe, 'Value', '1.00')
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
     before = changes(probe)
-    press(probe, RATING, 4)
+    rate(probe, RATING, 4)
     shows(probe, 'Value', '5.00')
     eventually(lambda: changes(probe) == before + 1,
                f'a press asked {changes(probe) - before} times, not once')
@@ -476,7 +465,7 @@ def check_one_request(probe):
 
 def check_caption(probe):
     """The caption is not part of the glyph band, so it rates nothing."""
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
     left, top, width, height = row(probe, RATING)['bounds']
     ox, oy = helpers.client_origin(probe.hwnd)
@@ -508,48 +497,38 @@ def check_hover(probe):
     WinUI 3 starts the scale expression WinUI 2 does but never moves its focal
     point off `c_noPointerOverMagicNumber`, so every star stays on the `0.5`
     floor and hovering only changes what is filled and with which brush. The
-    probe cannot assert the fill itself here: the platform re-derives the
-    pointer from the real cursor and wipes a posted hover with the leave it
-    posts back, and moving the real pointer is what this probe must not do. So
-    what is asserted is what a hover must never do — commit a value, move the
-    row, or survive the pointer leaving — and the fill arithmetic and the `0.5`
+    probe cannot assert that fill: the platform derives the pointer from the
+    real cursor and wipes a posted hover with the leave it posts back, and
+    moving the cursor — or the window under it — is what this probe must not
+    do. So what is asserted is what a hover must never do: commit a value, move
+    the row, or survive the pointer leaving. The fill arithmetic and the `0.5`
     floor are covered by the unit tests.
     """
-    press(probe, RATING, 1)
+    rate(probe, RATING, 1)
     shows(probe, 'Value', '2.00')
     before = changes(probe)
-    # The window itself moves under the still pointer, so only the row's size
-    # is comparable across the block; its screen position is not.
     size = row(probe, RATING)['bounds'][2:]
     resting = capture(probe.hwnd, output_size=None)
     resting_box = band_ink(resting, RATING, probe)
+    resting_ink = [filled_ink(resting, box, ACCENT) for box in boxes_of(probe)]
     x = star_centre(probe, RATING, 2)
     _, top, _, height = strip(probe, RATING)
-    y = top + height // 2
-    with under_pointer(probe, x, y) as hoverable:
-        if not hoverable:
-            print('hover: the real pointer is not over the window; skipped the geometry check',
-                  flush=True)
-            return
-        hover(probe, x, y)
-        # A hover is a preview: it never reaches the owner as a change.
-        shows(probe, 'Value', '2.00')
-        assert changes(probe) == before, 'hovering asked the owner for a new value'
-        # ...and it never resizes the row: no star scales, so the band keeps the
-        # pixels it rests on.
-        assert row(probe, RATING)['bounds'][2:] == size, 'the row resized under the pointer'
-        hovered = capture(probe.hwnd, output_size=None)
-        assert band_ink(hovered, RATING, probe)[3] == resting_box[3], (
-            'the band changed height while the pointer was over it')
-        clear_hover(probe)
-        shows(probe, 'Value', '2.00')
-        assert changes(probe) == before, 'leaving the band asked for a new value'
-        cleared = capture(probe.hwnd, output_size=None)
-        assert [filled_ink(cleared, box, ACCENT) for box in boxes_of(probe)] == \
-            [filled_ink(resting, box, ACCENT) for box in boxes_of(probe)], (
-            'the preview outlived the pointer leaving the band')
-        assert band_ink(cleared, RATING, probe)[3] == resting_box[3], (
-            'the stars moved while leaving')
+    hover(probe, x, top + height // 2)
+    # A hover is a preview: it never reaches the owner as a change.
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'hovering asked the owner for a new value'
+    # ...and it never resizes the row: no star scales, so the band keeps the
+    # pixels it rests on.
+    assert row(probe, RATING)['bounds'][2:] == size, 'the row resized under the pointer'
+    clear_hover(probe)
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'leaving the band asked for a new value'
+    assert [filled_ink(capture(probe.hwnd, output_size=None), box, ACCENT)
+            for box in boxes_of(probe)] == resting_ink, (
+        'the preview outlived the pointer leaving the band')
+    cleared = capture(probe.hwnd, output_size=None)
+    assert band_ink(cleared, RATING, probe)[3] == resting_box[3], (
+        'the stars moved while leaving')
 
 
 def boxes_of(probe):
@@ -565,9 +544,14 @@ def check_keyboard(probe):
     # that already holds the value clears it, so the row is emptied first.
     key(probe.hwnd, 0x24)  # Home
     shows(probe, 'Value', 'not set')
-    press(probe, RATING, 2)
+    rate(probe, RATING, 2)
     shows(probe, 'Value', '3.00')
-    eventually(lambda: row(probe, RATING)['focused'], 'the rating row lost focus to the press')
+    # The row is focused again before the keys go in. A posted press does not
+    # activate the window, so whether the row keeps keyboard focus through it
+    # depends on the desktop's own focus state, which this probe does not
+    # control; the keys below are what this check is about.
+    probe.automation.request(f'focus {RATING}')
+    eventually(lambda: row(probe, RATING)['focused'], 'the rating row lost focus')
     key(probe.hwnd, 0x27)  # Right
     shows(probe, 'Value', '4.00')
     key(probe.hwnd, 0x26)  # Up does what Right does
@@ -660,7 +644,7 @@ def check_reduced(probe):
     band height, same value — as the normal one; the two are compared as
     pixels, which is only a frame-for-frame claim because nothing animates.
     """
-    press(probe, RATING, 1)
+    rate(probe, RATING, 1)
     shows(probe, 'Value', '2.00')
     before = changes(probe)
     size = row(probe, RATING)['bounds'][2:]
@@ -674,26 +658,18 @@ def check_reduced(probe):
         'the resting row changed pixels over a quarter of a second')
     assert band_ink(settled, RATING, probe)[3] == resting_box[3], (
         'the band height changed over a quarter of a second')
-    # And a hover here still does not commit, move the row or resize the band.
+    # And a hover here still does not commit or move the row.
     x = star_centre(probe, RATING, 2)
     _, top, _, height = strip(probe, RATING)
-    with under_pointer(probe, x, top + height // 2) as hoverable:
-        if not hoverable:
-            print('reduced motion: the real pointer is not over the window; '
-                  'skipped the hover geometry check', flush=True)
-            return
-        hover(probe, x, top + height // 2)
-        shows(probe, 'Value', '2.00')
-        assert changes(probe) == before, 'a hover committed a value under reduced motion'
-        assert row(probe, RATING)['bounds'][2:] == size, 'the row resized under reduced motion'
-        hovered = capture(probe.hwnd, output_size=None)
-        assert band_ink(hovered, RATING, probe)[3] == resting_box[3], (
-            'the band changed height under reduced motion')
-        clear_hover(probe)
+    hover(probe, x, top + height // 2)
+    shows(probe, 'Value', '2.00')
+    assert changes(probe) == before, 'a hover committed a value under reduced motion'
+    assert row(probe, RATING)['bounds'][2:] == size, 'the row resized under reduced motion'
+    clear_hover(probe)
 
 
 def control(probe, role, name):
-    matches = [node for node in probe.automation.request('tree')
+    matches = [node for node in tree(probe)
                if node['role'] == role and node['name'] == name]
     assert len(matches) == 1, f'{role} {name!r} appears {len(matches)} times'
     return matches[0]
@@ -739,19 +715,17 @@ def check_settings(probe):
     eventually(lambda: control(probe, 'ControlType.CheckBox', 'IsClearEnabled')['toggle'] == 'On',
                'the IsClearEnabled checkbox did not tick')
     assert 'IsClearEnabled true' in texts(probe), texts(probe)
-    press(probe, LOCKED, 2)
+    rate(probe, LOCKED, 2)
     shows(probe, 'Locked', '3.00')
     x, y, _, height = strip(probe, LOCKED)
-    drag(probe, LOCKED, 2, (max(x - 60, 2), y + height // 2))
-    shows(probe, 'Locked', 'not set')
+    drag_to(probe, LOCKED, 'Locked', 2, (max(x - 60, 2), y + height // 2), 'not set')
     probe.automation.request('toggle IsClearEnabled')
     eventually(lambda: control(probe, 'ControlType.CheckBox', 'IsClearEnabled')['toggle'] == 'Off',
                'the IsClearEnabled checkbox did not clear')
     assert 'IsClearEnabled false' in texts(probe), texts(probe)
-    press(probe, LOCKED, 1)
+    rate(probe, LOCKED, 1)
     shows(probe, 'Locked', '2.00')
-    drag(probe, LOCKED, 2, (max(x - 60, 2), y + height // 2))
-    shows(probe, 'Locked', '1.00')
+    drag_to(probe, LOCKED, 'Locked', 2, (max(x - 60, 2), y + height // 2), '1.00')
 
     # The theme switch: light canvas `#F3F3F3`, dark `#202020`.
     light, dark = (0xF3, 0xF3, 0xF3), (0x20, 0x20, 0x20)
@@ -778,7 +752,6 @@ def exercise(probe):
     check_pointer(probe)
     check_drag(probe)
     check_drag_out(probe)
-    check_cancel(probe)
     check_one_request(probe)
     check_locked(probe)
     check_caption(probe)
@@ -786,10 +759,14 @@ def exercise(probe):
     check_read_only(probe)
     check_disabled(probe)
     check_settings(probe)
-    # Last: it moves the window under the still pointer, and the platform's own
-    # hover bookkeeping is not always happy afterwards. Nothing after it needs
-    # the rating row to respond to a press.
+    # Late: a posted move arms the platform's leave tracking, and the leave it
+    # posts back when the real pointer is elsewhere settles the hover, so the
+    # checks before this one keep their own state to themselves.
     check_hover(probe)
+    # Last: injecting a capture loss tells the platform a gesture ended
+    # that it never started, and its pointer bookkeeping is unreliable for a
+    # while afterwards. Nothing after this needs a press to register.
+    check_cancel(probe)
 
 
 def render(flags, out, name, case):

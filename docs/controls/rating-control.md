@@ -92,7 +92,7 @@ max(-0.0005 * pointerScalar * (starCenterX - starsScaleFocalPoint)² + pointerSc
 
 填充比例（`Clip`）同样不做补间：上游 `UpdateRatingItemsAppearance` 也是瞬时改裁剪矩形。
 
-`docs/winui-style-guide.md#动效核对方法` 的五步在本控件上的结论：触发与终态相同（只换填充），没有中间过程，没有中断与减少动效差异——都已在探针里逐帧断言。
+`docs/winui-style-guide.md#动效核对方法` 的五步在本控件上的结论：触发与终态相同（只换填充），没有中间过程，没有中断与减少动效差异——探针断言静止帧与四分之一秒后的帧逐像素一致，四种渲染各一张，见[验证](#验证)。
 
 ## 指针与键盘
 
@@ -132,11 +132,11 @@ max(-0.0005 * pointerScalar * (starCenterX - starsScaleFocalPoint)² + pointerSc
 
 ## 验证
 
-[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：五行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、释放提交、拖动改值、**跨过 10 DIP `PRESS_SLOP` 的多点慢速拖动只在释放点提交一次**、**按住途中失去捕获（`WM_CAPTURECHANGED`）不提交且事后可继续评分**、向左拖出清除、`IsClearEnabled=false` 时拖出停在一颗星、每次操作只提交一次、再次按下值星清除、标题不响应点击、悬停不提交也不改变行尺寸、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下与常规渲染一致。运行前先 `cargo build -p fluent-nsh-showcase --bin rating_control`，探针只启动 `target/debug/rating_control.exe`，不会替你重建。
+[独立 RatingControl 探针](../../scripts/windows/smoke_rating_control.py)覆盖：五行样张的 UI Automation 树（`Slider` 角色、范围值、只读与禁用状态）、星带几何（行高 32 DIP、星心节距 24 DIP、带宽 112 DIP）、`3.5` 的三满一半、释放提交、拖动改值、**跨过 10 DIP `PRESS_SLOP` 的多点慢速拖动只在释放点提交一次**、**按住途中失去捕获（`WM_CAPTURECHANGED`）不提交且事后可继续评分**、向左拖出清除、`IsClearEnabled=false` 时拖出停在一颗星、每次操作只提交一次、再次按下值星清除、标题不响应点击、悬停不提交也不改变行尺寸、方向键与 `Home` / `End`、只读与禁用守卫、深色与高对比度配色、减少动效下与常规渲染一致。每项检查都自己把值按到位（`rate`）而不是沿用上一项留下的值，所以任意一项都能单独重跑。运行前先 `cargo build -p fluent-nsh-showcase --bin rating_control`，探针只启动 `target/debug/rating_control.exe`，不会替你重建。
 
 样张本身也是设置页：占位行的 `PlaceholderValue` 由一支 `0..5`、步长 `0.5` 的滑块驱动，`IsClearEnabled` 复选框推翻 / 恢复「拖出停在一颗星」的下限，页面顶部的 `Dark theme` 开关在浅色与深色之间切换。探针把这三点也当契约：`End` / `Home` 把滑块推到两端后占位行分别五格全填与全空，勾选复选框后同一次拖出从 `1.00` 变成 `not set`、取消勾选又回到 `1.00`，切换开关后页面底色从 `#F3F3F3` 变成 `#202020` 再变回来。四张整窗截图加每行的裁切（浅色、深色、高对比度、减少动效）落在 `target/windows-rating-control/`。环境和结果见[Windows 验证记录](../validation-windows.md)。
 
-探针的所有输入都用 `PostMessageW` 投递，不移动真实指针。这决定了悬停能证到什么程度：平台用**真实指针**判断悬停，投递 `WM_MOUSEMOVE` 后马上武装 `TrackMouseEvent(TME_LEAVE)`，真实指针不在窗口上时系统立刻补 `WM_MOUSELEAVE`，预览被清掉；而探针若把窗口挪到静止指针下方，平台又会按真实指针重新推导位置、并不定期把悬停再擦一次。所以探针只断言悬停**不该**做的事——不提交值（`Value` 与 `Changes` 都不变）、不改变行与星带尺寸（UIA 尺寸与墨迹高度）、离开后不残留（像素回到静止值）——并把「悬停把第 `i+1` 颗星填满」的算术交给单元测试：`ceil(percentage * MaxRating)`、释放点越界、星带下限 `-8` 处的空填充，以及焦点落在 `-100` 时算出负填充、把整行星裁空的那个顺序。这些断言在悬停生效时才有意义，所以探针在拿不到悬停时打印说明而不是伪装通过。
+探针的所有输入都用 `PostMessageW` 投递，不移动真实指针，也不搬动窗口。这决定了悬停能证到什么程度：平台用**真实指针**判断悬停，投递 `WM_MOUSEMOVE` 后马上武装 `TrackMouseEvent(TME_LEAVE)`，真实指针不在窗口上时系统立刻补 `WM_MOUSELEAVE`，预览被清掉。曾试过把窗口（`SetWindowPos` + `SWP_NOACTIVATE`）挪到静止指针下方换取真实悬停，确认能得到填满一颗星的画面，但这条路已**删除**：那样会让样张在整段断言期间停在用户光标下，用户的下一次点击就落进样张里（实测过一次悬停读到 `3.00` 的事故），而且平台仍会按真实指针重新推导、不定期把悬停再擦掉，8 次连跑里出现「第三颗星没填」。所以探针只断言悬停**不该**做的事——不提交值（`Value` 与 `Changes` 都不变）、不改变行尺寸（UIA 尺寸）、离开后不残留（像素回到静止值）——并把「悬停把第 `i+1` 颗星填满」的算术交给单元测试：`ceil(percentage * MaxRating)`、释放点越界、星带下限 `-8` 处的空填充，以及焦点落在 `-100` 时算出负填充、把整行星裁空的那个顺序。
 
 只读守卫另做过负向对照：去掉守卫后 `Home` / `End` 各发一次请求，读数从 `4.25 (0 requests)` 变成 `4.25 (2 requests)`；恢复后回到 `0 requests`。
 
