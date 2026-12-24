@@ -12,16 +12,17 @@
 
 use fluent_nsh::{
     controls::{
-        ButtonAppearance, MathAlignment, MathBlockSettings, RichEditBoxSettings, RichHyperlink,
-        RichParagraph, RichRun, RichText, RichTextBlockSettings, RichTextStyle, SliderSettings,
-        TextBoxSettings, TextWrapping, fluent_button, fluent_math_block, fluent_rich_edit_box,
-        fluent_rich_text_block, fluent_slider, fluent_text_box, fluent_toggle_switch,
-        rich_edit_delete_selection, rich_edit_insert_math, rich_edit_insert_math_block,
-        rich_edit_is_math_selected, rich_edit_plain_text, rich_edit_redo, rich_edit_replace_math,
-        rich_edit_restore_document_text, rich_edit_save_document_text, rich_edit_session_with_text,
+        ButtonAppearance, MathAlignment, MathBlockSettings, RichEditBoxSettings, RichEditSession,
+        RichHyperlink, RichParagraph, RichRun, RichText, RichTextBlockSettings, RichTextStyle,
+        SliderSettings, TextBoxSettings, TextWrapping, fluent_button, fluent_math_block,
+        fluent_rich_edit_box, fluent_rich_text_block, fluent_slider, fluent_text_box,
+        fluent_toggle_switch, rich_edit_delete_selection, rich_edit_insert_math,
+        rich_edit_insert_math_block, rich_edit_is_math_selected, rich_edit_plain_text,
+        rich_edit_redo, rich_edit_replace_math, rich_edit_restore_document_text,
+        rich_edit_save_document_text, rich_edit_session_with_text, rich_edit_set_selection,
         rich_edit_set_text, rich_edit_undo,
     },
-    math::{MathDisplayMode, MathExpression, math_size},
+    math::{MathDisplayMode, MathExpression, is_math_node, math_size},
     theme::{Appearance, FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
@@ -468,6 +469,26 @@ fn measured_probe(palette: Palette, size: Signal<f32>) -> impl IntoElement {
     .text_color(move || palette.muted)
 }
 
+/// Selects the first formula in `session`: a formula is edited whole, so the
+/// probe needs a selection over it before it can replace or delete one.
+fn select_first_formula(session: &RichEditSession) -> bool {
+    let state = session.state();
+    let doc = state.doc();
+    let mut found = None;
+    doc.nodes_between(0, doc.content().size(), &mut |node, offset, _, _| {
+        if found.is_none() && is_math_node(node) {
+            found = Some((offset, node.node_size()));
+            return false;
+        }
+        true
+    });
+    let Some((at, size)) = found else {
+        return false;
+    };
+    rich_edit_set_selection(session, at as u32, (at + size) as u32);
+    true
+}
+
 fn probe_page(palette: Palette) -> View {
     let block_size = signal(24.0_f32);
     let session = rich_edit_session_with_text("");
@@ -477,6 +498,7 @@ fn probe_page(palette: Palette) -> View {
     let (inline_editor, block_editor) = (session.clone(), session.clone());
     let (replace_editor, delete_editor) = (session.clone(), session.clone());
     let (undo_editor, redo_editor) = (session.clone(), session.clone());
+    let (select_editor, block_replace_editor) = (session.clone(), session.clone());
     let (save_editor, clear_editor, restore_editor) =
         (session.clone(), session.clone(), session.clone());
 
@@ -587,7 +609,21 @@ fn probe_page(palette: Palette) -> View {
                     calls.set(calls.get() + 1);
                 }))
                 .child(action("Probe size 32", move || block_size.set(32.0)))
-                .child(action("Probe size 16", move || block_size.set(16.0))),
+                .child(action("Probe size 16", move || block_size.set(16.0)))
+                .child(action("Probe select formula", move || {
+                    select_first_formula(&select_editor);
+                    calls.set(calls.get() + 1);
+                }))
+                .child(action("Probe replace block", move || {
+                    if rich_edit_is_math_selected(&block_replace_editor) {
+                        rich_edit_replace_math(
+                            &block_replace_editor,
+                            &MathExpression::new(r"\frac{u}{v}")
+                                .display_mode(MathDisplayMode::Block),
+                        );
+                    }
+                    calls.set(calls.get() + 1);
+                })),
         )
 }
 

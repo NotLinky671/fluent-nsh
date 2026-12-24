@@ -45,7 +45,7 @@ fluent_rich_edit_box(
 | `rich_edit_insert_math_block(&EditorSession, &MathExpression) -> bool` | 无论模式如何都插入为独立块级公式。 |
 | `rich_edit_selected_math(&EditorSession) -> Option<MathExpression>` | 当选区正好覆盖一个公式节点时返回它；插入点或普通文本返回 `None`。 |
 | `rich_edit_is_math_selected(&EditorSession) -> bool` | 选区是否正好覆盖一个公式。 |
-| `rich_edit_replace_math(&EditorSession, &MathExpression) -> bool` | 就地替换选中公式的源码，保留位置与前后文本；选中块级公式时替换后仍是节点选区。 |
+| `rich_edit_replace_math(&EditorSession, &MathExpression) -> bool` | 就地替换选中公式的源码，保留前后文本；行内与块级可互换。替换后按**新文档**中的实际位置重建选区：行内公式留下插入点，块级公式整枚选中。 |
 | `rich_edit_delete_selection(&EditorSession) -> bool` | 删除选区；覆盖公式时整枚删除。 |
 | `rich_edit_undo` / `rich_edit_redo(&EditorSession) -> bool` | 走 NSH 会话历史的撤销 / 重做，插入 / 替换 / 删除公式都是普通历史步骤。 |
 | `rich_edit_save_document(&EditorSession) -> Value` / `rich_edit_restore_document(&EditorSession, &Value) -> bool` | 保存 / 恢复文档、选区与插件状态的 JSON。公式从 `source` 属性恢复，不是像素。 |
@@ -101,6 +101,7 @@ fluent_rich_edit_box(
 - 插入公式是普通 transaction（`state.selection().replace_with`），所以是单步撤销、触发 `change` 监听、插入后光标落在公式之后。
 - 选中公式用 `NodeSelection`，也可用鼠标点中；`rich_edit_selected_math` 只在选区正好覆盖一整枚公式时返回它。
 - 选区覆盖公式时删除、替换都会移除整枚节点；跨文本 + 公式的选区一次性替换成新内容。
+- 替换可以跨类型：行内公式换成块级公式会拆分所在段落，块级换成行内则包进一个段落。两种转换都会移动节点，所以替换后的选区由 transaction 的 mapping 与**新文档**里的节点位置共同决定，不复用替换前的位置——否则会选到相邻段落或越界 panic。
 - 只读 / 禁用沿字段整体状态：`readonly` 与 `disabled` 下不能打字，也不能插入或删除公式。
 - 与选区反色插件共存：公式的内联 decoration 不会把公式 span 当成普通文本，公式仍按节点选中态绘制。
 
@@ -125,6 +126,6 @@ fluent_rich_edit_box(
 
 ## 验证
 
-- **17 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化、选区文字色的对比度选择 / decoration 范围 / 换色幂等，以及公式插入后整枚选中、选中公式替换与删除、块级公式独占一块并可撤销、含公式文档保存与恢复、坏源码仍留存在文档里、没有公式 schema 的会话拒绝插入、公式前后打字不破坏公式与选区反色插件。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
+- **21 项单元测试**：默认值、全属性构建器、空 / 纯文本会话、`set_text` 段落替换、选区与 mark 命令对共享会话的修改、受支持节点 / mark 与根样式映射、无效排版归一化、选区文字色的对比度选择 / decoration 范围 / 换色幂等，以及公式插入后整枚选中、选中公式替换与删除、行内→块级与块级→行内双向替换后的选区与撤销、块级公式独占一块并可撤销、含公式文档保存与恢复、坏源码仍留存在文档里、没有公式 schema 的会话拒绝插入、公式前后打字不破坏公式与选区反色插件。逐个 mark 的键盘与剪贴板行为由 NSH 提供，不由这些单测证明。
 - **原生非交互探针**：`python scripts/windows/smoke_rich_edit_box.py --exe target/debug/rich_edit_box.exe --out target/rich-edit-box-probe`，退出 0。它抓取四外观和画廊亮 / 暗，检查背景、主题 / 自定义选区色、自定义蓝色前景、UIA 文本与只读标志、几何和重绘；还检查选中字形为白 / 黑反色、高亮内没有残留正文墨色、亮边越过最后一列字形，并在画廊双击选中 `toolbar` 重跑同一组像素断言。详细数据见[最终 Windows 验证记录](../validation-windows.md#richeditbox)和 `target/rich-edit-box-notes/probe.log`。
-- **公式探针**：`python scripts/windows/smoke_math_block.py --exe target/debug/math_block.exe --out target/math-block-probe` 退出 0，其中编辑区一段依次验证插入行内公式、选中整枚、替换、删除、撤销、重做、保存、清空与恢复，并在亮 / 暗两套外观下重复。数据见[最终 Windows 验证记录](../validation-windows.md#mathblock)。
+- **公式探针**：`python scripts/windows/smoke_math_block.py --exe target/debug/math_block.exe --out target/math-block-probe` 退出 0，其中编辑区一段依次验证插入行内公式、选中整枚、替换、删除、撤销、重做、保存、清空与恢复，再选中行内公式替换成块级公式，确认不崩溃、新公式整枚选中、删除后其余文本完好；四种外观下都跑这段。数据见[最终 Windows 验证记录](../validation-windows.md#mathblock)。

@@ -542,9 +542,14 @@ pub fn rich_edit_is_math_selected(editor: &EditorSession) -> bool {
     rich_edit_selected_math(editor).is_some()
 }
 
-/// Replaces the source of the selected formula, keeping its place and the
-/// text around it. Returns whether a formula was selected and the transaction
-/// applied.
+/// Replaces the source of the selected formula, keeping the text around it.
+/// Returns whether a formula was selected and the transaction applied.
+///
+/// An inline formula leaves the caret after it. A display formula is a block
+/// of its own: turning an inline formula into one splits the paragraph it was
+/// in, and turning a block formula into an inline one wraps it in a paragraph.
+/// Both move the node, so the selection comes from the position the node has
+/// in the new document, never from the one it had before the edit.
 pub fn rich_edit_replace_math(editor: &EditorSession, expression: &MathExpression) -> bool {
     let state = editor.state();
     let selection = state.selection();
@@ -560,17 +565,43 @@ pub fn rich_edit_replace_math(editor: &EditorSession, expression: &MathExpressio
         return false;
     };
     let inline = node.is_inline();
+    let written = node.clone();
     let mut tr = state.tr();
     if tr.replace_range_with(from, to, node).is_err() {
         return false;
     }
+    let (start, end) = (tr.mapping.map(from, -1), tr.mapping.map(to, 1));
+    let Some(at) = formula_between(tr.doc(), start, end, &written) else {
+        return false;
+    };
     let next = if inline {
-        TextSelection::create(tr.doc(), to, None)
+        TextSelection::create(tr.doc(), at + 1, None)
     } else {
-        NodeSelection::create(tr.doc(), from)
+        NodeSelection::create(tr.doc(), at)
     };
     tr.set_selection(next);
+    tr.scroll_into_view();
     editor.dispatch(tr).is_ok()
+}
+
+/// The formula node carrying `written`'s markup that starts in `from..to`:
+/// the region a replacement changed, which is where the node it wrote now
+/// lives. A block replacement may split the paragraph, so the node is found
+/// by what was written rather than by the position it had before the edit.
+fn formula_between(doc: &Node, from: usize, to: usize, written: &Node) -> Option<usize> {
+    let end = to.min(doc.content().size());
+    if from > end {
+        return None;
+    }
+    let mut found = None;
+    doc.nodes_between(from, end, &mut |node, offset, _, _| {
+        if node.same_markup(written) {
+            found = Some(offset);
+            return false;
+        }
+        true
+    });
+    found
 }
 
 /// Undoes the last document change through the session's history,
@@ -1346,5 +1377,117 @@ mod tests {
         assert_eq!(letter_spacing_dips(100.0, 20.0), 2.0);
         assert_eq!(non_negative(-3.0, MIN_WIDTH), MIN_WIDTH);
         assert_eq!(non_negative(96.0, MIN_WIDTH), 96.0);
+    }
+
+    /// Inserts the inline formula `x` into `abc` and turns it into a display
+    /// formula: the paragraph splits, so the node moves.
+    fn split_abc_around_a_block_formula() -> EditorSession {
+        let session = rich_edit_session_with_text("abc");
+        rich_edit_set_selection(&session, 2, 2);
+        assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+        let at = first_math_position(&session).expect("a formula is in the flow");
+        select_math_at(&session, at);
+        assert!(rich_edit_replace_math(
+            &session,
+            &MathExpression::new("y").display_mode(MathDisplayMode::Block)
+        ));
+        session
+    }
+
+    #[test]
+    fn an_inline_formula_turned_into_a_block_formula_stays_selected() {
+        with_runtime(|| {
+            let session = split_abc_around_a_block_formula();
+            // `a`, the display formula between the halves, then `bc`.
+            assert_eq!(rich_edit_plain_text(&session), "a\n$$y$$\nbc");
+            let state = session.state();
+            assert_eq!(state.doc().child_count(), 3);
+            let from = state.selection().from();
+            let to = state.selection().to();
+            let node = state.doc().node_at(from).expect("a node starts there");
+            assert_eq!(node.ty().name(), MATH_BLOCK_TYPE);
+            assert_eq!(to, from + node.node_size());
+            assert_eq!(
+                rich_edit_selected_math(&session).map(|found| found.source().to_owned()),
+                Some(String::from("y"))
+            );
+        });
+    }
+
+    #[test]
+    fn a_block_formula_never_selects_the_paragraph_before_it() {
+        with_runtime(|| {
+            // The formula starts the paragraph, so the split leaves it at
+            // position 0 and the body paragraph right after it.
+            let session = rich_edit_session_with_text("abc");
+            rich_edit_set_selection(&session, 1, 1);
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            let at = first_math_position(&session).expect("a formula is in the flow");
+            select_math_at(&session, at);
+            assert!(rich_edit_replace_math(
+                &session,
+                &MathExpression::new("y").display_mode(MathDisplayMode::Block)
+            ));
+            assert_eq!(rich_edit_plain_text(&session), "$$y$$\nabc");
+            let state = session.state();
+            let from = state.selection().from();
+            let node = state.doc().node_at(from).expect("a node starts there");
+            assert_eq!(node.ty().name(), MATH_BLOCK_TYPE);
+            assert_eq!(from, 0);
+            // Deleting the selection removes the formula, not the body text.
+            let mut tr = session.state().tr();
+            tr.delete_selection();
+            assert!(session.dispatch(tr).is_ok());
+            assert_eq!(rich_edit_plain_text(&session), "abc");
+        });
+    }
+
+    #[test]
+    fn a_block_formula_turned_into_an_inline_one_leaves_the_caret_after_it() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("abc");
+            rich_edit_set_selection(&session, 4, 4);
+            assert!(rich_edit_insert_math(
+                &session,
+                &MathExpression::new("x").display_mode(MathDisplayMode::Block)
+            ));
+            assert_eq!(rich_edit_plain_text(&session).trim_end(), "abc\n$$x$$");
+            let at = first_math_position(&session).expect("a block formula is there");
+            select_math_at(&session, at);
+            assert!(rich_edit_replace_math(&session, &MathExpression::new("y")));
+            assert_eq!(rich_edit_plain_text(&session).trim_end(), "abc\n$y$");
+            let state = session.state();
+            assert!(state.selection().empty());
+            let at = first_math_position(&session).expect("the inline formula is there");
+            let node = state.doc().node_at(at).expect("a node starts there");
+            assert_eq!(node.ty().name(), MATH_INLINE_TYPE);
+            assert_eq!(state.selection().from(), at + 1);
+        });
+    }
+
+    #[test]
+    fn a_cross_type_replacement_is_one_undo_step() {
+        with_runtime(|| {
+            let session = rich_edit_session_with_text("abc");
+            rich_edit_set_selection(&session, 2, 2);
+            assert!(rich_edit_insert_math(&session, &MathExpression::new("x")));
+            // End the insertion's event, so the undo below reaches the
+            // replacement and nothing else.
+            let mut close = session.state().tr();
+            extensions::close_history(&mut close);
+            assert!(session.dispatch(close).is_ok());
+            let depth = extensions::undo_depth(&session.state());
+            let at = first_math_position(&session).expect("a formula is in the flow");
+            select_math_at(&session, at);
+            assert!(rich_edit_replace_math(
+                &session,
+                &MathExpression::new("y").display_mode(MathDisplayMode::Block)
+            ));
+            assert_eq!(extensions::undo_depth(&session.state()), depth + 1);
+            let undo = commands::command(|state, dispatch| extensions::undo(state, dispatch));
+            assert!(session.run(&undo));
+            assert_eq!(rich_edit_plain_text(&session), "a$x$bc");
+            assert_eq!(session.state().doc().child_count(), 1);
+        });
     }
 }

@@ -200,6 +200,24 @@ def check_editor(probe, out, appearance, selection_rgb, *, dark):
     restored = probe.capture(f"{appearance}-restored")
     print(f"{appearance}: insert, select, replace, delete, undo, redo, save and restore passed", flush=True)
 
+    # Turning an inline formula into a display one splits its paragraph: the
+    # formula must stay selected, its neighbours must survive and nothing may
+    # panic while the selection is rebuilt on the moved node.
+    press(probe, "Probe select formula")
+    eventually(lambda: "selected = true" in status(probe),
+               f"select formula did not select one: {status(probe)!r}")
+    press(probe, "Probe replace block")
+    eventually(lambda: "frac{u}{v}" in status(probe) and "$$" in status(probe),
+               f"the cross-type replacement wrote no display formula: {status(probe)!r}")
+    eventually(lambda: "selected = true" in status(probe),
+               f"the new display formula is not selected: {status(probe)!r}")
+    probe.capture(f"{appearance}-cross-replaced")
+    print(f"{appearance}: inline formula became a selected display formula", flush=True)
+    press(probe, "Probe delete")
+    eventually(lambda: "frac{u}{v}" not in status(probe) and "y^2" in status(probe),
+               f"deleting the display formula damaged the rest: {status(probe)!r}")
+    print(f"{appearance}: deleting the display formula kept the document text", flush=True)
+
 
 def check_gallery(exe, out, log, flags, label):
     with specimen(exe, flags, out, log) as probe:
