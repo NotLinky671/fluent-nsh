@@ -130,4 +130,4 @@ DTD、外部实体、`annotation-xml` 内的 HTML / 脚本、`<script>` 等一�
 
 `rich_edit_set_mathml` / `rich_edit_get_mathml`、`rich_edit_set_unicode_math` / `rich_edit_get_unicode_math`、`rich_edit_get_latex` 与 `rich_edit_insert_math_input` / `rich_edit_replace_math_input` / `rich_edit_math_in_syntax` 把上述转换接到会话上：它们先读入、检查能否排版，再在**一次 transaction** 里写入节点。MathML 或 UnicodeMath 原文不超过 `MAX_EXPRESSION_LEN` 时节点保存原文（`syntax` 分别为 `mathml` / `unicodemath`）；更长的 MathML 只保存它读出的规范 LaTeX，因为节点属性存原文的预算按 LaTeX 上限定。具体行为、错误原子性与自动构建时机见[数学编辑子系统](math-editing.md)与 [RichEditBox 规范](../controls/rich-edit-box.md)。
 
-未覆盖（Phase 3 及以外）：OMML、RTF 公式、Content MathML 语义、完整 UnicodeMath、MathML 的布局 / 对齐属性保真、可编辑 MathML 树与结构化光标。`MathBlock` 与 `RichInline::Math` 只消费 `MathExpression`，因此三种语法构造的表达式都可直接排版。
+未覆盖（此格式层之外）：OMML、RTF 公式、Content MathML 语义、完整 UnicodeMath、MathML 的布局 / 对齐属性保真与可编辑 MathML 树。`MathBlock` 与 `RichInline::Math` 只消费 `MathExpression`，因此三种语法构造的表达式都可直接排版；结构化光标由 `RichEditBox` 的 `MathNodeView` 提供（见[数学编辑子系统](math-editing.md)），不改变这些格式转换入口。

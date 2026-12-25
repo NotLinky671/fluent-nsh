@@ -285,11 +285,29 @@ fn array_rows(body: &[Vec<ParseNode>]) -> Result<Vec<Vec<MathNode>>, MathError> 
     for row in body {
         let mut cells = Vec::with_capacity(row.len());
         for cell in row {
-            cells.push(convert(cell)?);
+            let converted = convert(cell)?;
+            // The parser drops an empty trailing row; the writer keeps one
+            // alive with a zero-width kern in its last cell, which is not
+            // content and is read back as the empty cell it stands for.
+            cells.push(if is_matrix_padding(&converted) {
+                MathNode::Row(Vec::new())
+            } else {
+                converted
+            });
         }
         rows.push(cells);
     }
     Ok(rows)
+}
+
+fn is_matrix_padding(node: &MathNode) -> bool {
+    match node {
+        MathNode::Space(em) => *em == 0.0,
+        MathNode::Row(items) => {
+            items.len() == 1 && matches!(&items[0], MathNode::Space(em) if *em == 0.0)
+        }
+        _ => false,
+    }
 }
 
 fn classify_ord(text: String) -> MathNode {
@@ -842,11 +860,20 @@ fn write_matrix(rows: &[Vec<MathNode>], open: &str, close: &str, out: &mut Strin
         if index > 0 {
             out.push_str(r" \\ ");
         }
+        let trailing_empty =
+            index + 1 == rows.len() && cells.last().is_some_and(MathNode::is_empty_row);
         for (column, cell) in cells.iter().enumerate() {
             if column > 0 {
                 out.push_str(" & ");
             }
-            write_latex(cell, out);
+            if trailing_empty && column + 1 == cells.len() {
+                // An empty last row would be dropped when the source is read
+                // again; a zero-width kern keeps the row without adding
+                // content (see `is_matrix_padding`).
+                out.push_str(r"\kern0em");
+            } else {
+                write_latex(cell, out);
+            }
         }
     }
     out.push_str(r"\end{");
@@ -1044,6 +1071,23 @@ mod tests {
         ] {
             round_trip(source);
         }
+    }
+
+    #[test]
+    fn a_matrix_ending_in_an_empty_cell_keeps_its_last_row() {
+        use crate::math::ast::MathNode;
+        let mut matrix = ast_from_latex(r"\begin{pmatrix}a & b \\ c & d\end{pmatrix}").unwrap();
+        let MathNode::Matrix { rows, .. } = &mut matrix else {
+            panic!("expected a matrix")
+        };
+        rows[0].push(MathNode::Row(Vec::new()));
+        rows[1].push(MathNode::Row(Vec::new()));
+        let written = latex_from_ast(&matrix).unwrap();
+        assert_eq!(
+            ast_from_latex(&written).unwrap(),
+            matrix,
+            "written: {written}"
+        );
     }
 
     #[test]

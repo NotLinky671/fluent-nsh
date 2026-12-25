@@ -28,7 +28,8 @@ use nsh_base::rich_editor::{
         PluginKey, PluginSpec, TextSelection,
     },
     view::{
-        EditorSession, NodeView, NodeViewCx, NodeViews, PartStyles, RichEditorStyles, rich_editor,
+        EditorSession, NodeView, NodeViewCx, NodeViewEvent, NodeViews, PartStyles,
+        RichEditorStyles, rich_editor,
     },
 };
 use nsh_base::text_view::PartStyle;
@@ -40,14 +41,17 @@ use super::rich_edit_math::{
     RichEditMathMode, current_math, linear_source, math_mode_of, math_mode_plugin, math_span,
     require_math_mode, with_math_mode,
 };
+use super::rich_edit_math_edit::{
+    MathCommand, MathEditShared, ensure_math_edit, math_edit_shared, run_command,
+};
 use super::text_field::{
     FIELD_BORDER, FIELD_GROUP, FIELD_OUTER_RADIUS, FIELD_RADIUS, field_outline,
 };
 use crate::math::element as math_element;
 use crate::math::{
     MATH_BLOCK_TYPE, MATH_INLINE_TYPE, MAX_EXPRESSION_LEN, MathDisplayMode, MathError,
-    MathExpression, MathInputSyntax, ast_from_latex, expression_of, is_math_node, math_node,
-    math_schema, read_math_input, sanitized_size, write_math_input,
+    MathExpression, MathGeometry, MathInputSyntax, MathSelection, ast_from_latex, expression_of,
+    is_math_node, math_node, math_schema, read_math_input, sanitized_size, write_math_input,
 };
 use crate::theme::{FluentTheme, Palette};
 
@@ -408,19 +412,23 @@ pub fn rich_edit_is_mark_active(editor: &EditorSession, mark: &str) -> bool {
 ///
 /// It reads the source from the node's attributes, typesets it at the
 /// editor's font size and paints it in the text colour. A selected formula
-/// gets the selection colour and a readable ink, like selected text.
+/// gets the selection colour and a readable ink, like selected text — unless
+/// the caret is inside it: then the selection ink gives way to the caret and
+/// the selection the formula itself carries.
 struct MathNodeView {
     font_size: Prop<f32>,
     foreground: Option<Prop<AdaptiveColor>>,
     block: bool,
+    edit: Arc<MathEditShared>,
 }
 
 impl MathNodeView {
-    fn new(settings: RichEditBoxSettings, block: bool) -> Self {
+    fn new(settings: RichEditBoxSettings, block: bool, edit: Arc<MathEditShared>) -> Self {
         Self {
             font_size: settings.font_size,
             foreground: settings.foreground,
             block,
+            edit,
         }
     }
 }
@@ -431,35 +439,66 @@ impl NodeView for MathNodeView {
         let font_size = self.font_size;
         let foreground = self.foreground;
         let block = self.block;
+        let edit = self.edit.clone();
         let node = cx.node();
         let selected = cx.selected();
-        let selection = palette.focus;
+        let accent = palette.focus;
+        let caret_ink = palette.ink;
         let selected_ink = AdaptiveColor {
-            light: selection.light.readable_text(),
-            dark: selection.dark.readable_text(),
+            light: accent.light.readable_text(),
+            dark: accent.dark.readable_text(),
         };
+        edit.attach_session(&cx.session);
+        edit.set_size(sanitized_size(font_size.get_untracked()));
         dynamic(move || {
             let current = node.get();
             let expression = expression_of(&current).unwrap_or_default();
             let size = sanitized_size(font_size.get());
             let is_selected = selected.get();
-            let color = if is_selected {
+            // Where the caret stands in this formula, when it is in it. The
+            // wake signal read here is what repaints the caret after a move.
+            let _ = edit.wake_signal().get();
+            let editing = edit
+                .focus()
+                .filter(|focus| focus.node.ptr_eq(&current))
+                .map(|focus| focus.selection);
+            let active = editing.is_some();
+            let color = if is_selected && !active {
                 Some(selected_ink)
             } else {
                 foreground.map(|color| color.get())
             };
             // No padding: the box is the formula's own, so its middle stays
             // the math axis the node style aligns on.
-            let mut formula =
-                view()
-                    .flex_none()
-                    .child(math_element::formula(&expression, size, color));
-            if is_selected {
+            let mut formula = view().flex_none().relative().child(math_element::formula(
+                &expression,
+                size,
+                color,
+            ));
+            if is_selected && !active {
                 formula = formula
-                    .bg(selection)
+                    .bg(accent)
                     .rounded(px(2.0))
                     .outline(px(1.0))
-                    .outline_color(selection);
+                    .outline_color(accent);
+            }
+            if let Some(math_selection) = editing
+                && let Ok(geometry) = MathGeometry::of(&expression, size)
+            {
+                let geometry = Rc::new(geometry);
+                let shared = edit.clone();
+                // A dynamic of its own: a blink or a caret move repaints this
+                // layer only and never lays the formula out again.
+                formula = formula.child(dynamic(move || {
+                    let visible = shared.is_enabled()
+                        && shared.is_focused()
+                        && shared
+                            .blink_signal()
+                            .map(|blink| blink.get())
+                            .unwrap_or(true);
+
+                    caret_layer(&geometry, &math_selection, caret_ink, accent, visible)
+                }));
             }
             if block {
                 view()
@@ -475,6 +514,70 @@ impl NodeView for MathNodeView {
             }
         })
     }
+
+    /// A press on a formula is hit tested against its real layout. When the
+    /// formula is not selected yet, the point waits for the node selection
+    /// transaction the editor makes. When it already is, no transaction is
+    /// coming, so the caret is attached here and the press is handled:
+    /// otherwise a second press after undo, or on a selected formula, would
+    /// do nothing.
+    fn handle_event(&self, event: &NodeViewEvent) -> bool {
+        if let NodeViewEvent::Press { at, click } = event
+            && !click.read_only
+        {
+            return self.edit.note_press(at.x.0, at.y.0);
+        }
+        false
+    }
+}
+
+/// The selection and caret drawn over a formula while its structure is being
+/// edited, in the formula box's own points.
+fn caret_layer(
+    geometry: &MathGeometry,
+    selection: &MathSelection,
+    ink: AdaptiveColor,
+    accent: AdaptiveColor,
+    visible: bool,
+) -> AnyElement {
+    let mut layer = view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(px(geometry.width() as f32))
+        .h(px(geometry.height() as f32));
+    let collapsed = selection.anchor == selection.head;
+    if !collapsed {
+        for rect in geometry.selection_rects(&selection.anchor, &selection.head) {
+            layer = layer.child(
+                view()
+                    .absolute()
+                    .left(px(rect.x as f32))
+                    .top(px(rect.y as f32))
+                    .w(px((rect.width as f32).max(1.0)))
+                    .h(px(rect.height as f32))
+                    .bg(accent)
+                    .opacity(0.35)
+                    .into_element(),
+            );
+        }
+    }
+    if visible
+        && collapsed
+        && let Some(rect) = geometry.caret_rect(&selection.head)
+    {
+        layer = layer.child(
+            view()
+                .absolute()
+                .left(px(rect.x as f32))
+                .top(px(rect.y as f32))
+                .w(px((rect.width as f32).max(1.0)))
+                .h(px(rect.height as f32))
+                .bg(ink)
+                .into_element(),
+        );
+    }
+    layer.into_element()
 }
 
 /// Gives `editor` the formula node views when it has none, so a formula in
@@ -483,18 +586,25 @@ impl NodeView for MathNodeView {
 /// A session made by [`rich_edit_session`] already has them at the default
 /// size; the control passes its own settings. The first settings a session is
 /// given win, so two controls sharing one session draw at one font size.
-fn install_math_node_views(editor: &EditorSession, settings: RichEditBoxSettings) {
+fn install_math_node_views(
+    editor: &EditorSession,
+    settings: RichEditBoxSettings,
+    edit: Arc<MathEditShared>,
+) {
     let mut views = editor.node_views();
     let mut changed = false;
     if views.get(MATH_INLINE_TYPE).is_none() {
         views.insert(
             MATH_INLINE_TYPE,
-            Arc::new(MathNodeView::new(settings, false)),
+            Arc::new(MathNodeView::new(settings, false, edit.clone())),
         );
         changed = true;
     }
     if views.get(MATH_BLOCK_TYPE).is_none() {
-        views.insert(MATH_BLOCK_TYPE, Arc::new(MathNodeView::new(settings, true)));
+        views.insert(
+            MATH_BLOCK_TYPE,
+            Arc::new(MathNodeView::new(settings, true, edit)),
+        );
         changed = true;
     }
     if changed {
@@ -517,6 +627,7 @@ pub fn rich_edit_insert_math(editor: &EditorSession, expression: &MathExpression
     let mut tr = state.tr();
     state.selection().replace_with(&mut tr, node);
     tr.scroll_into_view();
+    nsh_base::rich_editor::extensions::close_history(&mut tr);
     editor.dispatch(tr).is_ok()
 }
 
@@ -671,7 +782,19 @@ pub fn rich_edit_set_unicode_math(editor: &EditorSession, source: &str) -> Resul
     Ok(set_current_math(editor, &expression))
 }
 
-/// The current formula as the LaTeX the document stores.
+/// The current formula's own input and syntax, exactly as stored in the document.
+///
+/// Unlike [`rich_edit_get_latex`], which answers the canonical TeX used for
+/// typesetting, this keeps the original spelling: `a/b` in UnicodeMath stays
+/// `a/b`, not `\frac{a}{b}`. It is the readout for a format control or a
+/// persistence check, and it works while the formula's inner caret is active.
+pub fn rich_edit_math_source(editor: &EditorSession) -> Option<(String, crate::math::MathSyntax)> {
+    let state = editor.state();
+    current_math(&state)
+        .map(|expression| (expression.source().to_owned(), expression.math_syntax()))
+}
+
+/// The current formula as the canonical LaTeX used for typesetting.
 ///
 /// An extension beside [`rich_edit_get_mathml`], for a conversion demo that
 /// wants all three spellings of the same formula; the answer is the empty
@@ -902,8 +1025,30 @@ pub fn fluent_rich_edit_box(
         let class = selection_ink(p, settings);
         ensure_selection_ink(&ink_editor, &class);
     });
-    // Formulas need a node view to be drawn; the settings fix its size.
-    install_math_node_views(&editor, settings);
+    // Formulas need a node view to be drawn; the settings fix its size. The
+    // session's structured-editing plugin keeps the caret inside a formula.
+    let math_edit = ensure_math_edit(&editor, settings);
+    install_math_node_views(&editor, settings, math_edit.clone());
+    // One blink for the formula caret at the editor's own caret cadence; the
+    // task ends with the component that started it.
+    let blink = signal(true);
+    drop(nsh_core::element::set_interval(
+        std::time::Duration::from_millis(530),
+        move || {
+            let on = blink.get_untracked();
+            let _ = blink.try_set(!on);
+        },
+    ));
+    math_edit.set_blink(blink);
+    // A read-only or disabled field keeps its formula but shows no caret.
+    let enabled_edit = math_edit.clone();
+    effect(move || {
+        enabled_edit.set_enabled(!settings.readonly.get() && !settings.disabled.get());
+    });
+    let focus_edit = math_edit.clone();
+    effect(move || {
+        focus_edit.set_focused(focused.get());
+    });
 
     let chrome = view()
         .absolute()
@@ -2172,6 +2317,481 @@ mod tests {
             assert!(rich_edit_set_unicode_math(&session, "1/").is_err());
             assert!(first_math_position(&session).is_none());
             assert_eq!(extensions::undo_depth(&session.state()), 0);
+        });
+    }
+}
+
+/// Runs one structured edit on the formula the caret is in: a character, a
+/// fraction, a root, scripts, an integral, a sum, a matrix, or leaving the
+/// structure. Returns whether the edit happened.
+pub fn rich_edit_math_command(editor: &EditorSession, command: MathCommand) -> bool {
+    run_command(editor, command)
+}
+
+/// Where the caret stands when it is inside a formula: the document position
+/// the formula node starts at, and the selection inside it. `None` when the
+/// caret is in the text around formulas.
+pub fn rich_edit_math_caret(editor: &EditorSession) -> Option<(usize, MathSelection)> {
+    super::rich_edit_math_edit::caret_of(&editor.state())
+}
+
+/// Whether the caret is being kept inside a formula.
+pub fn rich_edit_is_editing_math(editor: &EditorSession) -> bool {
+    super::rich_edit_math_edit::caret_of(&editor.state()).is_some()
+}
+
+/// Takes the caret out of the formula it is in, so the editor's ordinary
+/// text caret is back. The formula itself is left as it was.
+pub fn rich_edit_leave_math(editor: &EditorSession) {
+    super::rich_edit_math_edit::leave_formula(editor);
+}
+
+/// A signal that changes whenever the structured caret or selection inside a
+/// formula moves, so a host readout can follow typing, arrows and commands
+/// without re-reading the document on a timer.
+pub fn rich_edit_math_wake(editor: &EditorSession) -> Option<Signal<u64>> {
+    math_edit_shared(editor).map(|shared| shared.wake_signal())
+}
+
+#[cfg(test)]
+mod math_edit_tests {
+    use super::*;
+    use crate::math::{MathGeometry, MathPosition, MathStep, StructureKind};
+    use nsh_base::rich_editor::state::{KeyEvent, Transaction};
+
+    fn with_runtime<T>(f: impl FnOnce() -> T) -> T {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        f()
+    }
+
+    fn first_math(session: &EditorSession) -> usize {
+        let state = session.state();
+        let doc = state.doc();
+        let mut found = None;
+        doc.nodes_between(0, doc.content().size(), &mut |node, offset, _, _| {
+            if found.is_none() && is_math_node(node) {
+                found = Some(offset);
+                return false;
+            }
+            true
+        });
+        found.expect("the paragraph has a formula")
+    }
+
+    /// The document selection a press inside a formula makes: a node
+    /// selection over the formula.
+    fn select_node_at(session: &EditorSession, at: usize) {
+        let state = session.state();
+        let mut tr = state.tr();
+        tr.set_selection(NodeSelection::create(state.doc(), at));
+        session.dispatch(tr).expect("the node selection applies");
+    }
+
+    /// Sets up a session with one formula and the structured-editing plugin.
+    fn formula_session(source: &'static str) -> (EditorSession, Arc<MathEditShared>, usize) {
+        let session = rich_edit_session_with_text("");
+        let edit = ensure_math_edit(&session, RichEditBoxSettings::new());
+        edit.set_size(16.0);
+        assert!(rich_edit_insert_math(
+            &session,
+            &MathExpression::new(source)
+        ));
+        let at = first_math(&session);
+        select_node_at(&session, at);
+        (session, edit, at)
+    }
+
+    fn expression_at(session: &EditorSession, at: usize) -> MathExpression {
+        let state = session.state();
+        let node = state.doc().node_at(at).expect("a formula starts there");
+        expression_of(&node).expect("a math node")
+    }
+
+    /// A point inside the band of the caret stop at `position`.
+    fn point_of(session: &EditorSession, at: usize, position: &MathPosition) -> (f32, f32) {
+        let expression = expression_at(session, at);
+        let geometry = MathGeometry::of(&expression, 16.0).expect("the formula lays out");
+        let stop = geometry.caret(position).expect("a stop stands there");
+        let y = geometry.baseline() - (stop.top - stop.bottom) / 2.0;
+        (stop.x as f32 + 0.5, y as f32)
+    }
+
+    fn press_at(session: &EditorSession, edit: &Arc<MathEditShared>, at: usize, x: f32, y: f32) {
+        edit.note_press(x, y);
+        select_node_at(session, at);
+    }
+
+    fn press_key(session: &EditorSession, key: &str) -> bool {
+        press_key_with(session, key, false)
+    }
+
+    fn press_key_with(session: &EditorSession, key: &str, shift: bool) -> bool {
+        let state = session.state();
+        let mut event = KeyEvent::new(key);
+        event.shift = shift;
+        let mut transactions: Vec<Transaction> = Vec::new();
+        let handled = {
+            let mut dispatch = |tr: Transaction| transactions.push(tr);
+            state
+                .plugins()
+                .iter()
+                .any(|plugin| plugin.handle_key_down(&state, &event, &mut dispatch))
+        };
+        for tr in transactions {
+            session.dispatch(tr).expect("the key's transaction applies");
+        }
+        handled
+    }
+
+    fn type_text(session: &EditorSession, text: &str) {
+        for character in text.chars() {
+            let typed = character.to_string();
+            let state = session.state();
+            let selection = state.selection();
+            let (from, to) = (selection.from(), selection.to());
+            let mut transactions: Vec<Transaction> = Vec::new();
+            let handled = {
+                let mut dispatch = |tr: Transaction| transactions.push(tr);
+                state
+                    .plugins()
+                    .iter()
+                    .any(|plugin| plugin.handle_text_input(&state, from, to, &typed, &mut dispatch))
+            };
+            assert!(handled, "the structured editor takes the character");
+            for tr in transactions {
+                session.dispatch(tr).expect("the typed character applies");
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_in_the_numerator_puts_the_caret_there() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 0);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            let (pos, selection) =
+                rich_edit_math_caret(&session).expect("the caret is in the formula");
+            assert_eq!(pos, at);
+            assert_eq!(selection.head, position);
+            assert!(rich_edit_is_editing_math(&session));
+        });
+    }
+
+    #[test]
+    fn typing_in_the_numerator_edits_only_the_numerator() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 1);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            type_text(&session, "c");
+            let source = expression_at(&session, at).source().to_owned();
+            assert_eq!(source, "\\frac{ac}{b}");
+            let (_, selection) = rich_edit_math_caret(&session).expect("still in the formula");
+            assert_eq!(
+                selection.head,
+                MathPosition::new(vec![MathStep::Numerator], 2)
+            );
+        });
+    }
+
+    #[test]
+    fn an_edit_is_one_undo_step_and_undo_restores_the_formula() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 0);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            type_text(&session, "x");
+            assert_eq!(expression_at(&session, at).source(), "\\frac{xa}{b}");
+            assert!(rich_edit_undo(&session));
+            assert_eq!(expression_at(&session, at).source(), "\\frac{a}{b}");
+        });
+    }
+
+    #[test]
+    fn down_moves_from_the_numerator_to_the_denominator() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a+b}{c+d}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 1);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            assert!(press_key(&session, "ArrowDown"));
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(selection.head.steps(), &[MathStep::Denominator]);
+            assert!(press_key(&session, "ArrowUp"));
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(selection.head.steps(), &[MathStep::Numerator]);
+        });
+    }
+
+    #[test]
+    fn backspace_removes_the_character_before_the_caret() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 1);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            assert!(press_key(&session, "Backspace"));
+            assert_eq!(expression_at(&session, at).source(), "\\frac{}{b}");
+        });
+    }
+
+    #[test]
+    fn escape_leaves_the_formula_for_the_text_after_it() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x");
+            let position = MathPosition::start();
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            assert!(press_key(&session, "Escape"));
+            assert!(rich_edit_math_caret(&session).is_none());
+            assert_eq!(session.state().selection().from(), at + 1);
+        });
+    }
+
+    #[test]
+    fn escape_first_returns_to_the_formula_then_leaves_it() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let (x, y) = point_of(
+                &session,
+                at,
+                &MathPosition::new(vec![MathStep::Numerator], 1),
+            );
+            press_at(&session, &edit, at, x, y);
+            type_text(&session, "c");
+            assert!(press_key(&session, "Escape"));
+            let (_, selection) =
+                rich_edit_math_caret(&session).expect("still in the formula's own slot");
+            assert_eq!(selection.head, MathPosition::new(Vec::new(), 1));
+            assert!(press_key(&session, "Escape"));
+            assert!(rich_edit_math_caret(&session).is_none());
+            assert_eq!(session.state().selection().from(), at + 1);
+            assert_eq!(expression_at(&session, at).source(), "\\frac{ac}{b}");
+        });
+    }
+
+    #[test]
+    fn the_command_api_wraps_the_previous_item_in_a_superscript() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x");
+            let position = MathPosition::new(vec![], 1);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            assert!(rich_edit_math_command(
+                &session,
+                MathCommand::Structure(StructureKind::Superscript)
+            ));
+            assert_eq!(expression_at(&session, at).source(), "x^{}");
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(selection.head.steps(), &[MathStep::Superscript]);
+            type_text(&session, "2");
+            assert_eq!(expression_at(&session, at).source(), "x^{2}");
+        });
+    }
+
+    #[test]
+    fn a_matrix_command_lands_the_caret_in_its_first_cell() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x");
+            let position = MathPosition::new(vec![], 1);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            assert!(rich_edit_math_command(
+                &session,
+                MathCommand::Structure(StructureKind::Matrix {
+                    rows: 2,
+                    columns: 2
+                })
+            ));
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(
+                selection.head.steps(),
+                &[MathStep::Child(1), MathStep::Cell { row: 0, column: 0 }]
+            );
+            type_text(&session, "a");
+            assert!(press_key(&session, "Tab"));
+            type_text(&session, "b");
+            let source = expression_at(&session, at).source().to_owned();
+            assert!(source.contains("a") && source.contains("b"), "{source}");
+        });
+    }
+
+    fn press_ctrl(session: &EditorSession, key: &str) -> bool {
+        let state = session.state();
+        let mut event = KeyEvent::new(key);
+        event.mod_key = true;
+        event.ctrl = true;
+        let mut transactions: Vec<Transaction> = Vec::new();
+        let handled = {
+            let mut dispatch = |tr: Transaction| transactions.push(tr);
+            state
+                .plugins()
+                .iter()
+                .any(|plugin| plugin.handle_key_down(&state, &event, &mut dispatch))
+        };
+        for tr in transactions {
+            session.dispatch(tr).expect("the key's transaction applies");
+        }
+        handled
+    }
+
+    #[test]
+    fn copy_takes_the_selected_characters_and_cut_removes_them() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x+bc");
+            let (x, y) = point_of(&session, at, &MathPosition::new(vec![], 2));
+            press_at(&session, &edit, at, x, y);
+            assert!(press_key_with(&session, "ArrowRight", true));
+            assert!(press_key_with(&session, "ArrowRight", true));
+            assert!(press_ctrl(&session, "c"));
+            assert_eq!(
+                crate::controls::rich_edit_math_edit::test_clipboard_text().as_deref(),
+                Some("$bc$")
+            );
+            assert_eq!(expression_at(&session, at).source(), "x+bc");
+            assert!(press_ctrl(&session, "x"));
+            assert_eq!(expression_at(&session, at).source(), "x+");
+            assert_eq!(
+                crate::controls::rich_edit_math_edit::test_clipboard_text().as_deref(),
+                Some("$bc$")
+            );
+            assert!(rich_edit_undo(&session));
+            assert_eq!(expression_at(&session, at).source(), "x+bc");
+        });
+    }
+
+    #[test]
+    fn pasting_latex_inserts_a_structured_formula_at_the_caret() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x+y");
+            let (x, y) = point_of(&session, at, &MathPosition::new(vec![], 2));
+            press_at(&session, &edit, at, x, y);
+            assert!(session.paste_text("$\\frac{a}{b}$"));
+            let at = first_math(&session);
+            let source = expression_at(&session, at).source().to_owned();
+            assert!(source.contains("\\frac"), "{source}");
+            let (_, selection) =
+                rich_edit_math_caret(&session).expect("the caret is still in the formula");
+            assert_ne!(selection.head, MathPosition::new(vec![], 2));
+        });
+    }
+
+    #[test]
+    fn a_press_in_a_matrix_cell_places_a_caret_there() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}");
+            let position = MathPosition::new(vec![MathStep::Cell { row: 0, column: 0 }], 0);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            let (_, selection) =
+                rich_edit_math_caret(&session).expect("the matrix cell takes a caret");
+            assert_eq!(selection.head, position);
+            type_text(&session, "x");
+            assert!(expression_at(&session, at).source().contains('x'));
+        });
+    }
+
+    #[test]
+    fn typing_in_a_nested_numerator_changes_only_that_numerator() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a+\\frac{b}{c}}{d}");
+            let position = MathPosition::new(
+                vec![MathStep::Numerator, MathStep::Child(2), MathStep::Numerator],
+                0,
+            );
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(selection.head, position);
+            type_text(&session, "z");
+            assert_eq!(
+                expression_at(&session, at).source(),
+                "\\frac{a+\\frac{zb}{c}}{d}"
+            );
+        });
+    }
+
+    #[test]
+    fn releasing_a_formula_stores_its_unicode_math_and_undo_restores_latex() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let (x, y) = point_of(&session, at, &MathPosition::start());
+            press_at(&session, &edit, at, x, y);
+            let before = expression_at(&session, at);
+            assert!(rich_edit_math_command(
+                &session,
+                MathCommand::ReleaseStructure
+            ));
+            let after = expression_at(&session, at);
+            assert_eq!(after.math_syntax(), crate::math::MathSyntax::UnicodeMath);
+            assert_ne!(after.source(), before.source());
+            assert_eq!(after.source(), "a/b");
+            assert_eq!(after.plain_text(), "$a/b$");
+            assert!(rich_edit_undo(&session));
+            let restored = expression_at(&session, at);
+            assert_eq!(restored.math_syntax(), crate::math::MathSyntax::Latex);
+            assert_eq!(restored.source(), before.source());
+        });
+    }
+
+    #[test]
+    fn undo_and_redo_restore_the_caret_and_a_press_moves_it_on_a_selected_formula() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{a}{b}");
+            let position = MathPosition::new(vec![MathStep::Numerator], 0);
+            let (x, y) = point_of(&session, at, &position);
+            press_at(&session, &edit, at, x, y);
+            type_text(&session, "x");
+            assert_eq!(expression_at(&session, at).source(), "\\frac{xa}{b}");
+            assert!(rich_edit_undo(&session));
+            assert_eq!(expression_at(&session, at).source(), "\\frac{a}{b}");
+            let (_, selection) =
+                rich_edit_math_caret(&session).expect("undo keeps the caret in the formula");
+            assert_eq!(
+                selection.head,
+                MathPosition::new(vec![MathStep::Numerator], 1)
+            );
+            assert!(rich_edit_redo(&session));
+            assert_eq!(expression_at(&session, at).source(), "\\frac{xa}{b}");
+            let (_, selection) =
+                rich_edit_math_caret(&session).expect("redo keeps the caret in the formula");
+            assert_eq!(
+                selection.head,
+                MathPosition::new(vec![MathStep::Numerator], 1)
+            );
+            assert!(rich_edit_undo(&session));
+            // The restored formula is already a node selection. A second press
+            // makes no transaction in NSH, so the node view attaches the
+            // caret itself.
+            let target = MathPosition::new(vec![MathStep::Numerator], 1);
+            let (x, y) = point_of(&session, at, &target);
+            assert!(edit.note_press(x, y));
+            let (_, selection) = rich_edit_math_caret(&session)
+                .expect("a press on the selected formula attaches the caret");
+            assert_eq!(selection.head, target);
+            type_text(&session, "c");
+            assert_eq!(expression_at(&session, at).source(), "\\frac{ac}{b}");
+            let stored =
+                rich_edit_math_source(&session).expect("the source and syntax are readable");
+            assert_eq!(stored.0, "\\frac{ac}{b}");
+            assert_eq!(stored.1, crate::math::MathSyntax::Latex);
+        });
+    }
+
+    #[test]
+    fn leaving_the_formula_clears_the_structured_caret() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("x");
+            let (x, y) = point_of(&session, at, &MathPosition::start());
+            press_at(&session, &edit, at, x, y);
+            assert!(rich_edit_is_editing_math(&session));
+            rich_edit_leave_math(&session);
+            assert!(!rich_edit_is_editing_math(&session));
         });
     }
 }

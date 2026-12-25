@@ -28,6 +28,7 @@ use nsh_core::prelude::Painter;
 mod ast;
 mod cache;
 mod convert;
+mod editor;
 pub(crate) mod element;
 mod error;
 mod expression;
@@ -44,6 +45,18 @@ pub use self::cache::{
     MATH_CACHE_CAPACITY, clear_math_cache, math_layout_cache_len, math_paint_cache_len,
 };
 pub use self::convert::{MathInput, MathInputSyntax, read_math_input, write_math_input};
+pub use self::editor::{
+    DelimiterKind, ItemParent, MathCaretStop, MathGeometry, MathMove, MathNodeBounds, MathPosition,
+    MathRect, MathSelection, MathSlotGeometry, MathStep, Resolved, StructureKind, WrapKind,
+    caret_positions, child_at, classify_text, delete_backward, delete_forward, extend, extend_by,
+    extract_selection, formula_source, hit, hit_slot_at, home, horizontal, insert_structure,
+    insert_text, is_leaf, is_legal, item_units, leaf_text, leave, matrix_add_column,
+    matrix_add_row, matrix_delete_column, matrix_delete_row, nearest_hit, next_slot,
+    normalize_position, order_index, ordered_selection, parent_item, paste_ast, reading_order,
+    relinearize, resolve, script_base, slot_at, slot_items, slot_node, slot_units, split_at_unit,
+    step, step_target, steps_into, stop_in_slot, units_of, validate_positions, vertical,
+    wrap_previous,
+};
 pub use self::error::MathError;
 pub use self::expression::{MAX_EXPRESSION_LEN, MathDisplayMode, MathExpression, MathSyntax};
 pub use self::fonts::{math_font_loaded, math_fonts_loaded};
@@ -140,14 +153,4 @@ mod test_sources {
         "\\frac{1}{2}",
         "\\frac{a+b}{c+d}",
     ];
-    /// A fraction.
-    pub const BRACED: &str = "\\frac{a}{b}";
-    /// A fraction without its second argument.
-    pub const MISSING_ARGUMENT: &str = "\\frac{a}";
-    /// An unknown command.
-    pub const NOT_A_COMMAND: &str = "\\notacommand{x}";
-    /// An unclosed matrix environment.
-    pub const OPEN_MATRIX: &str = "\\begin{pmatrix} a";
-    /// The start of a radical, for nesting past the depth limit.
-    pub const SQRT_OPEN: &str = "\\sqrt{";
 }
