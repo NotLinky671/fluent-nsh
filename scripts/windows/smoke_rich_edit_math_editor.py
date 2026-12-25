@@ -5,6 +5,10 @@ desktop cursor or sends foreground input. Drives the `--probe` fixture with
 posted clicks, keys and text and reads the fixture status lines back. The
 geometry lines come from the layout tree the editor rendered, not from screen
 pixels; screenshots are kept as evidence under the output directory.
+
+The real-clipboard Ctrl+C / Ctrl+X regression runs only when the clipboard is
+already empty. A nonempty clipboard is skipped and left untouched, because its
+image, file, rich-text and private formats cannot all be reconstructed.
 """
 
 from __future__ import annotations
@@ -229,58 +233,127 @@ def chord(probe, name, *modifiers):
     time.sleep(0.18)
 
 
-def clipboard_set(text):
-    """Seed CF_UNICODETEXT without using a UI toolkit."""
-    user32 = c.windll.user32
-    kernel32 = c.windll.kernel32
-    kernel32.GlobalAlloc.argtypes = (w.UINT, c.c_size_t)
-    kernel32.GlobalAlloc.restype = c.c_void_p
-    kernel32.GlobalLock.argtypes = (c.c_void_p,)
-    kernel32.GlobalLock.restype = c.c_void_p
-    kernel32.GlobalUnlock.argtypes = (c.c_void_p,)
-    user32.SetClipboardData.argtypes = (w.UINT, c.c_void_p)
-    user32.SetClipboardData.restype = c.c_void_p
-    data = (text + '\0').encode('utf-16-le')
-    handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
-    assert handle, 'GlobalAlloc failed'
-    pointer = kernel32.GlobalLock(handle)
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+# Dedicated handles retain GetLastError for the enumeration checks.
+_CLIPBOARD_USER32 = c.WinDLL('user32', use_last_error=True)
+_CLIPBOARD_KERNEL32 = c.WinDLL('kernel32', use_last_error=True)
+_CLIPBOARD_USER32.OpenClipboard.argtypes = (w.HWND,)
+_CLIPBOARD_USER32.OpenClipboard.restype = w.BOOL
+_CLIPBOARD_USER32.CloseClipboard.argtypes = ()
+_CLIPBOARD_USER32.CloseClipboard.restype = w.BOOL
+_CLIPBOARD_USER32.EmptyClipboard.argtypes = ()
+_CLIPBOARD_USER32.EmptyClipboard.restype = w.BOOL
+_CLIPBOARD_USER32.EnumClipboardFormats.argtypes = (w.UINT,)
+_CLIPBOARD_USER32.EnumClipboardFormats.restype = w.UINT
+_CLIPBOARD_USER32.GetClipboardData.argtypes = (w.UINT,)
+_CLIPBOARD_USER32.GetClipboardData.restype = c.c_void_p
+_CLIPBOARD_USER32.SetClipboardData.argtypes = (w.UINT, c.c_void_p)
+_CLIPBOARD_USER32.SetClipboardData.restype = c.c_void_p
+_CLIPBOARD_USER32.GetClipboardSequenceNumber.argtypes = ()
+_CLIPBOARD_USER32.GetClipboardSequenceNumber.restype = w.DWORD
+_CLIPBOARD_KERNEL32.GlobalAlloc.argtypes = (w.UINT, c.c_size_t)
+_CLIPBOARD_KERNEL32.GlobalAlloc.restype = c.c_void_p
+_CLIPBOARD_KERNEL32.GlobalLock.argtypes = (c.c_void_p,)
+_CLIPBOARD_KERNEL32.GlobalLock.restype = c.c_void_p
+_CLIPBOARD_KERNEL32.GlobalUnlock.argtypes = (c.c_void_p,)
+_CLIPBOARD_KERNEL32.GlobalUnlock.restype = w.BOOL
+_CLIPBOARD_KERNEL32.GlobalSize.argtypes = (c.c_void_p,)
+_CLIPBOARD_KERNEL32.GlobalSize.restype = c.c_size_t
+_CLIPBOARD_KERNEL32.GlobalFree.argtypes = (c.c_void_p,)
+_CLIPBOARD_KERNEL32.GlobalFree.restype = c.c_void_p
+
+
+def _open_clipboard():
+    for _ in range(20):
+        if _CLIPBOARD_USER32.OpenClipboard(None):
+            return True
+        time.sleep(0.025)
+    return False
+
+
+def _clipboard_text_locked():
+    handle = _CLIPBOARD_USER32.GetClipboardData(CF_UNICODETEXT)
+    if not handle:
+        return None
+    pointer = _CLIPBOARD_KERNEL32.GlobalLock(handle)
     assert pointer, 'GlobalLock failed'
     try:
-        c.memmove(pointer, data, len(data))
+        raw = c.string_at(pointer, _CLIPBOARD_KERNEL32.GlobalSize(handle))
     finally:
-        kernel32.GlobalUnlock(handle)
-    assert user32.OpenClipboard(None), 'OpenClipboard failed'
-    try:
-        user32.EmptyClipboard()
-        assert user32.SetClipboardData(13, handle), 'SetClipboardData failed'  # CF_UNICODETEXT
-    finally:
-        user32.CloseClipboard()
+        _CLIPBOARD_KERNEL32.GlobalUnlock(handle)
+    return raw.decode('utf-16-le', errors='replace').split('\0', 1)[0]
 
 
 def clipboard_text():
-    user32 = c.windll.user32
-    kernel32 = c.windll.kernel32
-    user32.GetClipboardData.argtypes = (w.UINT,)
-    user32.GetClipboardData.restype = c.c_void_p
-    kernel32.GlobalLock.argtypes = (c.c_void_p,)
-    kernel32.GlobalLock.restype = c.c_void_p
-    kernel32.GlobalUnlock.argtypes = (c.c_void_p,)
-    kernel32.GlobalSize.argtypes = (c.c_void_p,)
-    kernel32.GlobalSize.restype = c.c_size_t
-    assert user32.OpenClipboard(None), 'OpenClipboard failed'
+    assert _open_clipboard(), 'OpenClipboard failed'
     try:
-        handle = user32.GetClipboardData(13)
-        if not handle:
-            return None
-        pointer = kernel32.GlobalLock(handle)
-        assert pointer, 'GlobalLock failed'
-        try:
-            raw = c.string_at(pointer, kernel32.GlobalSize(handle))
-        finally:
-            kernel32.GlobalUnlock(handle)
-        return raw.decode('utf-16-le', errors='replace').split('\0', 1)[0]
+        return _clipboard_text_locked()
     finally:
-        user32.CloseClipboard()
+        assert _CLIPBOARD_USER32.CloseClipboard(), 'CloseClipboard failed'
+
+
+def clipboard_sequence():
+    return int(_CLIPBOARD_USER32.GetClipboardSequenceNumber())
+
+
+def _set_clipboard_text_locked(text):
+    data = (text + '\0').encode('utf-16-le')
+    handle = _CLIPBOARD_KERNEL32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    assert handle, 'GlobalAlloc failed'
+    pointer = _CLIPBOARD_KERNEL32.GlobalLock(handle)
+    if not pointer:
+        _CLIPBOARD_KERNEL32.GlobalFree(handle)
+        raise AssertionError('GlobalLock failed')
+    try:
+        c.memmove(pointer, data, len(data))
+    finally:
+        _CLIPBOARD_KERNEL32.GlobalUnlock(handle)
+    if not _CLIPBOARD_USER32.SetClipboardData(CF_UNICODETEXT, handle):
+        error = c.get_last_error()
+        _CLIPBOARD_KERNEL32.GlobalFree(handle)
+        raise OSError(error, 'SetClipboardData failed')
+
+
+def clipboard_seed_if_empty(text):
+    """Seed text only when the clipboard already has no formats.
+
+    Enumeration and the first write run under the same OpenClipboard lock.
+    A nonempty clipboard is never cleared: image, file, rich-text and private
+    formats cannot all be reconstructed, so those cases must be skipped.
+    """
+    if not _open_clipboard():
+        return False, 'the clipboard is busy and could not be opened'
+    try:
+        c.set_last_error(0)
+        if _CLIPBOARD_USER32.EnumClipboardFormats(0):
+            return False, 'the clipboard is not empty'
+        error = c.get_last_error()
+        if error:
+            return False, f'could not enumerate clipboard formats (Win32 {error})'
+        assert _CLIPBOARD_USER32.EmptyClipboard(), 'EmptyClipboard failed on an empty clipboard'
+        _set_clipboard_text_locked(text)
+        return True, ''
+    finally:
+        assert _CLIPBOARD_USER32.CloseClipboard(), 'CloseClipboard failed'
+
+
+def restore_empty_if_owned(expected_text, expected_sequence):
+    """Clear the seeded clipboard only if no other writer has changed it."""
+    if not _open_clipboard():
+        print('warning: clipboard busy at cleanup; leaving its contents untouched', flush=True)
+        return False
+    try:
+        unchanged = (clipboard_sequence() == expected_sequence
+                     and _clipboard_text_locked() == expected_text)
+        if not unchanged:
+            print('warning: clipboard changed during the test; leaving the new contents untouched', flush=True)
+            return False
+        assert _CLIPBOARD_USER32.EmptyClipboard(), 'EmptyClipboard failed while restoring the original empty clipboard'
+        return True
+    finally:
+        assert _CLIPBOARD_USER32.CloseClipboard(), 'CloseClipboard failed'
 
 
 def type_text(probe, text):
@@ -415,11 +488,20 @@ def check_owned_keys(probe):
     print('ok: root-end Delete and Ctrl+Delete stay with the formula', flush=True)
 
     # Ctrl+C / Ctrl+X with no internal selection must neither copy nor cut the
-    # formula through the host node selection. Keep the sentinel unchanged.
-    previous_clipboard = clipboard_text()
+    # formula through the host node selection. Only enter this real-clipboard
+    # case when the original clipboard is empty. A nonempty clipboard is
+    # skipped without calling EmptyClipboard or SetClipboardData: Windows
+    # formats include image, file, rich text and private data that this probe
+    # cannot reconstruct faithfully.
     sentinel = 'rich-edit-math-editor-probe'
+    seeded, reason = clipboard_seed_if_empty(sentinel)
+    if not seeded:
+        print(f'skip: native collapsed Copy/Cut clipboard case ({reason}); original clipboard untouched', flush=True)
+        return
+    owned_text = sentinel
+    owned_sequence = clipboard_sequence()
+    assert owned_sequence, 'clipboard sequence number is unavailable'
     try:
-        clipboard_set(sentinel)
         g = load_fixture(probe, 'Probe fraction')
         original = r'\frac{a}{b}'
         # Offset 0's tiny numerator boundary is not a reliable pointer target;
@@ -433,11 +515,13 @@ def check_owned_keys(probe):
         assert latex(probe) == original, 'Ctrl+C with a collapsed caret changed the formula'
         assert stored_input(probe) == before, 'Ctrl+C with a collapsed caret changed stored input'
         assert clipboard_text() == sentinel, 'Ctrl+C with a collapsed caret replaced the clipboard'
+        assert clipboard_sequence() == owned_sequence, 'Ctrl+C with a collapsed caret touched the clipboard'
         chord(probe, 'x', 'ctrl')
         time.sleep(0.25)
         assert latex(probe) == original, 'Ctrl+X with a collapsed caret cut the whole formula'
         assert stored_input(probe) == before, 'Ctrl+X with a collapsed caret changed stored input'
         assert clipboard_text() == sentinel, 'Ctrl+X with a collapsed caret replaced the clipboard'
+        assert clipboard_sequence() == owned_sequence, 'Ctrl+X with a collapsed caret touched the clipboard'
         c = caret(probe)
         assert c and c['editing'] and c['collapsed'] and c['head'] == '[Numerator]@0', c
         # Positive control: the posted chord reaches the real shortcut handler.
@@ -447,10 +531,16 @@ def check_owned_keys(probe):
         assert c and not c['collapsed'], c
         chord(probe, 'c', 'ctrl')
         eventually(lambda: clipboard_text() == '$a$', 'Ctrl+C copies only the selected character')
+        # From this point cleanup owns the copied text, not the sentinel.
+        owned_text = '$a$'
+        copied_sequence = clipboard_sequence()
+        assert copied_sequence != owned_sequence, 'the positive copy did not change the clipboard sequence'
+        owned_sequence = copied_sequence
         assert latex(probe) == original, 'copying an internal selection changed the formula'
         print('ok: collapsed Copy and Cut keep the formula and clipboard', flush=True)
     finally:
-        clipboard_set(previous_clipboard if previous_clipboard is not None else '')
+        if restore_empty_if_owned(owned_text, owned_sequence):
+            print('ok: clipboard case restored the originally empty clipboard', flush=True)
 
 
 def check_matrix(probe):
