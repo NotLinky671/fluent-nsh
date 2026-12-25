@@ -70,17 +70,27 @@ class CommunicationTests(unittest.TestCase):
         client.close()
         self.assert_closed(client)
 
-    def test_nested_deadline_interrupts_incomplete_line(self):
+    def test_request_timeout_interrupts_incomplete_line(self):
         client = self.start()
         start = time.monotonic()
         with self.assertRaisesRegex(TimeoutError, rf'partial .*pid={client.process.pid}, elapsed=.*log=stderr'):
-            eventually(lambda: eventually(lambda: client.request('partial'), 'inner'),
-                       'outer', timeout=0.05)
+            client.request('partial', timeout=0.05)
         self.assertLess(time.monotonic() - start, 1.5)
         self.assert_closed(client)
         with self.assertRaisesRegex(RuntimeError, 'closed'):
             client.request('tree')
         self.assertEqual(self.start().request('fresh'), 'fresh')
+
+    def test_predicate_deadline_does_not_interrupt_inflight_read(self):
+        client = self.start()
+        start = time.monotonic()
+        with self.assertRaisesRegex(AssertionError, 'inner'):
+            eventually(lambda: eventually(lambda: client.request('late'), 'inner'),
+                       'outer', timeout=0.05)
+        self.assertGreaterEqual(time.monotonic() - start, 1.5)
+        self.assertEqual(client.request('tree'), 'tree')
+        client.close()
+        self.assert_closed(client)
 
     def test_slow_helper_without_outer_deadline(self):
         client = self.start()
