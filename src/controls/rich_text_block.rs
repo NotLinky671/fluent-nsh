@@ -16,6 +16,8 @@ use super::text_block::{
     FontStyle, TextAlignment, TextTrimming, TextWrapping, effective_line_count, ellipsize_mode,
     explicit_line_height, has_explicit_line_break, letter_spacing_dips,
 };
+use crate::math::element as math_element;
+use crate::math::{MathExpression, sanitized_size};
 use crate::theme::FluentTheme;
 
 /// WinUI `TextDecorations`: a set of lines drawn on text.
@@ -506,12 +508,23 @@ pub enum RichInline {
     LineBreak,
     /// `InlineUIContainer`: an embedded element, laid out inside the text.
     InlineUi(Box<AnyElement>),
+    /// A formula, typeset inline in the flow of the paragraph. See
+    /// [`crate::math`] for the engine and [`RichInline::math`] for the
+    /// builder.
+    Math(MathExpression),
 }
 
 impl RichInline {
     /// Embed any element inside the text, like WinUI's `InlineUIContainer`.
     pub fn ui(element: impl IntoElement) -> Self {
         Self::InlineUi(Box::new(element.into_element()))
+    }
+
+    /// A formula set in the flow of the paragraph, like WinUI's math zone in
+    /// a rich text block: the surrounding text wraps around it, the line grows
+    /// to fit it, and the formula sits on the math axis of the line.
+    pub fn math(expression: impl Into<MathExpression>) -> Self {
+        Self::Math(expression.into())
     }
 }
 
@@ -542,6 +555,12 @@ impl From<RichRun> for RichInline {
 impl From<RichSpan> for RichInline {
     fn from(span: RichSpan) -> Self {
         Self::Span(span)
+    }
+}
+
+impl From<MathExpression> for RichInline {
+    fn from(expression: MathExpression) -> Self {
+        Self::Math(expression)
     }
 }
 
@@ -590,6 +609,11 @@ impl RichParagraph {
     /// Append a span.
     pub fn span(self, span: RichSpan) -> Self {
         self.child(span)
+    }
+
+    /// Append a formula.
+    pub fn math(self, expression: impl Into<MathExpression>) -> Self {
+        self.child(RichInline::Math(expression.into()))
     }
 
     /// Append a bold run.
@@ -769,6 +793,7 @@ fn push_inline_text(inlines: &[RichInline], out: &mut String) {
             RichInline::Hyperlink(link) => push_inline_text(&link.inlines, out),
             RichInline::LineBreak => out.push('\n'),
             RichInline::InlineUi(_) => {}
+            RichInline::Math(expression) => out.push_str(&expression.plain_text()),
         }
     }
 }
@@ -782,7 +807,7 @@ fn inline_has_line_break(inlines: &[RichInline]) -> bool {
         }
         RichInline::Hyperlink(link) => inline_has_line_break(&link.inlines),
         RichInline::LineBreak => true,
-        RichInline::InlineUi(_) => false,
+        RichInline::InlineUi(_) | RichInline::Math(_) => false,
     })
 }
 
@@ -1186,6 +1211,9 @@ fn render_inline(inline: RichInline, inherited_size: Prop<f32>) -> AnyElement {
         RichInline::Hyperlink(link) => render_hyperlink(link, inherited_size),
         RichInline::LineBreak => text("\n").into_element(),
         RichInline::InlineUi(element) => *element,
+        RichInline::Math(expression) => dynamic(move || {
+            math_element::formula(&expression, sanitized_size(inherited_size.get()), None)
+        }),
     }
 }
 
@@ -1348,6 +1376,62 @@ mod tests {
         assert!(content_has_line_break(&two));
         let empty = RichText::new().paragraph("");
         assert!(!content_has_line_break(&empty));
+    }
+
+    #[test]
+    fn a_formula_projects_its_source_into_the_plain_text() {
+        let content = RichText::new()
+            .paragraph(
+                RichParagraph::new()
+                    .run("根据质能方程 ")
+                    .math("E = mc^2")
+                    .run(" 可以得到质量与能量的关系。"),
+            )
+            .paragraph(RichParagraph::new().math(r"\frac{a}{b}"));
+        assert_eq!(
+            content.plain_text(),
+            "根据质能方程 $E = mc^2$ 可以得到质量与能量的关系。\n$\\frac{a}{b}$"
+        );
+    }
+
+    #[test]
+    fn a_formula_never_counts_as_an_explicit_line_break() {
+        let content = RichText::new().paragraph(RichParagraph::new().math("x^2"));
+        assert!(!content_has_line_break(&content));
+        assert!(!inline_has_line_break(&content.paragraphs[0].inlines));
+    }
+
+    #[test]
+    fn a_paragraph_mixes_runs_formulas_and_other_inline_ui() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+
+        let content = RichText::new().paragraph(
+            RichParagraph::new()
+                .run("before ")
+                .bold("bold ")
+                .math("x_1")
+                .run(" middle ")
+                .math(r"\sqrt{x}")
+                .inline_ui(view().w(px(4.0)))
+                .run(" after"),
+        );
+        let paragraph = &content.paragraphs[0];
+        assert_eq!(paragraph.inlines.len(), 7);
+        assert_eq!(
+            paragraph
+                .inlines
+                .iter()
+                .filter(|inline| matches!(inline, RichInline::Math(_)))
+                .count(),
+            2
+        );
+        let _element = fluent_rich_text_block(
+            content,
+            RichTextBlockSettings::new()
+                .font_size(18.0)
+                .wrapping(TextWrapping::Wrap),
+        );
     }
 
     #[test]

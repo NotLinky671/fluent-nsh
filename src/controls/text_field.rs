@@ -13,11 +13,11 @@ use std::rc::Rc;
 pub(super) const FIELD_HEIGHT: f32 = 32.0;
 /// `ControlCornerRadius`.
 pub(super) const FIELD_RADIUS: f32 = 4.0;
-const FIELD_BORDER: f32 = 1.0;
+pub(super) const FIELD_BORDER: f32 = 1.0;
 const FOCUSED_FIELD_BORDER: f32 = 2.0;
 // The WinUI stroke's outside arc is slightly wider than its nominal radius.
 // A half-stroke outset matches the observed cap without changing layout.
-const FIELD_OUTER_RADIUS: f32 = FIELD_RADIUS + FIELD_BORDER / 2.0;
+pub(super) const FIELD_OUTER_RADIUS: f32 = FIELD_RADIUS + FIELD_BORDER / 2.0;
 /// `TextControlElevationBorderBrush`: the strong bottom stop is reached 1 DIP
 /// above the bottom edge and fades to the soft stop 2 DIP above it.
 const FIELD_GRADIENT_FADE: f32 = 1.0;
@@ -226,7 +226,7 @@ pub(super) fn text_field(
 /// Fill a single even-odd ring with WinUI's vertical brush. Neither the
 /// elevation fade nor the focus accent has a separate corner tile: the same
 /// outer arc clips the brush at every height, including its strongest rows.
-fn field_outline(
+pub(super) fn field_outline(
     palette: Palette,
     focused: Signal<bool>,
     disabled: Prop<bool>,
