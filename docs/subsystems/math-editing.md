@@ -80,9 +80,9 @@ WinUI 的 `RichEditBox` 有 `RichEditMathMode`：默认 `NoMath` 是普通富文
 | 输入或命令 | 行为 |
 | --- | --- |
 | 可打印文本、`MathCommand::Typed(char)` | 在内部选区写入一个字符；一次修改是一个 `Input` transaction，并关闭输入合并，撤销一次退回上一步。 |
-| 方向键、`Home` / `End`、`Tab` / `Shift+Tab` | 在槽内、竖直结构或上下一个槽移动；`Shift` 加左右键扩展内部选区。左右到公式外围后离开到正文前 / 后，`Enter` 放到公式后，`Escape` 逐层退出，`Backspace` 在起点无内容可删时退出。其他无目标边界按键交还宿主。 |
-| `Backspace` / `Delete` | 删除内部选区或相邻字符 / 结构；`Backspace` 删去分子最后一个字符仍保留分数与内部光标，不会把整枚公式换成源码。 |
-| `Ctrl` / `Cmd` + `A`、`C`、`X` | A 选整枚公式的内部内容；C 将片段写成 `$…$` 的 LaTeX 文本和 HTML `<code>` 片段；X 复制后删除。折叠选区不复制。其他修饰键组合交还宿主。 |
+| 方向键、`Home` / `End`、`Tab` / `Shift+Tab` | 在槽内、竖直结构或上下一个槽移动；`Shift` 加左右键扩展内部选区。左右到公式外围后离开到正文前 / 后，`Enter` 放到公式后，`Escape` 逐层退出，`Backspace` 在起点无内容可删时退出。没有可移动目标的导航键交还宿主；删除与剪贴板键的消费规则见下。 |
+| `Backspace` / `Delete` | 结构光标有效时由本控件消费，包括 `Ctrl` 等修饰键变体。有内部目标就删除内部选区或相邻字符 / 结构；没有可删目标的 `Delete` / `Ctrl+Delete` 是无操作并被消费，不会让宿主删掉整枚公式。折叠的 `Backspace` 在根起点退出正文；`Backspace` 删去分子最后一个字符仍保留分数与内部光标，不会把整枚公式换成源码。 |
+| `Ctrl` / `Cmd` + `A`、`C`、`X` | 结构光标有效时这些快捷键均被消费。A 选整枚公式的内部内容；C 仅在内部选区非空时把片段写成 `$…$` 的 LaTeX 文本和 HTML `<code>` 片段；X 仅在复制成功后删除该内部选区。折叠选区的 C / X 是无操作，保留公式、内部位置与原剪贴板，不会让宿主复制或剪切整枚公式。除上述删除键外，其他修饰键组合交还宿主。 |
 | 公式粘贴 | 内部光标有效时接管单行非空文本：`$…$` / `$$…$$` 按 LaTeX，`<` 开头按 MathML，其余按 UnicodeMath。解析后插入内部选区；UnicodeMath 读不出时按文本插入，LaTeX / MathML 失败或空白 / 多行交给宿主。 |
 | `MathCommand::Structure` / `Wrap` | 在当前槽插入或把内部选区包为分数、根式、上下标、矩阵、大型运算符、定界符等；`Wrap` 包住光标前的原子，如 `x` 后上标得到 `x^{□}`。 |
 | `AddMatrixRow` / `AddMatrixColumn` / `DeleteMatrixRow` / `DeleteMatrixColumn` | 在光标所在的矩阵内增加行或列，或删去光标所在的行 / 列；不允许删掉唯一的行或列。 |
@@ -164,10 +164,10 @@ Phase 1 文档（只有 `source`、缺 `syntax`）按 LaTeX 读取，照常可�
 - 原有模式与转换画廊：`cargo run -p fluent-nsh-showcase --bin rich_edit_math -- --light` 保留 Math Mode、Working with MathML、格式转换和模式切换四块；`--probe` 则换成供既有 `smoke_rich_edit_math.py` 驱动的固定夹具（Math 输入、MathML 区、四种形状、模式区、只读 / 禁用与共享视图）。
 - 结构编辑样张：`rich_edit_math_editor --probe` 把同一可执行文件换成固定夹具，含分数、根号、矩阵、结构命令、混排正文、只读 / 禁用、模式与 MathML 转换控件；UIA 不暴露逐个公式槽的无障碍元素，内部光标位置由样张以文本报告供探针读取。
 - 公式样张 `cargo run -p fluent-nsh-showcase --bin math_block` 与普通 RichEditBox 样张 `cargo run -p fluent-nsh-showcase --bin rich_edit_box` 都保留。
-- 结构编辑探针：`python scripts/windows/smoke_rich_edit_math_editor.py`（默认 `target/debug/rich_edit_math_editor.exe`，`--exe` / `--out` 可改；截图与结果写到 `target/rich-edit-math-editor-probe`）。它只投递窗口消息、UIA 与 `PrintWindow`，不移动系统鼠标 / 键盘。验证分子 / 分母命中与字符插入、嵌套分数和根指数、上下移动、Backspace、工具栏上标和矩阵单元 Tab 输入、增删行列几何、ReleaseStructure 与撤销恢复 LaTeX、保存 / 恢复编辑后的 UnicodeMath、只读 / 禁用拒绝、MathOnly 切换清空、混排正文退出与重入、SetMathML 使旧光标失效以及编辑后撤销。
+- 结构编辑探针：`python scripts/windows/smoke_rich_edit_math_editor.py`（默认 `target/debug/rich_edit_math_editor.exe`，`--exe` / `--out` 可改；截图与结果写到 `target/rich-edit-math-editor-probe`）。它投递窗口消息、UIA 与 `PrintWindow`，不移动系统鼠标 / 键盘；组合键通过 `AttachThreadInput` 在目标 UI 线程临时设置键盘状态后投递 `WM_KEYDOWN` 并恢复，剪贴板用 Win32 接口保存 / 恢复原文本。验证分子 / 分母命中与字符插入、嵌套分数和根指数、上下移动、Backspace、工具栏上标和矩阵单元 Tab 输入、增删行列几何、ReleaseStructure 与撤销恢复 LaTeX、保存 / 恢复编辑后的 UnicodeMath、只读 / 禁用拒绝、MathOnly 切换清空、混排正文退出与重入、SetMathML 使旧光标失效以及编辑后撤销。P1 回归在 `a+b` 根行末核对 Delete / Ctrl+Delete 为无操作且后续键入得 `a+bc`，在分数分子折叠光标核对 C / X 不改公式 / 哨兵剪贴板 / 内部位置，`Shift+Right` 非空选区的 C 则写入 `$a$` 且不改公式。
 
 ## 验证
 
-- 单元测试（`cargo test --workspace --locked`）：库 325 项（第二阶段提交时为 242 项，两轮审核修复各补了 11 项与 2 项回归；第三阶段新增 70 项），其中公式相关覆盖模式往返命名、切换清空内容与历史、同模式无操作、保存 / 恢复模式、两会话独立、空格构建与 `1/23` 分母增长、未完成表达式保留、普通词与 `a+b` 不构建、`NoMath` 不解释、撤销 / 重做链、覆盖公式回到线性、CJK 不误判、`SetMathML` 替换而非追加、原文格式保留、无公式时 `GetMathML` 为空、坏 MathML 保持文档 / 选区 / 历史、线性 setter 拒绝坏输入，以及三种格式的往返与 MathML 深度 / 长度限制；第三阶段还覆盖结构编辑的 AST 位置 / 几何 / 命中、导航与选区、键入 / 删除 / 命令、撤销 / 重做与光标恢复、只读 / 禁用 / 模式失效、原文格式保留与 ReleaseStructure、保存 / 恢复和内部剪贴板。
+- 单元测试（`cargo test --workspace --locked`）：库 327 项（第二阶段提交时为 242 项，其两轮审核修复共补 13 项回归；第三阶段新增 70 项，本轮 P1 键盘所有权修复再补 2 项），其中公式相关覆盖模式往返命名、切换清空内容与历史、同模式无操作、保存 / 恢复模式、两会话独立、空格构建与 `1/23` 分母增长、未完成表达式保留、普通词与 `a+b` 不构建、`NoMath` 不解释、撤销 / 重做链、覆盖公式回到线性、CJK 不误判、`SetMathML` 替换而非追加、原文格式保留、无公式时 `GetMathML` 为空、坏 MathML 保持文档 / 选区 / 历史、线性 setter 拒绝坏输入，以及三种格式的往返与 MathML 深度 / 长度限制；第三阶段还覆盖结构编辑的 AST 位置 / 几何 / 命中、导航与选区、键入 / 删除 / 命令、撤销 / 重做与光标恢复、只读 / 禁用 / 模式失效、原文格式保留与 ReleaseStructure、保存 / 恢复和内部剪贴板。本轮两条回归覆盖根行末 Delete / Ctrl+Delete 的无操作消费，以及分子折叠光标的 C / X 保留公式、剪贴板与位置。
 - 原生探针：`smoke_rich_edit_math.py` 与 `smoke_rich_edit_math_editor.py` 退出 0；数据与截图见 `target/rich-edit-math-probe`、`target/rich-edit-math-editor-probe`；模式 / 转换见[第二阶段 Windows 验证记录](../validation-windows.md#richeditboxmath)，结构编辑见[第三阶段 Windows 验证记录](../validation-windows.md#richeditboxmath-phase3)。既有 `smoke_rich_edit_box.py`、`smoke_math_block.py` 也重新确认普通富文本与 MathBlock 未回归。
 - 未自动化 / 未验证：真实 WinUI 逐帧对照、真实 Cambria Math 字形与度量对照、系统高对比度主题（只用库内预览调色板）、macOS、真实输入法组合窗口、屏幕阅读器朗读公式、触控。

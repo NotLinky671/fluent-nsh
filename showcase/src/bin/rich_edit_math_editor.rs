@@ -115,6 +115,7 @@ const MATRIX_THREE_SOURCE: &str = r"\begin{pmatrix}a&b&c\\d&e&f\\g&h&i\end{pmatr
 const MATRIX_WIDE_SOURCE: &str = r"\begin{pmatrix}a&b&c\\d&e&f\end{pmatrix}";
 const TOOLBAR_SOURCE: &str = r"\frac{a}{b}+x^{2}";
 const PROBE_X: &str = "x";
+const PROBE_SUM: &str = "a+b";
 const PROBE_FRACTION: &str = r"\frac{a}{b}";
 const PROBE_NESTED: &str = r"\frac{a+\frac{b}{c}}{d}";
 const PROBE_ROOT: &str = r"\sqrt{x^{2}+y^{2}}";
@@ -616,6 +617,7 @@ fn probe_page(palette: Palette) -> AnyElement {
         .flex_row()
         .gap(px(6.0))
         .child(load("Probe x", PROBE_X))
+        .child(load("Probe sum", PROBE_SUM))
         .child(load("Probe fraction", PROBE_FRACTION))
         .child(load("Probe nested", PROBE_NESTED))
         .child(load("Probe root", PROBE_ROOT))

@@ -442,42 +442,17 @@ impl MathEditShared {
         event: &KeyEvent,
         dispatch: &mut dyn FnMut(Transaction),
     ) -> bool {
-        let control = event.mod_key || event.ctrl;
-        if control && !event.alt && !event.meta {
-            let Some(focus) = self.active_focus(state) else {
-                return false;
-            };
-            let Some((_, ast, _)) = self.geometry(&focus) else {
-                return false;
-            };
-            match event.key.as_str() {
-                "a" => {
-                    let all = MathSelection::all(&ast);
-                    self.set_selection(all);
-                    return true;
-                }
-                "c" => return copy_formula(&ast, &focus.selection),
-                "x" => {
-                    if !copy_formula(&ast, &focus.selection) {
-                        return false;
-                    }
-                    let Some((next, caret)) = delete_forward(&ast, &focus.selection) else {
-                        return true;
-                    };
-                    return self.commit(state, &focus, &next, caret, dispatch);
-                }
-                _ => return false,
-            }
-        }
-        if event.mod_key || event.ctrl || event.alt || event.meta {
-            return false;
-        }
+        // Once the caret is inside a formula, the host's node selection is
+        // only a way of drawing it. A key this editor leaves unhandled here
+        // goes to NSH's default commands, which see that node selection and
+        // delete the whole formula. Consume every deletion and clipboard key
+        // below, including the no-ops, so only structured edits can change it.
         let Some(focus) = self.active_focus(state) else {
             return false;
         };
         if event.key == "Backspace" || event.key == "Delete" {
             let Some((_, ast, _)) = self.geometry(&focus) else {
-                return false;
+                return true;
             };
             let result = if event.key == "Backspace" {
                 delete_backward(&ast, &focus.selection)
@@ -485,12 +460,43 @@ impl MathEditShared {
                 delete_forward(&ast, &focus.selection)
             };
             if let Some((next, caret)) = result {
-                return self.commit(state, &focus, &next, caret, dispatch);
+                let _ = self.commit(state, &focus, &next, caret, dispatch);
+                return true;
             }
             if event.key == "Backspace" && focus.selection.is_collapsed() {
                 self.exit_formula(state, focus.pos, true, dispatch);
-                return true;
             }
+            return true;
+        }
+        let control = event.mod_key || event.ctrl;
+        if control && !event.alt && !event.meta {
+            match event.key.as_str() {
+                "a" => {
+                    if let Some((_, ast, _)) = self.geometry(&focus) {
+                        let all = MathSelection::all(&ast);
+                        self.set_selection(all);
+                    }
+                    return true;
+                }
+                "c" => {
+                    if let Some((_, ast, _)) = self.geometry(&focus) {
+                        let _ = copy_formula(&ast, &focus.selection);
+                    }
+                    return true;
+                }
+                "x" => {
+                    if let Some((_, ast, _)) = self.geometry(&focus)
+                        && copy_formula(&ast, &focus.selection)
+                        && let Some((next, caret)) = delete_forward(&ast, &focus.selection)
+                    {
+                        let _ = self.commit(state, &focus, &next, caret, dispatch);
+                    }
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        if event.mod_key || event.ctrl || event.alt || event.meta {
             return false;
         }
         if event.key == "Enter" {

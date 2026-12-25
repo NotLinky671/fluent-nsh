@@ -2641,6 +2641,69 @@ mod math_edit_tests {
     }
 
     #[test]
+    fn delete_at_the_root_end_is_consumed_without_changing_the_formula() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("a+b");
+            let (x, y) = point_of(&session, at, &MathPosition::new(vec![], 3));
+            press_at(&session, &edit, at, x, y);
+            assert!(rich_edit_is_editing_math(&session));
+            // Plain Delete used to fall through to NSH with the host's node
+            // selection still over the formula, which deletes the whole node.
+            assert!(press_key(&session, "Delete"));
+            assert_eq!(expression_at(&session, at).source(), "a+b");
+            assert!(rich_edit_is_editing_math(&session));
+            assert_eq!(
+                rich_edit_math_caret(&session).unwrap().1.head,
+                MathPosition::new(vec![], 3)
+            );
+            // The Control variants of the deletion keys have the same owner:
+            // this editor, never the host's delete-selection command.
+            assert!(press_ctrl(&session, "Delete"));
+            assert_eq!(expression_at(&session, at).source(), "a+b");
+            assert!(rich_edit_is_editing_math(&session));
+        });
+    }
+
+    #[test]
+    fn clipboard_shortcuts_with_a_collapsed_caret_keep_the_formula_and_clipboard() {
+        with_runtime(|| {
+            let (session, edit, at) = formula_session("\\frac{ab}{cd}");
+            let start = MathPosition::new(vec![MathStep::Numerator], 0);
+            let (x, y) = point_of(&session, at, &start);
+            press_at(&session, &edit, at, x, y);
+            assert!(press_key_with(&session, "ArrowRight", true));
+            assert!(press_ctrl(&session, "c"));
+            assert_eq!(
+                crate::controls::rich_edit_math_edit::test_clipboard_text().as_deref(),
+                Some("$a$")
+            );
+            // Right collapses the selection at its end. Copy and Cut now have
+            // nothing to take; both must still be consumed so NSH does not
+            // copy or cut the whole formula through its node selection.
+            assert!(press_key(&session, "ArrowRight"));
+            let collapsed = MathPosition::new(vec![MathStep::Numerator], 1);
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert!(selection.is_collapsed());
+            assert_eq!(selection.head, collapsed);
+            assert!(press_ctrl(&session, "c"));
+            assert_eq!(
+                crate::controls::rich_edit_math_edit::test_clipboard_text().as_deref(),
+                Some("$a$")
+            );
+            assert!(press_ctrl(&session, "x"));
+            assert_eq!(expression_at(&session, at).source(), "\\frac{ab}{cd}");
+            assert_eq!(
+                crate::controls::rich_edit_math_edit::test_clipboard_text().as_deref(),
+                Some("$a$")
+            );
+            assert!(rich_edit_is_editing_math(&session));
+            let (_, selection) = rich_edit_math_caret(&session).unwrap();
+            assert_eq!(selection.head, collapsed);
+            assert!(session.state().selection().as_node().is_some());
+        });
+    }
+
+    #[test]
     fn copy_takes_the_selected_characters_and_cut_removes_them() {
         with_runtime(|| {
             let (session, edit, at) = formula_session("x+bc");

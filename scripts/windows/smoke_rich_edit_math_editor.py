@@ -10,6 +10,8 @@ pixels; screenshots are kept as evidence under the output directory.
 from __future__ import annotations
 
 import argparse
+import ctypes as c
+from ctypes import wintypes as w
 import re
 import sys
 import time
@@ -183,12 +185,102 @@ def load_fixture(probe, button):
 
 
 VK = dict(left=0x25, up=0x26, right=0x27, down=0x28, back=0x08, delete=0x2E,
-          home=0x24, end=0x23, tab=0x09, enter=0x0D, esc=0x1B)
+          home=0x24, end=0x23, tab=0x09, enter=0x0D, esc=0x1B,
+          a=0x41, c=0x43, x=0x58)
 
 
 def key(probe, name):
     probe.key(VK[name])
     time.sleep(0.18)
+
+
+def chord(probe, name, *modifiers):
+    """Post a shortcut with modifier state on the specimen's UI thread.
+
+    NSH reads held modifiers through GetKeyState, which posted key messages
+    do not change. Attach only this probe thread's input state to the target
+    while setting the state, restore it after the posted key is processed,
+    then detach. No physical or foreground input is sent.
+    """
+    user32 = c.windll.user32
+    kernel32 = c.windll.kernel32
+    modifier_keys = dict(ctrl=0x11, shift=0x10, alt=0x12)
+    assert set(modifiers) <= modifier_keys.keys(), modifiers
+    target = user32.GetWindowThreadProcessId(probe.hwnd, None)
+    current = kernel32.GetCurrentThreadId()
+    user32.GetKeyboardState.argtypes = (c.c_void_p,)
+    user32.SetKeyboardState.argtypes = (c.c_void_p,)
+    state = (c.c_ubyte * 256)()
+    assert user32.AttachThreadInput(current, target, True), c.get_last_error()
+    try:
+        assert user32.GetKeyboardState(state), c.get_last_error()
+        saved = bytes(state)
+        for modifier in modifiers:
+            state[modifier_keys[modifier]] |= 0x80
+        assert user32.SetKeyboardState(state), c.get_last_error()
+        try:
+            probe.key(VK[name])
+            time.sleep(0.25)
+        finally:
+            restore = (c.c_ubyte * 256).from_buffer_copy(saved)
+            assert user32.SetKeyboardState(restore), c.get_last_error()
+    finally:
+        assert user32.AttachThreadInput(current, target, False), c.get_last_error()
+    time.sleep(0.18)
+
+
+def clipboard_set(text):
+    """Seed CF_UNICODETEXT without using a UI toolkit."""
+    user32 = c.windll.user32
+    kernel32 = c.windll.kernel32
+    kernel32.GlobalAlloc.argtypes = (w.UINT, c.c_size_t)
+    kernel32.GlobalAlloc.restype = c.c_void_p
+    kernel32.GlobalLock.argtypes = (c.c_void_p,)
+    kernel32.GlobalLock.restype = c.c_void_p
+    kernel32.GlobalUnlock.argtypes = (c.c_void_p,)
+    user32.SetClipboardData.argtypes = (w.UINT, c.c_void_p)
+    user32.SetClipboardData.restype = c.c_void_p
+    data = (text + '\0').encode('utf-16-le')
+    handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+    assert handle, 'GlobalAlloc failed'
+    pointer = kernel32.GlobalLock(handle)
+    assert pointer, 'GlobalLock failed'
+    try:
+        c.memmove(pointer, data, len(data))
+    finally:
+        kernel32.GlobalUnlock(handle)
+    assert user32.OpenClipboard(None), 'OpenClipboard failed'
+    try:
+        user32.EmptyClipboard()
+        assert user32.SetClipboardData(13, handle), 'SetClipboardData failed'  # CF_UNICODETEXT
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_text():
+    user32 = c.windll.user32
+    kernel32 = c.windll.kernel32
+    user32.GetClipboardData.argtypes = (w.UINT,)
+    user32.GetClipboardData.restype = c.c_void_p
+    kernel32.GlobalLock.argtypes = (c.c_void_p,)
+    kernel32.GlobalLock.restype = c.c_void_p
+    kernel32.GlobalUnlock.argtypes = (c.c_void_p,)
+    kernel32.GlobalSize.argtypes = (c.c_void_p,)
+    kernel32.GlobalSize.restype = c.c_size_t
+    assert user32.OpenClipboard(None), 'OpenClipboard failed'
+    try:
+        handle = user32.GetClipboardData(13)
+        if not handle:
+            return None
+        pointer = kernel32.GlobalLock(handle)
+        assert pointer, 'GlobalLock failed'
+        try:
+            raw = c.string_at(pointer, kernel32.GlobalSize(handle))
+        finally:
+            kernel32.GlobalUnlock(handle)
+        return raw.decode('utf-16-le', errors='replace').split('\0', 1)[0]
+    finally:
+        user32.CloseClipboard()
 
 
 def type_text(probe, text):
@@ -291,6 +383,74 @@ def check_keyboard(probe):
     press(probe, 'Probe undo')
     wait_latex(probe, 'x^{}', 'undo typed superscript')
     print('ok: vertical keys, Backspace, and command-built superscript', flush=True)
+
+
+def check_owned_keys(probe):
+    # The host's NodeSelection only draws the inner caret. Delete at the end of
+    # a formula has no structured result; falling through would delete the node.
+    g = load_fixture(probe, 'Probe sum')
+    wait_latex(probe, 'a+b', 'sum fixture')
+    # The final stop's centre is half a DIP beyond the glyph run's right edge;
+    # click the right half of `b` so the geometry hit test places offset 3.
+    end = dict(find_stop(g, label='', offset=3))
+    end['cx'] -= 2.0
+    enter(probe, end, 'end of a+b')
+    before = stored_input(probe)
+    key(probe, 'delete')
+    time.sleep(0.25)
+    assert latex(probe) == 'a+b', 'Delete at the root end deleted the whole formula'
+    assert stored_input(probe) == before, 'Delete at the root end changed the stored input'
+    c = caret(probe)
+    assert c and c['editing'] and c['collapsed'] and c['head'] == '[]@3', c
+    chord(probe, 'delete', 'ctrl')
+    time.sleep(0.25)
+    assert latex(probe) == 'a+b', 'Ctrl+Delete at the root end deleted the whole formula'
+    assert stored_input(probe) == before, 'Ctrl+Delete at the root end changed the stored input'
+    c = caret(probe)
+    assert c and c['editing'] and c['collapsed'] and c['head'] == '[]@3', c
+    # The caret is still live: typing after both no-ops appends to this formula.
+    type_text(probe, 'c')
+    # `b` and `c` stay one adjacent Text node, so LaTeX joins them as `bc`.
+    wait_latex(probe, 'a+bc', 'typing after the consumed Delete keys')
+    print('ok: root-end Delete and Ctrl+Delete stay with the formula', flush=True)
+
+    # Ctrl+C / Ctrl+X with no internal selection must neither copy nor cut the
+    # formula through the host node selection. Keep the sentinel unchanged.
+    previous_clipboard = clipboard_text()
+    sentinel = 'rich-edit-math-editor-probe'
+    try:
+        clipboard_set(sentinel)
+        g = load_fixture(probe, 'Probe fraction')
+        original = r'\frac{a}{b}'
+        # Offset 0's tiny numerator boundary is not a reliable pointer target;
+        # enter the right edge, then move left to the same collapsed caret.
+        enter(probe, find_stop(g, word='Numerator', offset=1), 'fraction numerator end')
+        key(probe, 'left')
+        c = wait_head(probe, lambda head: head == '[Numerator]@0', 'numerator start')
+        assert c['editing'] and c['collapsed'], c
+        before = stored_input(probe)
+        chord(probe, 'c', 'ctrl')
+        assert latex(probe) == original, 'Ctrl+C with a collapsed caret changed the formula'
+        assert stored_input(probe) == before, 'Ctrl+C with a collapsed caret changed stored input'
+        assert clipboard_text() == sentinel, 'Ctrl+C with a collapsed caret replaced the clipboard'
+        chord(probe, 'x', 'ctrl')
+        time.sleep(0.25)
+        assert latex(probe) == original, 'Ctrl+X with a collapsed caret cut the whole formula'
+        assert stored_input(probe) == before, 'Ctrl+X with a collapsed caret changed stored input'
+        assert clipboard_text() == sentinel, 'Ctrl+X with a collapsed caret replaced the clipboard'
+        c = caret(probe)
+        assert c and c['editing'] and c['collapsed'] and c['head'] == '[Numerator]@0', c
+        # Positive control: the posted chord reaches the real shortcut handler.
+        chord(probe, 'right', 'shift')
+        wait_head(probe, lambda head: head == '[Numerator]@1', 'Shift+Right selects a')
+        c = caret(probe)
+        assert c and not c['collapsed'], c
+        chord(probe, 'c', 'ctrl')
+        eventually(lambda: clipboard_text() == '$a$', 'Ctrl+C copies only the selected character')
+        assert latex(probe) == original, 'copying an internal selection changed the formula'
+        print('ok: collapsed Copy and Cut keep the formula and clipboard', flush=True)
+    finally:
+        clipboard_set(previous_clipboard if previous_clipboard is not None else '')
 
 
 def check_matrix(probe):
@@ -462,6 +622,7 @@ def check_all(probe, out):
     check_basic(probe, out)
     check_nested_and_root(probe, out)
     check_keyboard(probe)
+    check_owned_keys(probe)
     check_matrix(probe)
     check_release_and_persistence(probe, out)
     check_protection_and_modes(probe)
