@@ -43,9 +43,8 @@ const SPECTRUM_ROW_GAP: f32 = 16.0;
 const PREVIEW_WIDTH: f32 = 44.0;
 const PREVIEW_GAP: f32 = 12.0;
 const PREVIEW_HEIGHT: f32 = 44.0;
-/// `SelectionEllipsePanel`: 16 DIP, 48 DIP while pressed.
+/// `SelectionEllipsePanel`: 16 DIP, also while the pointer is held down.
 const SELECTION_SIZE: f32 = 16.0;
-const PRESSED_SIZE: f32 = 48.0;
 const SELECTION_STROKE: f32 = 2.0;
 const SELECTION_OVERHANG: f32 = 2.0;
 /// `ColorPickerSlider`'s band, track and thumb.
@@ -1215,20 +1214,13 @@ pub fn fluent_color_picker(
             }
         }
     };
-    let panel_size = move || {
-        if spectrum_held.get() {
-            PRESSED_SIZE
-        } else {
-            SELECTION_SIZE
-        }
-    };
     let selection_left = move || {
         let (x, _) = selection_center();
-        x - panel_size() / 2.0
+        x - SELECTION_SIZE / 2.0
     };
     let selection_top = move || {
         let (_, y) = selection_center();
-        y - panel_size() / 2.0
+        y - SELECTION_SIZE / 2.0
     };
     let selection_stroke = move || selection_colors(hue.get(), saturation.get()).0;
     let focus_stroke = move || selection_colors(hue.get(), saturation.get()).1;
@@ -1242,8 +1234,8 @@ pub fn fluent_color_picker(
         .absolute()
         .left(move || px(selection_left()))
         .top(move || px(selection_top()))
-        .w(move || px(panel_size()))
-        .h(move || px(panel_size()))
+        .w(px(SELECTION_SIZE))
+        .h(px(SELECTION_SIZE))
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .child(

@@ -600,6 +600,49 @@ def assert_disabled(probe):
     probe.capture('disabled')
 
 
+def assert_held_selection(probe):
+    # Hue 240 at 50% saturation has a white selection stroke. Pressing on the
+    # already selected point does not change the colour, so the only visible
+    # difference is the pointer-held state. The ring must keep its resting
+    # 16 DIP diameter instead of taking WinUI's 48 DIP PressedLarge size.
+    point = click_spectrum(probe, 240.0 / 359.0, 0.5)
+    left, top, width, height = box(probe, 'Color spectrum', SLIDER)
+    wait_slider(probe, 'Color spectrum', (point[0] - left) / width * 359.0, tolerance=1.0)
+    time.sleep(0.05)
+    rest = probe.capture('selection-rest')
+    press(probe, point)
+    time.sleep(0.15)
+    held = probe.capture('selection-held')
+    try:
+        scale = probe.scale
+        reach = round(28 * scale)
+        white = []
+        changed = []
+        for y in range(point[1] - reach, point[1] + reach + 1):
+            for x in range(point[0] - reach, point[0] + reach + 1):
+                if min(held.getpixel((x, y))) >= 245:
+                    white.append((x, y))
+                if rest.getpixel((x, y)) != held.getpixel((x, y)):
+                    changed.append((x, y))
+        assert white, 'no white selection stroke around the held spectrum point'
+        wx = max(x for x, _ in white) - min(x for x, _ in white) + 1
+        wy = max(y for _, y in white) - min(y for _, y in white) + 1
+        expected = round(16 * scale)
+        tolerance = round(2 * scale)
+        assert abs(wx - expected) <= tolerance and abs(wy - expected) <= tolerance, \
+            f'the held selection ring is {wx}x{wy} px, wanted about {expected} px (16 DIP)'
+        if changed:
+            dx = max(x for x, _ in changed) - min(x for x, _ in changed) + 1
+            dy = max(y for _, y in changed) - min(y for _, y in changed) + 1
+            limit = round(20 * scale)
+            assert dx <= limit and dy <= limit, \
+                f'pressing changed {dx}x{dy} px around the ring (limit {limit} px)'
+        changed_text = f'{dx}x{dy} px' if changed else 'unchanged'
+        print(f'held selection ring: {wx}x{wy} px, changed region: {changed_text}', flush=True)
+    finally:
+        release(probe, point)
+
+
 # ---- appearances ---------------------------------------------------------
 
 CASES = {
@@ -652,6 +695,7 @@ def one_case(case_name, out):
                 assert_visibility(probe)
                 assert_more(probe)
                 assert_ring(probe)
+                assert_held_selection(probe)
             else:
                 assert_appearance(probe, case_name)
 

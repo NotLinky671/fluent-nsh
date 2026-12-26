@@ -55,7 +55,7 @@ pub fn fluent_color_picker(
 | Alpha 滑块行 | 同上，棋盘底 + 0→1 Alpha 渐变；行下间距 16 DIP | `AlphaSliderGrid Margin="0,0,0,16"`。 |
 | 滑块滑块盒 | 18 DIP，圆盘画 22 DIP（外扩 2）、圆角 10、1 DIP 描边，内点 10 DIP 居中 | `SliderHorizontalThumbWidth/Height`、`SliderThumbCornerRadius`、`ColorPickerSliderInnerThumbWidth/Height`。 |
 | 棋盘格 | 4 DIP 方格，`SystemListLowColor`（浅色 10% 黑、深色 10% 白）叠在画布上 | `ColorHelpers.cpp` 的 `CheckerSize`、模板 `CheckerColorBrush`。 |
-| 取色面选框 | 16 DIP，2 DIP 白 / 黑描边；按下时 48 DIP；悬停时选框不透明度 0.8；键盘焦点外圈再扩 2 DIP、2 DIP 描边 | `ColorSpectrum.xaml` 的 `SelectionEllipsePanel`、`PointerOver` / `PressedLarge` / `FocusStates`。 |
+| 取色面选框 | 16 DIP，2 DIP 白 / 黑描边；按住拖动时保持 16 DIP（不采用 WinUI 的 48 DIP 按下放大）；悬停时选框不透明度 0.8；键盘焦点外圈再扩 2 DIP、2 DIP 描边 | `ColorSpectrum.xaml` 的 `SelectionEllipsePanel`、`PointerOver` / `PressedLarge` / `FocusStates`；按住不放大是按用户反馈做的有意偏差。 |
 | More 按钮 | 右对齐，最小 120 × 32 DIP；文字 + 8 DIP 间距 + 12 DIP 图标；行下间距 12 DIP | `MoreEntriesPanel Margin="0,0,0,12"`、`MoreButton MinWidth=120 MinHeight=32`、`FontIcon FontSize=12 Margin="8,0,0,0"`。 |
 | 文本网格 | 两列 `* 5 *`；下拉框宽 120；通道字段宽 120、最长 3 位、上距 12 DIP；标签间距 8 DIP | `TextEntryGrid` 列定义、`ColorRepresentationComboBox Width=120`、各 `TextBox Width=120 MaxLength=3 Margin="0,12,0,0"`。 |
 | Opacity 字段 | 宽 120，最长 4 位，显示 `NN%` | `AlphaTextBox Width=120 MaxLength=4`。 |
@@ -84,7 +84,7 @@ pub fn fluent_color_picker(
 
 - 方盒（Box）：横轴是色相 0–359（左→右），纵轴是饱和度（上 100% → 下 0%），永远按满明度画。底层是 7 个色相停靠点的线性渐变，上层是白到透明的线性渐变。
 - 圆环（Ring）：色相沿圆周顺时针从右侧（0°）起算，饱和度是到圆心的距离比例（圆心 0 → 边缘 1）。底层是圆锥渐变，上层是圆心白到边缘透明的径向渐变，裁成圆形。
-- 按下即跳到指针位置并聚焦取色面，按住拖动持续更新；按下时选框 48 DIP，悬停时选框不透明度 0.8。
+- 按下即跳到指针位置并聚焦取色面，按住拖动持续更新；选框始终 16 DIP，按住时不放大，悬停时选框不透明度 0.8。
 - 选框描边颜色按显示颜色的相对亮度选择：浅色 → 选框白、焦点圈黑；深色 → 选框黑、焦点圈白。焦点圈只随键盘焦点可见（`group-focus-visible`）。
 - 键盘：`←` / `→` 改色相（−1 / +1），`↑` / `↓` 改饱和度（+0.01 / −0.01）；`Ctrl` 时为大步（30° / 0.10）。到达边界时回绕（359 → 0）。取色面不响应 `Home` / `End` / `PageUp` / `PageDown`。
 
@@ -125,10 +125,11 @@ pub fn fluent_color_picker(
 
 ## 动效
 
-WinUI 的 `ColorSpectrum.xaml`、`ColorPicker.xaml` 与 `ColorPickerSlider` 模板里没有 Storyboard 或 `BrushTransition`：选框 16→48 DIP、悬停不透明度 0.8、滑块内点的悬停 / 按下配色都是即时状态切换。本实现同样不加过渡，`--reduced-motion` 与普通模式画面相同；探针在改色 250 ms 后抓帧与改色后立即抓帧逐字节相等，作为「没有遗留过渡帧」的证据。
+WinUI 的 `ColorSpectrum.xaml`、`ColorPicker.xaml` 与 `ColorPickerSlider` 模板里没有 Storyboard 或 `BrushTransition`：悬停不透明度 0.8、滑块内点的悬停 / 按下配色都是即时状态切换。本实现同样不加过渡，并按用户反馈让选框在按住时保持 16 DIP（不采用 WinUI 的 48 DIP `PressedLarge`）；`--reduced-motion` 与普通模式画面相同，探针在改色 250 ms 后抓帧与改色后立即抓帧逐字节相等，作为「没有遗留过渡帧」的证据。
 
 ## 已知偏差
 
+- 取色面选框在鼠标按住 / 拖动时保持 16 DIP，不采用 WinUI `PressedLarge` 的 48 DIP 放大（按用户反馈）；悬停不透明度 0.8 保留。
 - 不提供 `Orientation=Horizontal`、`ColorSpectrumComponents`（HueSaturation 以外的组合）、`MinHue` / `MaxHue` 等颜色分量范围属性。
 - WinUI 的 ColorSpectrum 在获得焦点时显示取色名 tooltip；本实现未加该 tooltip，取色面的无障碍 Value 已给出 HSV。
 - WinUI 的 `ColorPickerSlider` 在 `Ctrl` 下的大步、取色面在 `Ctrl` 下的 30° / 0.10 步长来自上游 `IncrementColorChannel` 的默认值，公开源码未直接给出，这里取常见值并已由探针验证方向与回绕。
@@ -144,7 +145,7 @@ WinUI 的 `ColorSpectrum.xaml`、`ColorPicker.xaml` 与 `ColorPickerSlider` 模�
 
 - 几何：取色面 256 DIP 方形、预览 44 DIP、明度滑块宽 312 DIP 并在取色面下 16 DIP、文本网格行列位置、选项列宽 264 DIP 与卡片边框。
 - 初始状态：取色面、Value 滑块、RGB 下拉框、Red / Green / Blue、Hex `#FFFFFF` 存在；More 按钮、Opacity 滑块与字段不存在；两个 Alpha 复选框存在但禁用。
-- 指针：取色面点击 / 拖动、明度滑块点击跳值、选框 48 DIP 按下尺寸、预览与右侧矩形同色。
+- 指针：取色面点击 / 拖动、明度滑块点击跳值、按住时选框保持 16 DIP（不放大）、预览与右侧矩形同色。
 - 键盘：取色面方向键改色相 / 饱和度与边界回绕、明度滑块方向键 / PageUp / PageDown / Home / End。
 - 文本：RGB 合法 / 越界前缀、Hue / Saturation / Value 修改、Hex 补 `#`、RGB↔HSV 切换、非法文本失焦回滚。
 - Alpha：启用后 Opacity 滑块与字段出现、Hex 变 `#AARRGGBB`、滑块改 alpha 后预览与矩形按 alpha 混合、`NN%` 规范、两个 Alpha 开关各自独立、禁用后回到六位并保留 alpha。
