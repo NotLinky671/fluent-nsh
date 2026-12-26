@@ -70,6 +70,16 @@ pub fn fluent_color_picker(
 
 ## 状态与交互
 
+### 受控颜色
+
+`color` 是最终依据。每次内部编辑先按候选颜色渲染并调用 `change(c)`，随后立即读回 `color`：
+
+- 读回等于 `c`：接受这次编辑，并把它记为新的确认状态。
+- 读回仍是修改前的确认颜色：视为拒绝，恢复原颜色与编辑前的 HSV / alpha，包括灰色时记住的色相。
+- 读回既不是 `c` 也不是原颜色：视为调用方修正，采用读回的颜色并从它继续编辑。
+
+调用方可以在 `change` 里同步写回，也可以之后才更新 `color`；延迟写回由 `color` 的 effect 采用。读回灰色或黑色时，RGB 无法表达的色相（灰色）或饱和度（黑色）沿用之前的记忆。文本字段失焦时的回滚也回到最近一次确认状态。
+
 ### 取色面
 
 - 方盒（Box）：横轴是色相 0–359（左→右），纵轴是饱和度（上 100% → 下 0%），永远按满明度画。底层是 7 个色相停靠点的线性渐变，上层是白到透明的线性渐变。
@@ -126,7 +136,7 @@ WinUI 的 `ColorSpectrum.xaml`、`ColorPicker.xaml` 与 `ColorPickerSlider` 模�
 - 文本框的非法文本回滚以整个文本网格失焦为边界（`on_focus_out`），不是每个字段各自的 `LostFocus`；在字段间用 Tab 移动不会立即规范中间文本。
 - Hex 八位格式沿用 WinUI 的 `#AARRGGBB`；启用 Alpha 时输入 6 位 Hex 会把高两位当作 alpha（`#RRGGBB` 于是成为 alpha 0），这是与 WinUI `HexToRgba` 相同的取舍。
 - 棋盘格按 4 DIP 方格绘制；WinUI 在运行时生成位图，格子大小并非模板里的公开常量。
-- 未实现 `ColorPicker` 的 WinUI 事件参数结构；`change` 只给新颜色，调用方保留旧颜色即可。
+- 未实现 `ColorPicker` 的 WinUI 事件参数结构；`change` 只给新颜色。调用方在回调里不写回 `color` 即视为拒绝；之后再写回该颜色也会被采用。
 
 ## 验证
 
@@ -144,7 +154,7 @@ WinUI 的 `ColorSpectrum.xaml`、`ColorPicker.xaml` 与 `ColorPickerSlider` 模�
 - 禁用：`--probe-disabled` 样张下控件不可聚焦、指针与键盘不改色。
 - 外观：light / dark / high-contrast-preview / reduced-motion 四组，检查画布与选项列颜色、取色后面板像素，并在 250 ms 后确认没有过渡帧。
 
-输出截图与 UIA 快照写到 `target/probe/color-picker/`（可用 `--out` 指定）。Rust 侧 `cargo test -p fluent-nsh --lib color_picker` 覆盖 RGB↔HSV 往返、十六进制格式化与解析、数值解析、通道回绕与选框明暗判定。
+输出截图与 UIA 快照写到 `target/probe/color-picker/`（可用 `--out` 指定）。Rust 侧 `cargo test -p fluent-nsh --lib color_picker` 覆盖 RGB↔HSV 往返、十六进制格式化与解析、数值解析、通道回绕与选框明暗判定，以及受控状态回滚（拒绝写回、外部修正、延迟写回、灰色 / 黑色的色相与饱和度记忆）。
 
 ## 用法
 

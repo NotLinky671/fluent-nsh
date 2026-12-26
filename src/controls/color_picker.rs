@@ -307,6 +307,129 @@ fn hsv_to_rgba(hue: f32, saturation: f32, value: f32, alpha: f32) -> Rgba {
     }
 }
 
+/// The HSV editing state the picker shows, including the last value the
+/// caller confirmed. `shown` is not authority on its own: after a change
+/// callback the picker reads `color` back and reconciles the two.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ColorSnapshot {
+    hue: f32,
+    saturation: f32,
+    value: f32,
+    alpha: f32,
+    shown: Rgba,
+}
+
+#[derive(Clone, Copy)]
+struct ColorState {
+    hue: Signal<f32>,
+    saturation: Signal<f32>,
+    value: Signal<f32>,
+    alpha: Signal<f32>,
+    shown: Signal<Rgba>,
+    confirmed: Stored<ColorSnapshot>,
+}
+
+impl ColorState {
+    fn new(initial: Rgba) -> Self {
+        let (hue, saturation, value) = rgb_to_hsv(initial.r, initial.g, initial.b);
+        let alpha = initial.a.clamp(0.0, 1.0);
+        Self {
+            hue: signal(hue),
+            saturation: signal(saturation),
+            value: signal(value),
+            alpha: signal(alpha),
+            shown: signal(initial),
+            confirmed: stored(ColorSnapshot {
+                hue,
+                saturation,
+                value,
+                alpha,
+                shown: initial,
+            }),
+        }
+    }
+
+    fn snapshot(&self) -> ColorSnapshot {
+        ColorSnapshot {
+            hue: self.hue.get_untracked(),
+            saturation: self.saturation.get_untracked(),
+            value: self.value.get_untracked(),
+            alpha: self.alpha.get_untracked(),
+            shown: self.shown.get_untracked(),
+        }
+    }
+
+    fn remember(&self) {
+        self.confirmed.replace(self.snapshot());
+    }
+
+    fn restore(&self, snapshot: ColorSnapshot) {
+        self.hue.set(snapshot.hue);
+        self.saturation.set(snapshot.saturation);
+        self.value.set(snapshot.value);
+        self.alpha.set(snapshot.alpha);
+        self.shown.set(snapshot.shown);
+        self.confirmed.replace(snapshot);
+    }
+
+    /// Adopt a colour chosen outside this picker. RGB cannot name a hue for
+    /// grey or a saturation for black, so those remembered channels survive.
+    fn adopt(&self, incoming: Rgba) {
+        let (hue, saturation, value) = rgb_to_hsv(incoming.r, incoming.g, incoming.b);
+        let current = self.snapshot();
+        let hue = if saturation == 0.0 { current.hue } else { hue };
+        let saturation = if value == 0.0 {
+            current.saturation
+        } else {
+            saturation
+        };
+        self.hue.set(hue);
+        self.saturation.set(saturation);
+        self.value.set(value);
+        self.alpha.set(incoming.a.clamp(0.0, 1.0));
+        self.shown.set(incoming);
+        self.remember();
+    }
+
+    /// Set the editing state from an RGB (or hex) edit without dropping the
+    /// hue memory a grey value, or the saturation memory black, cannot carry.
+    fn set_from_rgb(&self, next: Rgba) {
+        let (hue, saturation, value) = rgb_to_hsv(next.r, next.g, next.b);
+        let current = self.snapshot();
+        let hue = if saturation == 0.0 { current.hue } else { hue };
+        let saturation = if value == 0.0 {
+            current.saturation
+        } else {
+            saturation
+        };
+        self.hue.set(hue);
+        self.saturation.set(saturation);
+        self.value.set(value);
+        self.alpha.set(next.a.clamp(0.0, 1.0));
+        self.shown.set(next);
+    }
+
+    /// After `change(proposed)`, make the caller's colour authoritative again.
+    /// Returns whether the caller accepted the proposal unchanged. A declined
+    /// proposal restores the whole confirmed HSV state; a corrected value is
+    /// adopted as the new base. A write-back that arrives later reaches
+    /// [`Self::adopt`] through the effect on `color`.
+    fn reconcile(&self, proposed: Rgba, incoming: Rgba) -> bool {
+        if incoming == proposed {
+            self.remember();
+            true
+        } else {
+            let confirmed = self.confirmed.get();
+            if incoming == confirmed.shown {
+                self.restore(confirmed);
+            } else {
+                self.adopt(incoming);
+            }
+            false
+        }
+    }
+}
+
 /// `ColorSpectrum.cpp`'s `SelectionEllipseShouldBeLight`: whether the
 /// selection ellipse is drawn in white (light state) on this hue/saturation.
 fn selection_is_light(hue: f32, saturation: f32) -> bool {
@@ -802,13 +925,15 @@ pub fn fluent_color_picker(
     let color: Prop<Rgba> = color.into();
     let change: Rc<dyn Fn(Rgba)> = Rc::new(change);
 
-    let initial = color.get_untracked();
-    let (hue0, saturation0, value0) = rgb_to_hsv(initial.r, initial.g, initial.b);
-    let hue = signal(hue0);
-    let saturation = signal(saturation0);
-    let value = signal(value0);
-    let alpha = signal(initial.a.clamp(0.0, 1.0));
-    let shown = signal(initial);
+    let state = ColorState::new(color.get_untracked());
+    let ColorState {
+        hue,
+        saturation,
+        value,
+        alpha,
+        shown,
+        ..
+    } = state;
 
     let red_text = signal(String::new());
     let green_text = signal(String::new());
@@ -867,29 +992,20 @@ pub fn fluent_color_picker(
             );
             shown.set(c);
             change(c);
-            sync(skip);
-        })
-    };
-
-    let adopt: Rc<dyn Fn(Rgba)> = {
-        let sync = sync.clone();
-        Rc::new(move |c: Rgba| {
-            let (h, s, v) = rgb_to_hsv(c.r, c.g, c.b);
-            hue.set(h);
-            saturation.set(s);
-            value.set(v);
-            alpha.set(c.a.clamp(0.0, 1.0));
-            shown.set(c);
-            sync(Skip::Nothing);
+            // The caller has answered by now unless it will write back later:
+            // accept its value, restore the confirmed state, or adopt its fix.
+            let accepted = state.reconcile(c, color.get_untracked());
+            sync(if accepted { skip } else { Skip::Nothing });
         })
     };
 
     {
-        let adopt = adopt.clone();
+        let sync = sync.clone();
         effect(move || {
             let incoming = color.get();
             if incoming != shown.get_untracked() {
-                adopt(incoming);
+                state.adopt(incoming);
+                sync(Skip::Nothing);
             }
         });
     }
@@ -912,13 +1028,10 @@ pub fn fluent_color_picker(
                 b,
                 a: alpha.get_untracked(),
             };
-            let (h, s, v) = rgb_to_hsv(r, g, b);
-            hue.set(h);
-            saturation.set(s);
-            value.set(v);
-            shown.set(c);
+            state.set_from_rgb(c);
             change(c);
-            sync(Skip::Rgb);
+            let accepted = state.reconcile(c, color.get_untracked());
+            sync(if accepted { Skip::Rgb } else { Skip::Nothing });
         })
     };
 
@@ -1021,14 +1134,10 @@ pub fn fluent_color_picker(
             hex_text.set(text.clone());
             let enabled = settings.alpha_enabled.get_untracked();
             if let Some(c) = parse_hex(&text, enabled) {
-                let (h, s, v) = rgb_to_hsv(c.r, c.g, c.b);
-                hue.set(h);
-                saturation.set(s);
-                value.set(v);
-                alpha.set(c.a);
-                shown.set(c);
+                state.set_from_rgb(c);
                 change(c);
-                sync(Skip::Hex);
+                let accepted = state.reconcile(c, color.get_untracked());
+                sync(if accepted { Skip::Hex } else { Skip::Nothing });
             }
         })
     };
@@ -1856,6 +1965,190 @@ mod tests {
         assert!(
             !selection_is_light(0.0, 0.0),
             "white is light: dark ellipse"
+        );
+    }
+
+    fn rgba(r: f32, g: f32, b: f32, a: f32) -> Rgba {
+        Rgba { r, g, b, a }
+    }
+
+    #[test]
+    fn rejected_write_back_restores_the_confirmed_color_and_edit_base() {
+        use nsh_core::element::Runtime;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let external = signal(rgba(1.0, 0.0, 0.0, 1.0));
+        let state = ColorState::new(external.get_untracked());
+
+        // Pick blue on the spectrum, but the caller declines the change.
+        state.hue.set(240.0);
+        state.saturation.set(1.0);
+        state.value.set(1.0);
+        let proposed = hsv_to_rgba(
+            state.hue.get_untracked(),
+            state.saturation.get_untracked(),
+            state.value.get_untracked(),
+            state.alpha.get_untracked(),
+        );
+        state.shown.set(proposed);
+        assert!(!state.reconcile(proposed, external.get_untracked()));
+
+        let restored = state.snapshot();
+        assert_eq!(restored.shown, rgba(1.0, 0.0, 0.0, 1.0));
+        assert_near(restored.hue, 0.0, "restored hue");
+        assert_near(restored.saturation, 1.0, "restored saturation");
+        assert_near(restored.value, 1.0, "restored value");
+        assert_eq!(state.confirmed.get(), restored);
+
+        // The next edit starts from the caller's red, not from rejected blue.
+        state.value.set(0.5);
+        let next = hsv_to_rgba(
+            state.hue.get_untracked(),
+            state.saturation.get_untracked(),
+            state.value.get_untracked(),
+            state.alpha.get_untracked(),
+        );
+        assert_near(next.r, 0.5, "next red channel");
+        assert_near(next.g, 0.0, "next green channel");
+        assert_near(next.b, 0.0, "next blue channel");
+    }
+
+    #[test]
+    fn external_correction_is_adopted_as_the_new_edit_base() {
+        use nsh_core::element::Runtime;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let external = signal(rgba(1.0, 0.0, 0.0, 1.0));
+        let state = ColorState::new(external.get_untracked());
+
+        state.hue.set(240.0);
+        state.saturation.set(1.0);
+        state.value.set(1.0);
+        let proposed = hsv_to_rgba(
+            state.hue.get_untracked(),
+            state.saturation.get_untracked(),
+            state.value.get_untracked(),
+            state.alpha.get_untracked(),
+        );
+        state.shown.set(proposed);
+
+        // The caller answers blue with green instead.
+        let corrected = rgba(0.0, 1.0, 0.0, 1.0);
+        external.set(corrected);
+        assert!(!state.reconcile(proposed, external.get_untracked()));
+        assert_eq!(state.shown.get_untracked(), corrected);
+        assert_near(state.hue.get_untracked(), 120.0, "corrected hue");
+        assert_near(
+            state.saturation.get_untracked(),
+            1.0,
+            "corrected saturation",
+        );
+        assert_near(state.value.get_untracked(), 1.0, "corrected value");
+
+        // Later edits build on the corrected green.
+        state.value.set(0.5);
+        let next = hsv_to_rgba(
+            state.hue.get_untracked(),
+            state.saturation.get_untracked(),
+            state.value.get_untracked(),
+            state.alpha.get_untracked(),
+        );
+        assert_near(next.r, 0.0, "next red channel");
+        assert_near(next.g, 0.5, "next green channel");
+        assert_near(next.b, 0.0, "next blue channel");
+    }
+
+    #[test]
+    fn delayed_write_back_is_adopted_by_the_color_effect() {
+        use nsh_core::element::Runtime;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let external = signal(rgba(1.0, 0.0, 0.0, 1.0));
+        let state = ColorState::new(external.get_untracked());
+        let shown = state.shown;
+        effect(move || {
+            let incoming = external.get();
+            if incoming != shown.get_untracked() {
+                state.adopt(incoming);
+            }
+        });
+
+        state.hue.set(240.0);
+        state.saturation.set(1.0);
+        state.value.set(1.0);
+        let proposed = hsv_to_rgba(240.0, 1.0, 1.0, 1.0);
+        state.shown.set(proposed);
+        assert!(!state.reconcile(proposed, external.get_untracked()));
+        assert_eq!(state.shown.get_untracked(), rgba(1.0, 0.0, 0.0, 1.0));
+
+        // The caller writes the accepted colour back after its answer was read.
+        external.set(proposed);
+        assert_eq!(state.shown.get_untracked(), proposed);
+        assert_near(state.hue.get_untracked(), 240.0, "written-back hue");
+        assert_near(
+            state.saturation.get_untracked(),
+            1.0,
+            "written-back saturation",
+        );
+        assert_near(state.value.get_untracked(), 1.0, "written-back value");
+        assert_eq!(state.confirmed.get().shown, proposed);
+    }
+
+    #[test]
+    fn gray_and_black_keep_remembered_hsv_channels() {
+        use nsh_core::element::Runtime;
+
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let state = ColorState::new(rgba(1.0, 0.0, 0.0, 1.0));
+
+        state.hue.set(210.0);
+        state.saturation.set(0.6);
+        state.value.set(0.5);
+        let colored = hsv_to_rgba(210.0, 0.6, 0.5, 1.0);
+        state.shown.set(colored);
+        assert!(state.reconcile(colored, colored));
+
+        // An RGB/hex edit to grey cannot name a hue; the remembered one stays.
+        let grey = rgba(0.5, 0.5, 0.5, 1.0);
+        state.set_from_rgb(grey);
+        assert_near(state.hue.get_untracked(), 210.0, "hue through grey");
+        assert_near(state.saturation.get_untracked(), 0.0, "grey saturation");
+        state.shown.set(grey);
+        assert!(state.reconcile(grey, grey));
+
+        // Going back to full saturation restores the same hue family.
+        state.saturation.set(0.6);
+        let back = hsv_to_rgba(
+            state.hue.get_untracked(),
+            state.saturation.get_untracked(),
+            state.value.get_untracked(),
+            state.alpha.get_untracked(),
+        );
+        assert_near(back.r, colored.r, "red after grey");
+        assert_near(back.g, colored.g, "green after grey");
+        assert_near(back.b, colored.b, "blue after grey");
+
+        // An RGB/hex edit to black keeps the saturation memory too.
+        state.set_from_rgb(rgba(0.0, 0.0, 0.0, 1.0));
+        assert_near(state.hue.get_untracked(), 210.0, "hue through black");
+        assert_near(
+            state.saturation.get_untracked(),
+            0.6,
+            "saturation through black",
+        );
+        assert_near(state.value.get_untracked(), 0.0, "black value");
+
+        // An external correction to grey keeps the hue memory.
+        state.adopt(rgba(0.5, 0.5, 0.5, 1.0));
+        assert_near(state.hue.get_untracked(), 210.0, "hue through adopted grey");
+        assert_near(
+            state.saturation.get_untracked(),
+            0.0,
+            "adopted grey saturation",
         );
     }
 }
