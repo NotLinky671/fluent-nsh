@@ -236,29 +236,14 @@ impl RowLook {
     }
 }
 
-/// A single-choice ComboBox: `header` names the choice, `placeholder` shows
-/// while nothing is chosen, and `items` are the choices by their stable
-/// values. The caller owns the value and follows `on_change`.
-/// Typing locates a row; it does not edit a query. For free text with suggestions,
-/// see [`crate::controls::fluent_auto_suggest_box`].
-///
-/// ```no_run
-/// use fluent_nsh::controls::fluent_combo_box;
-/// use nsh_base::SelectItem;
-/// use nsh_core::prelude::*;
-/// # fn picker() -> impl IntoElement {
-/// let selected = signal(None::<SharedString>);
-/// let items = vec![SelectItem::new("navy", "Navy blue")];
-/// fluent_combo_box("Color", "Pick a color", items, selected,
-///     false, move |value| selected.set(Some(value)))
-/// # }
-/// ```
-pub fn fluent_combo_box(
+/// The field itself, without the header row above it: a ColorPicker's
+/// representation combo box has no header.
+pub(super) fn combo_box_field(
     header: &'static str,
     placeholder: &'static str,
     items: impl Into<Prop<Vec<SelectItem>>>,
     value: impl Into<Prop<Option<SharedString>>>,
-    disabled: impl Into<Prop<bool>>,
+    disabled: Prop<bool>,
     on_change: impl Fn(SharedString) + 'static,
 ) -> impl IntoElement {
     let theme = FluentTheme::current();
@@ -271,8 +256,6 @@ pub fn fluent_combo_box(
     let last_pointer = stored(None);
     let items = items.into();
     let value = value.into();
-    let disabled = disabled.into();
-
     let chosen_title = computed(move || {
         let chosen = value.get()?;
         items
@@ -328,7 +311,7 @@ pub fn fluent_combo_box(
             motion.finish();
         }
     });
-    let field = nsh_base::select()
+    nsh_base::select()
         .items(items)
         .value(move || SelectValue::from(value.get()))
         .disabled(disabled)
@@ -627,8 +610,38 @@ pub fn fluent_combo_box(
                                 .accessibility_elements_hidden(true),
                         ),
                 ),
-        );
+        )
+}
 
+/// A single-choice ComboBox: `header` names the choice, `placeholder` shows
+/// while nothing is chosen, and `items` are the choices by their stable
+/// values. The caller owns the value and follows `on_change`.
+/// Typing locates a row; it does not edit a query. For free text with suggestions,
+/// see [`crate::controls::fluent_auto_suggest_box`].
+///
+/// ```no_run
+/// use fluent_nsh::controls::fluent_combo_box;
+/// use nsh_base::SelectItem;
+/// use nsh_core::prelude::*;
+/// # fn picker() -> impl IntoElement {
+/// let selected = signal(None::<SharedString>);
+/// let items = vec![SelectItem::new("navy", "Navy blue")];
+/// fluent_combo_box("Color", "Pick a color", items, selected,
+///     false, move |value| selected.set(Some(value)))
+/// # }
+/// ```
+pub fn fluent_combo_box(
+    header: &'static str,
+    placeholder: &'static str,
+    items: impl Into<Prop<Vec<SelectItem>>>,
+    value: impl Into<Prop<Option<SharedString>>>,
+    disabled: impl Into<Prop<bool>>,
+    on_change: impl Fn(SharedString) + 'static,
+) -> impl IntoElement {
+    let theme = FluentTheme::current();
+    let p = theme.palette;
+    let disabled: Prop<bool> = disabled.into();
+    let field = combo_box_field(header, placeholder, items, value, disabled, on_change);
     view()
         .flex_col()
         .gap(px(4.0))

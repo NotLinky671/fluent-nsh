@@ -84,9 +84,21 @@ while ($request = [Console]::ReadLine()) {
                 $result = @($root.FindAll('Descendants', $condition) | ForEach-Object { Read-Element $_ })
             }
             { $_ -match '^(focus|invoke|expand|collapse|toggle) ' } {
-                $operation, $name = $request.Split(' ', 2)
+                $operation, $rest = $request.Split(' ', 2)
+                # A tab separates an optional control type filter from the name,
+                # because names such as "Alpha Enabled" contain spaces.
+                $name, $role = $rest.Split([char]9, 2)
                 $match = [Windows.Automation.PropertyCondition]::new(
                     [Windows.Automation.AutomationElement]::NameProperty, $name)
+                # Optional control type filter, e.g. "focus Value ControlType.Edit",
+                # disambiguates a text box from a slider with the same name.
+                if ($role) {
+                    $typeName = $role -replace '^ControlType\.', ''
+                    $typeCondition = [Windows.Automation.PropertyCondition]::new(
+                        [Windows.Automation.AutomationElement]::ControlTypeProperty,
+                        [Windows.Automation.ControlType]::$typeName)
+                    $match = [Windows.Automation.AndCondition]::new($match, $typeCondition)
+                }
                 # A popup may precede its owner in the UIA tree. A menu row
                 # named like the trigger (e.g. Green) is not the collapse target.
                 if ($operation -eq 'collapse') {

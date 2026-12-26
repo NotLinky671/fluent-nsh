@@ -5,6 +5,7 @@ use nsh_core::prelude::AdaptiveColor;
 mod auto_suggest_box;
 mod button;
 mod checkbox;
+mod color_picker;
 mod combo_box;
 mod drop_down_button;
 mod drop_down_chevron;
@@ -40,6 +41,7 @@ pub use self::button::{
     fluent_toggle_button_with, fluent_toggle_icon_button,
 };
 pub use self::checkbox::{CheckboxState, fluent_checkbox};
+pub use self::color_picker::{ColorPickerSettings, ColorSpectrumShape, fluent_color_picker};
 pub use self::combo_box::fluent_combo_box;
 pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_button};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
