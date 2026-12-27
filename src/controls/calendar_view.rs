@@ -369,7 +369,7 @@ impl Calendar {
         };
         self.navigate(Page { date, ..page });
     }
-    fn grid(self: &Rc<Self>, focused: Signal<bool>) -> nsh_core::element::View {
+    fn grid(self: &Rc<Self>) -> nsh_core::element::View {
         let page = self.page.get();
         let settings = self.settings;
         let p = self.theme.palette();
@@ -455,7 +455,14 @@ impl Calendar {
                     .items_center()
                     .justify_center()
                     .rounded(px(if days { 19. } else { 26. }))
-                    .border(px(1.))
+                    .border(px(if today { 0. } else { 1. }))
+                    .border_color(move || {
+                        if !today && on.get() {
+                            p.accent_fill
+                        } else {
+                            CLEAR
+                        }
+                    })
                     .role(AccessibilityRole::Button)
                     .label(SharedString::from(name))
                     .disabled(settings.disabled)
@@ -472,12 +479,15 @@ impl Calendar {
                             p.accent_fill
                         }
                     })
-                    .border_color(move || if on.get() { p.accent_fill } else { CLEAR })
                     .hover(move |s| {
-                        s.bg(if today {
-                            p.accent_fill_hover
-                        } else {
-                            p.subtle_fill_hover
+                        s.bg(move || {
+                            if !today {
+                                p.subtle_fill_hover
+                            } else if on.get() {
+                                p.accent_fill
+                            } else {
+                                p.accent_fill_hover
+                            }
                         })
                         .border_color(move || {
                             if on.get() && !today {
@@ -488,17 +498,52 @@ impl Calendar {
                         })
                     })
                     .active(move |s| {
-                        s.bg(if today {
-                            p.accent_fill_pressed
-                        } else {
-                            p.subtle_fill_pressed
+                        s.bg(move || {
+                            if !today {
+                                p.subtle_fill_pressed
+                            } else if on.get() {
+                                p.accent_fill
+                            } else {
+                                p.accent_fill_pressed
+                            }
                         })
                     })
                     .focusable(false)
                     .on_press(move |_: &()| {
                         this.grid_node.focus();
-                        focused.set(false);
                         this.activate(d)
+                    })
+                    // Concentric fills share the same center. Only the inner
+                    // disk changes brush when a selected today is hovered.
+                    .when(today && days, |cell| {
+                        cell.child(
+                            view()
+                                .absolute()
+                                .inset(px(1.))
+                                .rounded(px(18.))
+                                .pointer_events(PointerEvents::None)
+                                .opacity(move || f32::from(on.get()))
+                                .bg(p.on_accent)
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .inset(px(2.))
+                                        .rounded(px(16.))
+                                        .bg(move || {
+                                            if settings.disabled.get() {
+                                                p.accent_fill_disabled
+                                            } else {
+                                                p.accent_fill
+                                            }
+                                        })
+                                        .group_hover_named("calendar-cell", move |s| {
+                                            s.bg(p.accent_fill_hover)
+                                        })
+                                        .group_active_named("calendar-cell", move |s| {
+                                            s.bg(p.accent_fill_pressed)
+                                        }),
+                                ),
+                        )
                     })
                     .child(
                         text(SharedString::from(label))
@@ -520,22 +565,13 @@ impl Calendar {
                     cell = cell.child(
                         view()
                             .absolute()
-                            .inset(px(-2.))
+                            .inset(px(if today { -1. } else { -2. }))
                             .rounded(px(28.))
                             .border(px(1.))
-                            .border_color(move || if focused.get() { p.focus } else { CLEAR })
-                            .group_hover_named("calendar-cell", |s| s.border_color(CLEAR))
-                            .pointer_events(PointerEvents::None),
-                    );
-                }
-                if today && days {
-                    cell = cell.child(
-                        view()
-                            .absolute()
-                            .inset(px(0.))
-                            .rounded(px(18.))
-                            .border(px(2.))
-                            .border_color(move || if on.get() { p.on_accent } else { CLEAR })
+                            .border_color(CLEAR)
+                            .group_focus_visible_named("calendar-grid", move |s| {
+                                s.border_color(p.focus)
+                            })
                             .group_hover_named("calendar-cell", |s| s.border_color(CLEAR))
                             .pointer_events(PointerEvents::None),
                     );
@@ -613,7 +649,8 @@ pub fn fluent_calendar_view(
         .flex_row()
         .items_center()
         .h(px(48.))
-        .px(px(4.))
+        .px(px(7.))
+        .gap(px(6.))
         .border_b(px(1.))
         .border_color(p.border)
         .child(
@@ -622,7 +659,7 @@ pub fn fluent_calendar_view(
                 ButtonAppearance::Subtle,
                 computed(move || settings.disabled.get() || page.get().mode == Mode::Decade),
                 move || heading.navigate(page.get_untracked().up()),
-                view().pl(px(11.)).bind_opacity(&motion.header).child(
+                view().pl(px(8.)).bind_opacity(&motion.header).child(
                     text(title)
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD),
@@ -651,13 +688,13 @@ pub fn fluent_calendar_view(
                 }),
                 move || c.navigate(page.get_untracked().step(n)),
                 svg(nsh_core::element::ImageSrc::svg_markup(&markup))
-                    .size(px(12.))
+                    .size(px(16.))
                     .text_color(p.ink),
             )
-            .size(px(38.)),
+            .w(px(32.))
+            .h(px(34.)),
         );
     }
-    let focused = signal(false);
     let keys = calendar.clone();
     let capture = interaction::button_activation_keys()
         .chain(
@@ -688,17 +725,13 @@ pub fn fluent_calendar_view(
         .overflow_hidden()
         .focusable(move || !settings.disabled.get())
         .disabled(settings.disabled)
-        .on_focus(move || focused.set(true))
-        .on_blur(move || focused.set(false))
-        .on_key_down(move |e: &KeyEvent| {
-            focused.set(true);
-            keys.key(e)
-        })
+        .group_named("calendar-grid")
+        .on_key_down(move |e: &KeyEvent| keys.key(e))
         .child(
             view()
                 .bind_scale(&motion.scale)
                 .bind_opacity(&motion.opacity)
-                .child(dynamic(move || calendar.grid(focused))),
+                .child(dynamic(move || calendar.grid())),
         );
     view()
         .flex_col()

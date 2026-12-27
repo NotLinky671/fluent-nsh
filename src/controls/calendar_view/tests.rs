@@ -179,7 +179,11 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
             .unwrap()
     };
     let rest = style(&batch.items, day);
-    assert_eq!((rest.2, rest.3), (1., 19.));
+    assert_eq!((rest.2, rest.3), (0., 19.));
+    for label in ["Previous", "Next"] {
+        let button = named(&batch.items, label).unwrap();
+        assert!(batch.items.iter().any(|item|matches!(item, MountItem::Frame {id,frame} if *id==button && frame.size.width.0==32. && frame.size.height.0==34.)));
+    }
     for id in [day, ordinary] {
         core.set_states(id, nsh_core::tailwind::state::HOVERED);
         let hover = style(&core.commit().unwrap().items, id);
@@ -206,11 +210,43 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
     assert!(core.component_event(day, EventKind::Press, &EventPayload::None));
     let clicked = core.commit().unwrap();
     assert!(named(&clicked.items, "1 [2026-12-26]").is_some());
-    assert!(clicked.items.iter().any(|item| {
-        matches!(item, MountItem::ViewStyle { style, .. }
-            if style.borders.widths.top.0 == 2. && style.border_radius.0 == 18.
-                && style.borders.colors[0] != rest.1)
-    }));
+    let disk = |radius: f32| {
+        batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewStyle { id, style }
+                    if style.border_radius.0 == radius && style.borders.widths.top.0 == 0. =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let ring = disk(18.);
+    let center = disk(16.);
+    assert!(clicked.items.iter().any(
+        |item| matches!(item,MountItem::ViewStyle{id,style} if *id==ring && style.opacity==1.)
+    ));
+    for _ in 0..2 {
+        for state in [nsh_core::tailwind::state::HOVERED, 0] {
+            core.set_states(day, state);
+            let update = core.commit().unwrap();
+            let fill = style(&update.items, center);
+            assert_eq!(fill.0 == rest.0, state == 0);
+            for item in &update.items {
+                if let MountItem::ViewStyle { id, style } = item {
+                    if *id == ring {
+                        assert_eq!(style.opacity, 1.);
+                    }
+                    if *id == day {
+                        assert_eq!(style.background_color, rest.0);
+                    }
+                }
+            }
+        }
+    }
     for key in ["ArrowRight", "Enter"] {
         let mut event = KeyEvent::default();
         event.key = key.into();
@@ -231,7 +267,7 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
         let active = named(&scope.items, active).unwrap();
         let neighbor = named(&scope.items, neighbor).unwrap();
         let current = style(&scope.items, active);
-        assert_eq!((current.0, current.3), (rest.0, 26.));
+        assert_eq!((current.0, current.2, current.3), (rest.0, 0., 26.));
         // A retained neighbor may not emit a style delta on zoom. Hover
         // and leave it to observe its actual resting brush on both pages.
         for id in [active, neighbor] {

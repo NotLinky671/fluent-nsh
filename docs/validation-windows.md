@@ -1,5 +1,11 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 选中环与导航按钮（2026-12-27）
+
+基线 `8f3a0b2`，Windows x86_64、rustc 1.98.0、NSH 0.9.0。根据两张用户截图修正选中今天的悬停状态和当前月份的额外焦点圈。原先用普通焦点事件画圈，鼠标按下后可能再次收到焦点事件。现在由网格的 `focus-visible` 状态驱动键盘焦点环。今天的选中样式改用三个同心填充，白色层不再随悬停隐藏。导航按钮从相邻的 38 DIP 方块改为 32 × 34 DIP，间距 6 DIP，图标可见宽度约 8 DIP。
+
+`cargo test --locked --lib calendar_view -- --nocapture` 七项通过，见 `target/rings2.log`。无窗口挂载测试检查导航按钮的实际布局、今天和当前月年的零描边、选中今天后连续两轮悬停与移出，确认外层底色和白色层保持，中心填充随状态切换。未改翻页或缩放动画，未运行桌面探针，原生焦点和不同缩放下的像素对齐未实测。
+
 ## CalendarView 样式与翻页复核（2026-12-27）
 
 基线 `2914835`，Windows x86_64、rustc 1.98.0、NSH 0.9.0。对照用户提供的六张参考图、WinUI `144a053` 的圆形模板、`CalendarViewBaseItemChrome` 和 `ScrollToDateWithAnimation`。旧实现日期悬停加深边线，选中线 2 DIP，月和年选择页只有三行，翻页位移固定为 40 DIP。修正后标题靠左，采用内置 Filled caret，两种选择页均为四行。公开 API 未变。
