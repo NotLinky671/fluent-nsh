@@ -29,14 +29,15 @@ fn choice(
 }
 fn example() -> impl IntoElement {
     let p = FluentTheme::current().palette();
-    let selected = signal(Vec::<CalendarDate>::new());
+    let today = CalendarDate::from_ymd_opt(2026, 12, 26).unwrap();
+    let selected = signal(vec![today]);
     let labels = signal(CheckboxState::Checked);
     let scope = signal(CheckboxState::Checked);
     let mode = signal(SharedString::from("Single"));
     let calendar = signal(SharedString::from("GregorianCalendar"));
     let language = signal(SharedString::from("English"));
     let settings = CalendarViewSettings {
-        today: CalendarDate::from_ymd_opt(2026, 12, 26).unwrap(),
+        today,
         group_labels: computed(move || labels.get() == CheckboxState::Checked).into(),
         out_of_scope: computed(move || scope.get() == CheckboxState::Checked).into(),
         selection_mode: computed(move || match mode.get().as_ref() {

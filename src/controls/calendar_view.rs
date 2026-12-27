@@ -1,6 +1,9 @@
 //! Inline calendar with controlled, potentially disjoint selection.
 use super::{ButtonAppearance, CLEAR, fluent_icon_button, interaction};
-use crate::FluentTheme;
+use crate::{
+    FluentTheme,
+    icons::{IconStyle, icon_variant},
+};
 pub use chrono::NaiveDate as CalendarDate;
 use chrono::{Datelike, Days, Local, Months};
 use nsh_core::{
@@ -100,16 +103,38 @@ impl Page {
     fn decade(self, offset: i32) -> i32 {
         (self.date.year() + offset) / 10 * 10 - offset
     }
-    fn item(self, index: u32, offset: i32) -> CalendarDate {
+    fn item(self, index: i32, offset: i32) -> CalendarDate {
         let d = self.date;
         match self.mode {
             Mode::Month => {
                 let start = d.with_day(1).unwrap();
                 start - Days::new(start.weekday().num_days_from_sunday().into())
-                    + Days::new(index.into())
+                    + chrono::Duration::days(index.into())
             }
-            Mode::Year => date(d.year(), index + 1),
-            Mode::Decade => date(self.decade(offset) + index as i32 - 1, 1),
+            Mode::Year => date(
+                d.year() + index.div_euclid(12),
+                index.rem_euclid(12) as u32 + 1,
+            ),
+            Mode::Decade => {
+                // Four columns stay aligned when successive decades share a row.
+                let first = self.decade(offset);
+                date(first - (first + offset - 2).rem_euclid(4) + index, 1)
+            }
+        }
+    }
+    fn row_height(self) -> f32 {
+        if self.mode == Mode::Month { 40. } else { 70. }
+    }
+    fn rows_to(self, next: Self, offset: i32) -> i32 {
+        if self.mode != next.mode {
+            return 0;
+        }
+        let first = self.item(0, offset);
+        let target = next.item(0, offset);
+        match self.mode {
+            Mode::Month => (target - first).num_weeks() as i32,
+            Mode::Year => (target.year() - first.year()) * 3,
+            Mode::Decade => (target.year() - first.year()) / 4,
         }
     }
     fn step(self, n: i32) -> Self {
@@ -139,7 +164,11 @@ impl Page {
                 mode: Mode::Year,
             },
             Mode::Year => Self {
-                date: shift(self.date, d.month() as i32 - self.date.month() as i32),
+                date: shift(
+                    self.date,
+                    (d.year() - self.date.year()) * 12 + d.month() as i32
+                        - self.date.month() as i32,
+                ),
                 mode: Mode::Month,
             },
             Mode::Month => Self { date: d, ..self },
@@ -148,7 +177,7 @@ impl Page {
     fn matches(self, d: CalendarDate) -> bool {
         match self.mode {
             Mode::Month => self.date == d,
-            Mode::Year => self.date.month() == d.month(),
+            Mode::Year => self.date.year() == d.year() && self.date.month() == d.month(),
             Mode::Decade => self.date.year() == d.year(),
         }
     }
@@ -162,7 +191,7 @@ impl Page {
             Mode::Year => year.to_string(),
             Mode::Decade => {
                 let first = self.decade(offset) + offset;
-                format!("{first} – {}", first + 9)
+                format!("{first} - {}", first + 9)
             }
         }
     }
@@ -193,12 +222,14 @@ struct Motion {
     opacity: AnimatedValue,
     scale: AnimatedValue,
     y: AnimatedValue,
+    extra: Signal<(i32, i32)>,
+    generation: Signal<u64>,
 }
 const CURVE: Easing = Easing::Bezier(0.4, 0., 0.2, 1.);
-fn tracks(old: Page, new: Page, reduced: bool) -> [(f32, f32, f32); 4] {
+fn tracks(old: Page, new: Page, offset: i32, reduced: bool) -> [(f32, f32, f32); 4] {
     let zoom = old.mode != new.mode;
     let scale = if new.mode > old.mode { 1.29 } else { 0.84 };
-    let y = if new.date > old.date { 40. } else { -40. };
+    let y = old.rows_to(new, offset) as f32 * new.row_height();
     let track = |from, to, ms, enabled: bool| {
         if reduced || !enabled {
             (to, to, 0.)
@@ -210,7 +241,7 @@ fn tracks(old: Page, new: Page, reduced: bool) -> [(f32, f32, f32); 4] {
         track(0., 1., 167., zoom),
         track(0., 1., 350., zoom),
         track(scale, 1., 350., zoom),
-        track(y, 0., 200., !zoom),
+        track(y, 0., 300., !zoom),
     ]
 }
 impl Motion {
@@ -220,19 +251,49 @@ impl Motion {
             opacity: animated_value(1.),
             scale: animated_value(1.),
             y: animated_value(0.),
+            extra: signal((0, 0)),
+            generation: signal(0),
         }
     }
-    fn play(self, old: Page, new: Page, reduced: bool) {
+    fn play(self, old: Page, new: Page, offset: i32, reduced: bool) {
+        let generation = self.generation.get_untracked().wrapping_add(1);
+        self.generation.set(generation);
+        let delta = old.rows_to(new, offset);
+        let (before, after) = self.extra.get_untracked();
+        let union = ((before + delta).max(0), (after - delta).max(0));
+        // Bound the number of mounted rows during extended key repeat.
+        let resume = before + after > 0 && union.0 + union.1 <= 12;
+        self.extra.set(if reduced || delta == 0 {
+            (0, 0)
+        } else if resume {
+            union
+        } else {
+            (delta.max(0), (-delta).max(0))
+        });
         for (value, (from, to, ms)) in [self.header, self.opacity, self.scale, self.y]
             .into_iter()
-            .zip(tracks(old, new, reduced))
+            .zip(tracks(old, new, offset, reduced))
         {
             value.stop();
             if ms == 0. {
                 value.set(to)
             } else {
-                value.set(from);
-                value.timing(to, ms, CURVE);
+                if value == self.y && resume {
+                    // Rebase on the compositor's live position, including a
+                    // reversal between two frames. No async readback needed.
+                    value.set_offset(from);
+                    value.flatten_offset();
+                } else {
+                    value.set(from);
+                }
+                let end = value.timing(to, ms, CURVE);
+                if value == self.y {
+                    spawn(async move {
+                        if end.await && self.generation.get_untracked() == generation {
+                            self.extra.set((0, 0))
+                        }
+                    });
+                }
             }
         }
     }
@@ -255,7 +316,8 @@ impl Calendar {
         self.page.set(next);
         let offset = self.settings.identifier.get_untracked().offset();
         if old.mode != next.mode || old.item(0, offset) != next.item(0, offset) {
-            self.motion.play(old, next, self.theme.reduced_motion())
+            self.motion
+                .play(old, next, offset, self.theme.reduced_motion())
         }
     }
     fn activate(&self, d: CalendarDate) {
@@ -328,12 +390,29 @@ impl Calendar {
                     .child(text(name).text_size(px(12.)).text_color(p.ink))
             })));
         }
-        let (rows, cols) = if days { (6, 7) } else { (3, 4) };
-        for row in 0..rows {
-            let mut line = view().flex_row();
+        let (rows, cols) = if days { (6, 7) } else { (4, 4) };
+        // Lay out the union of the two viewports once. Overlapping weeks
+        // are the same row, not two copies sliding past each other.
+        let (before, after) = self.motion.extra.get();
+        let first = -before;
+        let h = page.row_height();
+        let mut strip = view()
+            .absolute()
+            .top(px(first as f32 * h))
+            .bind_translate_y(&self.motion.y);
+        for row in first..rows + after {
+            let mut line =
+                view()
+                    .flex_row()
+                    .h(px(h))
+                    .flex_shrink_0()
+                    .when(!(0..rows).contains(&row), |v| {
+                        v.pointer_events(PointerEvents::None)
+                            .accessibility_elements_hidden(true)
+                    });
             for col in 0..cols {
                 let d = page.item(row * cols + col, offset);
-                let (w, h) = if days { (40., 40.) } else { (70., 94.) };
+                let w = if days { 40. } else { 70. };
                 let slot = view().w(px(w)).h(px(h)).items_center().justify_center();
                 if d != bounded(d) {
                     line = line.child(slot);
@@ -354,12 +433,16 @@ impl Calendar {
                 let name = if days { d.to_string() } else { label.clone() };
                 let outside = match page.mode {
                     Mode::Month => d.month() != page.date.month(),
-                    Mode::Year => false,
+                    Mode::Year => d.year() != page.date.year(),
                     Mode::Decade => {
                         !(page.decade(offset)..page.decade(offset) + 10).contains(&d.year())
                     }
                 };
-                let today = days && d == settings.today;
+                let today = Page {
+                    date: settings.today,
+                    mode: page.mode,
+                }
+                .matches(d);
                 let selected = self.selected;
                 let on = computed(move || {
                     days && settings.selection_mode.get() != CalendarSelectionMode::None
@@ -367,12 +450,12 @@ impl Calendar {
                 });
                 let this = self.clone();
                 let mut cell = view()
-                    .w(px(w - 2.))
-                    .h(px(h - 2.))
+                    .size(px(if days { 38. } else { 52. }))
+                    .group_named("calendar-cell")
                     .items_center()
                     .justify_center()
-                    .rounded(px(if days { 19. } else { 4. }))
-                    .border(px(2.))
+                    .rounded(px(if days { 19. } else { 26. }))
+                    .border(px(1.))
                     .role(AccessibilityRole::Button)
                     .label(SharedString::from(name))
                     .disabled(settings.disabled)
@@ -381,28 +464,40 @@ impl Calendar {
                         ..Default::default()
                     })
                     .bg(move || {
-                        if today {
+                        if !today {
+                            CLEAR
+                        } else if settings.disabled.get() {
+                            p.accent_fill_disabled
+                        } else {
                             p.accent_fill
-                        } else if on.get() {
+                        }
+                    })
+                    .border_color(move || if on.get() { p.accent_fill } else { CLEAR })
+                    .hover(move |s| {
+                        s.bg(if today {
+                            p.accent_fill_hover
+                        } else {
                             p.subtle_fill_hover
-                        } else {
-                            CLEAR
-                        }
+                        })
+                        .border_color(move || {
+                            if on.get() && !today {
+                                p.accent_fill_hover
+                            } else {
+                                CLEAR
+                            }
+                        })
                     })
-                    .border_color(move || {
-                        if focused.get() && page.matches(d) {
-                            p.focus
-                        } else if on.get() {
-                            if today { p.on_accent } else { p.accent_fill }
+                    .active(move |s| {
+                        s.bg(if today {
+                            p.accent_fill_pressed
                         } else {
-                            CLEAR
-                        }
+                            p.subtle_fill_pressed
+                        })
                     })
-                    .hover(move |s| s.border_color(p.muted))
-                    .active(move |s| s.border_color(p.ink))
                     .focusable(false)
                     .on_press(move |_: &()| {
                         this.grid_node.focus();
+                        focused.set(false);
                         this.activate(d)
                     })
                     .child(
@@ -420,20 +515,62 @@ impl Calendar {
                                 }
                             }),
                     );
-                if days && d.day() == 1 && settings.group_labels.get() {
+                // Keep keyboard focus outside the selected item's 1 DIP stroke.
+                if page.matches(d) {
                     cell = cell.child(
-                        text(SharedString::from(month()))
+                        view()
                             .absolute()
-                            .top(px(-1.))
-                            .text_size(px(8.))
-                            .text_color(if today { p.on_accent } else { p.muted }),
+                            .inset(px(-2.))
+                            .rounded(px(28.))
+                            .border(px(1.))
+                            .border_color(move || if focused.get() { p.focus } else { CLEAR })
+                            .group_hover_named("calendar-cell", |s| s.border_color(CLEAR))
+                            .pointer_events(PointerEvents::None),
+                    );
+                }
+                if today && days {
+                    cell = cell.child(
+                        view()
+                            .absolute()
+                            .inset(px(0.))
+                            .rounded(px(18.))
+                            .border(px(2.))
+                            .border_color(move || if on.get() { p.on_accent } else { CLEAR })
+                            .group_hover_named("calendar-cell", |s| s.border_color(CLEAR))
+                            .pointer_events(PointerEvents::None),
+                    );
+                }
+                if settings.group_labels.get()
+                    && ((days && d.day() == 1) || (page.mode == Mode::Year && d.month() == 1))
+                {
+                    cell = cell.child(
+                        text(SharedString::from(if days {
+                            month()
+                        } else {
+                            (d.year() + offset).to_string()
+                        }))
+                        .absolute()
+                        .top(px(if days { 0. } else { 6. }))
+                        .text_size(px(8.))
+                        .text_color(if today {
+                            p.on_accent
+                        } else {
+                            p.muted
+                        }),
                     );
                 }
                 line = line.child(slot.child(cell));
             }
-            body = body.child(line);
+            strip = strip.child(line);
         }
-        body
+        body.child(
+            view()
+                .relative()
+                .w(px(280.))
+                .h(px(rows as f32 * h))
+                .overflow_hidden()
+                .child(strip),
+        )
     }
 }
 
@@ -485,19 +622,21 @@ pub fn fluent_calendar_view(
                 ButtonAppearance::Subtle,
                 computed(move || settings.disabled.get() || page.get().mode == Mode::Decade),
                 move || heading.navigate(page.get_untracked().up()),
-                view()
-                    .w_full()
-                    .pl(px(10.))
-                    .bind_opacity(&motion.header)
-                    .child(
-                        text(title)
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD),
-                    ),
+                view().pl(px(11.)).bind_opacity(&motion.header).child(
+                    text(title)
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
             )
+            .flex_row()
+            .justify_start()
             .flex_1(),
         );
-    for (n, name, glyph) in [(-1, "Previous", "▲"), (1, "Next", "▼")] {
+    for (n, name, glyph) in [(-1, "Previous", "caret_up"), (1, "Next", "caret_down")] {
+        let markup = icon_variant(glyph, 12, IconStyle::Filled, None)
+            .expect("bundled calendar caret")
+            .svg_markup()
+            .expect("valid caret SVG");
         let c = calendar.clone();
         header = header.child(
             fluent_icon_button(
@@ -511,7 +650,9 @@ pub fn fluent_calendar_view(
                     }
                 }),
                 move || c.navigate(page.get_untracked().step(n)),
-                text(glyph).text_size(px(10.)),
+                svg(nsh_core::element::ImageSrc::svg_markup(&markup))
+                    .size(px(12.))
+                    .text_color(p.ink),
             )
             .size(px(38.)),
         );
@@ -549,12 +690,14 @@ pub fn fluent_calendar_view(
         .disabled(settings.disabled)
         .on_focus(move || focused.set(true))
         .on_blur(move || focused.set(false))
-        .on_key_down(move |e: &KeyEvent| keys.key(e))
+        .on_key_down(move |e: &KeyEvent| {
+            focused.set(true);
+            keys.key(e)
+        })
         .child(
             view()
                 .bind_scale(&motion.scale)
                 .bind_opacity(&motion.opacity)
-                .bind_translate_y(&motion.y)
                 .child(dynamic(move || calendar.grid(focused))),
         );
     view()

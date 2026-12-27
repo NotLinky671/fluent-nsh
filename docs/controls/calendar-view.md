@@ -4,9 +4,15 @@
 
 `fluent_calendar_view` 由调用方持有选中日期，默认 Single，重复激活取消，Multiple 逐个切换，None 只浏览。调用方决定是否写回一次完整提案。控件持有当前页与键盘位置。NSH Calendar 的连续区间不能表达离散多选，因此复用原生按压节点、标题按钮和动画值。默认本地今天、周日起、六周、显示月首标签和邻月弱化。标题逐级上钻，年份和月份逐级返回。
 
-[独立样张](../../showcase/src/bin/calendar_view.rs) 固定今天为 2026-12-26。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
+[独立样张](../../showcase/src/bin/calendar_view.rs) 固定今天为 2026-12-26 并初始选中它。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
 
 网格是一个 Tab 停点，方向键按格或行移动，PageUp / PageDown 翻页，Ctrl + ↑ / ↓ 切换层级，Enter / 空格激活。日期节点公开按钮角色、ISO 日期和选中状态。未实现完整 UIA Grid / Table 模式、滚动惯性、禁选日、密度条或任意日历系统。日期范围为公历 1 至 9999 年，Thai 采用现代佛历年份偏移 543，语言仅切换英文和中文月份、星期。禁用阻止导航和选择。
+
+## 网格与状态
+
+日期页为 7 × 6，月和年选择页为 4 × 4，保留相邻范围的项目。月份按年份和月份共同匹配今天，年份按年匹配。年代页按参考图的列对齐方式连续排布，2020 - 2029 页从 2018 开始，到 2033 结束。标题左对齐，导航用仓库 Fluent System Icons 的 `caret_up` 和 `caret_down`（12 Filled）替代模板的 EDDB / EDDC。
+
+圆形模板设置 `CalendarItemBorderThickness=1`。[CalendarViewBaseItemChrome](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp) 的 `TodaySelectedInnerBorderThickness` 为 2 DIP。今天被选中时画强调色外沿和白色内环，悬停按参考图隐藏内环并换用次级强调填充。普通项目悬停用次级弱填充，已选日期保留强调色细线。高对比度沿用主题画刷。
 
 ## 动效
 
@@ -14,6 +20,6 @@
 |---|---|---|
 |进入、离开、按下、松开日期或切换选中|状态画刷|即时改变边线和填充，观察边缘色|
 |切换层级|旧层 150 ms 退出，新层 350 ms 从 1.29 或 0.84 缩放至 1 并淡入，标题 167 ms|保留入场，旧层即时卸载，观察中心与边缘、标题透明度|
-|前后翻页|ScrollViewer 动画|以短距离垂直入场近似，检查方向和归零|
+|前后翻页|`ScrollToDateWithAnimation` 以目标和首个可见项目的行差乘行高，交给 `ChangeViewWithOptionalAnimation`|星期栏固定。裁剪区内连续排布新旧两页覆盖的行，按实际行差平移到零。系统 Direct Manipulation 的曲线和时长无法从调用点确定，采用 300 ms、`cubic-bezier(0.4,0,0.2,1)` 近似。标题和范围颜色即刻更新。|
 
-动画不延迟提交。新导航替换旧动画，减少动效直接到终态。
+动画不延迟提交。快速翻页时在当前位移上叠加新行差，旧任务不能清除新行。为限制连续按键时的节点数量，超过 12 行额外内容时从上个目标重新开始。减少动效直接到终态。

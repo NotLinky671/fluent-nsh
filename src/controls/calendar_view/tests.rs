@@ -22,7 +22,7 @@ fn zoom_preserves_day_until_shorter_month() {
     let p = month(2024, 2, 29);
     let decade = p.up().up();
     assert_eq!(decade.step(1).date.year(), 2034);
-    let year = decade.down(decade.item(6, 0));
+    let year = decade.down(decade.item(7, 0));
     assert_eq!(year, month(2025, 2, 28).up());
     assert_eq!(year.down(year.item(11, 0)), month(2025, 12, 28));
     assert_eq!(month(2024, 1, 31).step(1), p);
@@ -34,10 +34,10 @@ fn thai_decades_align_on_displayed_years() {
     let p = month(2026, 12, 26);
     let offset = CalendarIdentifier::Thai.offset();
     assert_eq!(p.title(CalendarLanguage::Chinese, offset), "2569年12月");
-    assert_eq!(p.up().up().item(10, offset).year(), 2026);
+    assert_eq!(p.up().up().item(11, offset).year(), 2026);
     assert_eq!(
         p.up().up().step(1).title(CalendarLanguage::English, offset),
-        "2570 – 2579"
+        "2570 - 2579"
     );
 }
 #[test]
@@ -55,16 +55,19 @@ fn proposals_toggle_replace_and_preserve_unrelated_days() {
 fn sample_forward_reverse_zoom_and_reduced_motion() {
     let page = month(2026, 12, 26);
     for (a, b, i, start, end, ms) in [
-        (page, page.step(1), 3, 40., 0., 200.),
-        (page, page.step(-1), 3, -40., 0., 200.),
+        (page, page.step(1), 3, 160., 0., 300.),
+        (page, page.step(-1), 3, -160., 0., 300.),
+        (page.up(), page.up().step(1), 3, 210., 0., 300.),
+        (page.up().up(), page.up().up().step(1), 3, 210., 0., 300.),
+        (page.up().up(), page.up().up().step(-1), 3, -140., 0., 300.),
         (page, page.up(), 2, 1.29, 1., 350.),
         (page.up(), page, 2, 0.84, 1., 350.),
         (page, page.up(), 0, 0., 1., 167.),
         (page, page.up(), 1, 0., 1., 350.),
     ] {
-        let (from, to, duration_ms) = tracks(a, b, false)[i];
+        let (from, to, duration_ms) = tracks(a, b, 0, false)[i];
         assert_eq!((from, to, duration_ms), (start, end, ms));
-        assert_eq!(tracks(a, b, true)[i], (end, end, 0.));
+        assert_eq!(tracks(a, b, 0, true)[i], (end, end, 0.));
         let values = sample_driver(
             Driver::Timing {
                 to,
@@ -96,6 +99,28 @@ fn sample_forward_reverse_zoom_and_reduced_motion() {
     }
 }
 
+#[test]
+fn gallery_scopes_are_continuous_across_pages() {
+    let dec = month(2026, 12, 26);
+    let year = dec.up();
+    assert_eq!(year.item(15, 0), date(2027, 4));
+    assert_eq!(year.down(year.item(12, 0)), month(2027, 1, 26));
+    assert!(!year.matches(date(2027, 12)));
+    let decade = year.up();
+    assert_eq!(decade.item(0, 0), date(2018, 1));
+    assert_eq!(decade.item(15, 0), date(2033, 1));
+    assert!(decade.matches(date(2026, 1)));
+    for p in [dec, year, decade, month(2026, 8, 1)] {
+        for n in [-1, 1] {
+            let target = p.step(n);
+            let rows = p.rows_to(target, 0);
+            let cols = if p.mode == Mode::Month { 7 } else { 4 };
+            for i in 0..cols * 4 {
+                assert_eq!(p.item(i, 0), target.item(i - rows * cols, 0));
+            }
+        }
+    }
+}
 #[component]
 fn TestCalendar() -> impl IntoElement {
     let calls = signal(0);
@@ -138,6 +163,34 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
         })
     };
     let day = named(&batch.items, "2026-12-26").unwrap();
+    let ordinary = named(&batch.items, "2026-12-12").unwrap();
+    let style = |items: &[MountItem], node| {
+        items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewStyle { id, style } if *id == node => Some((
+                    style.background_color,
+                    style.borders.colors[0],
+                    style.borders.widths.top.0,
+                    style.border_radius.0,
+                )),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let rest = style(&batch.items, day);
+    assert_eq!((rest.2, rest.3), (1., 19.));
+    for id in [day, ordinary] {
+        core.set_states(id, nsh_core::tailwind::state::HOVERED);
+        let hover = style(&core.commit().unwrap().items, id);
+        assert_ne!(hover.0, style(&batch.items, id).0);
+        assert_eq!(hover.1, rest.1, "hover must keep the transparent edge");
+        core.set_states(id, 0);
+        assert_eq!(
+            style(&core.commit().unwrap().items, id),
+            style(&batch.items, id)
+        );
+    }
     let grid = batch
         .items
         .iter()
@@ -151,12 +204,45 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
         })
         .unwrap();
     assert!(core.component_event(day, EventKind::Press, &EventPayload::None));
-    assert!(named(&core.commit().unwrap().items, "1 [2026-12-26]").is_some());
+    let clicked = core.commit().unwrap();
+    assert!(named(&clicked.items, "1 [2026-12-26]").is_some());
+    assert!(clicked.items.iter().any(|item| {
+        matches!(item, MountItem::ViewStyle { style, .. }
+            if style.borders.widths.top.0 == 2. && style.border_radius.0 == 18.
+                && style.borders.colors[0] != rest.1)
+    }));
     for key in ["ArrowRight", "Enter"] {
         let mut event = KeyEvent::default();
         event.key = key.into();
         event.default_prevented = true;
         assert!(core.component_event(grid, EventKind::KeyDown, &EventPayload::Key(event)));
     }
-    assert!(named(&core.commit().unwrap().items, "2 [2026-12-27]").is_some());
+    let selected = core.commit().unwrap();
+    assert!(named(&selected.items, "2 [2026-12-27]").is_some());
+    let border = style(
+        &selected.items,
+        named(&selected.items, "2026-12-27").unwrap(),
+    );
+    assert_eq!((border.1, border.2), (rest.0, 1.));
+    let header = named(&batch.items, "December 2026").unwrap();
+    for (active, neighbor) in [("Dec", "Nov"), ("2026", "2025")] {
+        assert!(core.component_event(header, EventKind::Press, &EventPayload::None));
+        let scope = core.commit().unwrap();
+        let active = named(&scope.items, active).unwrap();
+        let neighbor = named(&scope.items, neighbor).unwrap();
+        let current = style(&scope.items, active);
+        assert_eq!((current.0, current.3), (rest.0, 26.));
+        // A retained neighbor may not emit a style delta on zoom. Hover
+        // and leave it to observe its actual resting brush on both pages.
+        for id in [active, neighbor] {
+            core.set_states(id, nsh_core::tailwind::state::HOVERED);
+            let over = style(&core.commit().unwrap().items, id);
+            assert_eq!(over.1, rest.1);
+            core.set_states(id, 0);
+            let baseline = style(&core.commit().unwrap().items, id);
+            assert_ne!(over.0, baseline.0);
+            assert_eq!(baseline.0, if id == active { rest.0 } else { rest.1 });
+            assert_eq!(baseline.3, 26.);
+        }
+    }
 }

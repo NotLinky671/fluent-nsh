@@ -1,5 +1,15 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 样式与翻页复核（2026-12-27）
+
+基线 `2914835`，Windows x86_64、rustc 1.98.0、NSH 0.9.0。对照用户提供的六张参考图、WinUI `144a053` 的圆形模板、`CalendarViewBaseItemChrome` 和 `ScrollToDateWithAnimation`。旧实现日期悬停加深边线，选中线 2 DIP，月和年选择页只有三行，翻页位移固定为 40 DIP。修正后标题靠左，采用内置 Filled caret，两种选择页均为四行。公开 API 未变。
+
+`cargo test --locked --lib calendar_view -- --nocapture` 七项通过，见 `target/scope3.log`。无窗口 `Core` 挂载测试在日期、月份和年份页分别注入 HOVERED 和清除状态，检查普通项与当前项的背景变化和透明边线。选中今天检查 2 DIP 内环，方向键后 Enter 检查 1 DIP 强调色选中线。回归测试曾捕获焦点色覆盖选中线，修正后焦点环独立绘制。跨页测试检查相同行坐标对应同一日期，包含 2026-12 和 2026-08 等不同周数的月份。
+
+工作区格式、Clippy（所有目标，警告视为错误）、所有样张构建、Rust 1.98.0 官方 Cargo 文档生成及全量测试通过。348 项库测试、1 项样张测试、5 项文档测试通过，另有 5 项忽略。日志见 `target/scope-clippy.log`、`target/scope-build.log`、`target/scope-doc.log` 和 `target/scope-tests.log`。
+
+`sample_driver` 每 10 ms 取样。12 月前后翻页位移从 ±160 DIP 经 10 ms 的 ±159.60、150 ms 的 ±35.91，到 300 ms 归零。月份网格向后翻年为 210 → 209.48 → 47.13 → 0 DIP；年代网格前一页为 −140 → −139.65 → −31.42 → 0 DIP，后一页为 210 DIP。减少动效检查零位移。系统滚动时间曲线采用近似，未实测桌面帧、快速中断、主题、DPI 和原生输入。测试未接管桌面或关闭已有样张。
+
 ## CalendarView（2026-12-27）
 
 基线 `5a6178d` 加本次 CalendarView 变更，Windows x86_64、rustc 1.98.0、NSH 0.9.0。按用户要求不启动窗口、不注入桌面输入。用 `cargo test --locked --lib calendar_view -- --nocapture` 运行六项测试，通过。`Core` 和 `ApproxTextEngine` 在内存中挂载实际元素，按 ISO 标签定位 2026-12-26 并发送 Press，再向 284 DIP 高的键盘网格发送 ArrowRight、Enter，观察到两次提案分别为 26 日和 27 日。日期测试覆盖六周、跨年、闰年、边界、三级切换、佛历和离散多选。
