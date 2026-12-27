@@ -17,6 +17,8 @@
 
 ## 子系统与验证入口
 
+[CalendarView](../controls/calendar-view.md) 的[日期网格](../../src/controls/calendar_view.rs)持有浏览位置，调用方持有选中日期。[样张](../../showcase/src/bin/calendar_view.rs)提供五项设置，[无窗口测试](../../src/controls/calendar_view/tests.rs)覆盖日期、事件及动效采样。
+
 | 职责 | 源码与验证 |
 | --- | --- |
 | 应用启动、主题及窗口 | [根清单](../../Cargo.toml)固定 NSH 版本。[主题 API](../../src/theme.rs)绑定应用外观并提供配色。[窗口 API](../../src/window.rs)封装 Windows 和 AppKit 启动、标题栏、材质与回退。[Showcase 独立样张](../../showcase/src/bin)使用公开 API。 |

@@ -4,6 +4,11 @@ use nsh_core::prelude::AdaptiveColor;
 
 mod auto_suggest_box;
 mod button;
+mod calendar_view;
+pub use self::calendar_view::{
+    CalendarDate, CalendarIdentifier, CalendarLanguage, CalendarSelectionMode,
+    CalendarViewSettings, fluent_calendar_view,
+};
 mod checkbox;
 mod combo_box;
 mod drop_down_button;

@@ -1,5 +1,16 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView（2026-12-27）
+
+基线 `5a6178d` 加本次 CalendarView 变更，Windows x86_64、rustc 1.98.0、NSH 0.9.0。按用户要求不启动窗口、不注入桌面输入。用 `cargo test --locked --lib calendar_view -- --nocapture` 运行六项测试，通过。`Core` 和 `ApproxTextEngine` 在内存中挂载实际元素，按 ISO 标签定位 2026-12-26 并发送 Press，再向 284 DIP 高的键盘网格发送 ArrowRight、Enter，观察到两次提案分别为 26 日和 27 日。日期测试覆盖六周、跨年、闰年、边界、三级切换、佛历和离散多选。
+
+工作区 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo build --workspace --bins --locked` 通过。库测试 347 项、样张测试 1 项、文档测试 5 项通过，另有 5 项忽略。`cargo deny --locked check` 四类检查通过，保留重复依赖和未命中豁免等警告。日志见工作树 `target/final-clippy.log`、`target/final-tests.log`、`target/build.log`、`target/deny.log`。
+
+默认 Cargo 的文档构建在并行和单任务模式下均等待同一文件锁，改用 `rustup run 1.98.0 cargo doc --workspace --no-deps --locked` 通过，见 `target/doc-stock.log`。
+
+NSH `sample_driver` 每 10 ms 采样。翻页位移起点 ±40 DIP，10 ms 为 ±39.77，100 ms 为 ±8.98，200 ms 归零。上钻和返回从 1.29 / 0.84 开始，180 ms 为 1.060 / 0.967，350 ms 到 1。标题 90 ms 透明度 0.820，167 ms 到 1。网格 180 ms 透明度 0.793，350 ms 到 1。减少动效参数直接取终值。日志为工作树 `target/mount4.log`。仅验证驱动曲线及状态，未采集真实帧、快速中断、原生焦点、UIA、DPI 和主题截图，未做定向破坏。`scripts/windows/smoke_calendar_view.py` 仅检查 Python 语法，未启动桌面探针。
+
+
 各节只记录当时版本和环境的验证结果，不代表当前工作区已复验。`target/` 下的证据为本地产物。
 
 ## 早期库验证（NSH 0.7.2）
