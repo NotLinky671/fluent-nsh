@@ -536,7 +536,8 @@ fn probe_geometry_text(probe: &EditorSession) -> String {
         })
         .unwrap_or(pos);
     let origin = probe
-        .coords_at_pos(pos)
+        // At a soft wrap, use the line that starts with the math node.
+        .coords_at_pos(pos, 1)
         .or_else(|| probe.node_rect(pos))
         .map(|rect| (rect.origin.x.0 as f64, rect.origin.y.0 as f64))
         .unwrap_or((0.0, 0.0));

@@ -86,10 +86,10 @@ let mono = fluent_text_block(
 
 ## 枚举与语义
 
-- `TextWrapping`：`NoWrap` 不自动换行，单行超出槽位的部分按 `TextTrimming` 截断（`CharacterEllipsis` / `WordEllipsis`）或裁剪（`None` / `Clip`）；带显式换行的 `NoWrap` 文本保留各硬行并按 `max_lines` 计数，NSH 0.9.0 下超长的硬行仍可能折行（见[已知偏差](#已知偏差)）。`Wrap` 在词边界断开，词太长时在词内断开；`WrapWholeWords` 在本版本与 `Wrap` 相同（见[已知偏差](#已知偏差)）。
-- `TextTrimming`：`None` 与 `Clip` 都裁剪且不加省略号；`CharacterEllipsis` 与 `WordEllipsis` 都画尾部省略号（NSH 0.9.0 按字符截，不按整词）。
+- `TextWrapping`：`NoWrap` 不自动换行，单行超出槽位的部分按 `TextTrimming` 截断（`CharacterEllipsis` / `WordEllipsis`）或裁剪（`None` / `Clip`）；带显式换行的 `NoWrap` 文本保留各硬行并按 `max_lines` 计数，NSH 0.11.1 下超长的硬行仍可能折行（见[已知偏差](#已知偏差)）。`Wrap` 在词边界断开，词太长时在词内断开；`WrapWholeWords` 在本版本与 `Wrap` 相同（见[已知偏差](#已知偏差)）。
+- `TextTrimming`：`None` 与 `Clip` 都裁剪且不加省略号；`CharacterEllipsis` 与 `WordEllipsis` 都画尾部省略号（NSH 0.11.1 按字符截，不按整词）。
 - `TextAlignment`：`Left`、`Center`、`Right`、`Justify`，决定行在文本槽内的水平对齐。
-- `FontStyle`：`Normal`、`Italic`。WinUI 的 `Oblique` 在 NSH 0.9.0 不可用。
+- `FontStyle`：`Normal`、`Italic`。WinUI 的 `Oblique` 在 NSH 0.11.1 不可用。
 
 所有这些枚举都是元素构造时的取值；只有 `trimming` 是 `Prop` 可以响应式替换。
 
@@ -106,15 +106,15 @@ TextBlock 本身没有 WinUI 模板动画，也没有状态转换：它的外观
 ## 已知偏差
 
 - **行内排版**：只接受单段文本 `content`，未公开 WinUI 的 `Inlines` / `Run` / `Span` / `LineBreak`。需要混排样式时，请用多个 `TextBlock` 或其它容器组合。
-- **`WrapWholeWords`**：NSH 0.9.0 没有单独的整词换行模式，本版本与 `Wrap` 等价：放不下的长词仍会在词内断开。
+- **`WrapWholeWords`**：NSH 0.11.1 没有单独的整词换行模式，本版本与 `Wrap` 等价：放不下的长词仍会在词内断开。
 - **`WordEllipsis`**：NSH 按字符截断，`WordEllipsis` 与 `CharacterEllipsis` 表现相同（尾部省略号），不保证落在词边界。
-- **`FontStyle::Oblique`**：NSH 0.9.0 只提供 Normal 与 Italic。
+- **`FontStyle::Oblique`**：NSH 0.11.1 只提供 Normal 与 Italic。
 - **光学边距对齐**：`TextBlockStyle::trims_side_bearings()` 只是上游资源里 `OpticalMarginAlignment="TrimSideBearings"` 的记录，布局不应用它。
 - **`IsTextTrimmed` / `TextTrimming` 事件**：未公开；请用 `max_lines` 与固定尺寸布局控制截断。
 - **部分属性不是响应式的**：`font_weight`、`font_style`、`wrapping`、`alignment`、`style`、`selectable` 在 NSH 里是构造时样式，改值需要重建元素；响应式的是表中标「是」的字段。
 - **选择高亮**：`selection_color` 是单一 `Hsla`，不会像 `AdaptiveColor` 那样在深浅色间自动切换；未设置时颜色和复制菜单由 NSH 平台选择层决定。
 - **`LineStackingStrategy` / `TextLineBounds`**：没有单独公开；行高以 `LineHeight` 的数值近似，未提供 `MaxHeight` 的完整语义。
-- **`NoWrap` 的硬行宽度**：NSH 0.9.0 只在单行布局里同时禁止折行并在槽位边缘截断（`nsh-core` 的 `no_wrap` 只在 `max_lines == 0` 时保留，而单行截断走 `max_lines == 1` 布局）。因此单行 `NoWrap` 文本按槽位宽度截断或裁剪；含显式换行的 `NoWrap` 文本在 `max_lines` 为正时交给 NSH 的限行布局，超过槽位宽度的硬行会按词折行而不是被截断，`max_lines == 0` 时按自然宽度排版、不在槽位边缘截断。需要严格单行截断时请勿在 `NoWrap` 文本里放显式换行。
+- **`NoWrap` 的硬行宽度**：NSH 0.11.1 只在单行布局里同时禁止折行并在槽位边缘截断（`nsh-core` 的 `no_wrap` 只在 `max_lines == 0` 时保留，而单行截断走 `max_lines == 1` 布局）。因此单行 `NoWrap` 文本按槽位宽度截断或裁剪；含显式换行的 `NoWrap` 文本在 `max_lines` 为正时交给 NSH 的限行布局，超过槽位宽度的硬行会按词折行而不是被截断，`max_lines == 0` 时按自然宽度排版、不在槽位边缘截断。需要严格单行截断时请勿在 `NoWrap` 文本里放显式换行。
 
 ## 验证
 

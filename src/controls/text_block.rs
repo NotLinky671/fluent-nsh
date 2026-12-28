@@ -23,7 +23,7 @@ pub enum TextWrapping {
     NoWrap,
     /// Break at word boundaries, and inside a word when it cannot fit.
     Wrap,
-    /// Like [`TextWrapping::Wrap`]. NSH 0.9.0 has no independent
+    /// Like [`TextWrapping::Wrap`]. NSH 0.11.1 has no independent
     /// whole-word-only mode (see the known deviations in the component doc).
     WrapWholeWords,
 }
@@ -65,7 +65,7 @@ pub enum TextAlignment {
 /// WinUI `FontStyle`: the slant of the glyphs.
 ///
 /// This is a built style, not a signal: rebuild the element to change it.
-/// WinUI's `Oblique` is not available in NSH 0.9.0.
+/// WinUI's `Oblique` is not available in NSH 0.11.1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontStyle {
     /// Upright glyphs.
@@ -156,7 +156,7 @@ impl TextBlockStyle {
     /// Whether the style sets `OpticalMarginAlignment="TrimSideBearings"`:
     /// BodyLarge, BodyLargeStrong, Subtitle, Title, TitleLarge and Display do.
     ///
-    /// Informational only: NSH 0.9.0 has no optical-margin alignment, so
+    /// Informational only: NSH 0.11.1 has no optical-margin alignment, so
     /// [`fluent_text_block`] does not apply this to the laid-out text. It is
     /// kept so the typography table can be compared with the WinUI resource.
     pub const fn trims_side_bearings(self) -> bool {
@@ -176,7 +176,7 @@ impl TextBlockStyle {
 ///
 /// The reactive properties are [`Prop`]s (or take anything convertible to
 /// one): the text, font size, font family, foreground, trimming, max lines,
-/// line height, character spacing, padding and selection colour. NSH 0.9.0
+/// line height, character spacing, padding and selection colour. NSH 0.11.1
 /// applies font weight, font style, wrapping and alignment as built styles,
 /// so those are plain values here; rebuild the element to change them.
 ///
@@ -377,8 +377,8 @@ impl TextBlockSettings {
 ///
 /// WinUI counts every line — lines produced by wrapping and lines ended by
 /// an explicit newline — against `MaxLines`, and `0` means no limit. NSH
-/// 0.9.0 keeps `no_wrap` only while no positive line limit is set
-/// (`nsh-core-0.9.0/src/core/mod.rs:12123`: `no_wrap: max_lines == 0 &&
+/// 0.11.1 keeps `no_wrap` only while no positive line limit is set
+/// (`nsh-core-0.11.1/src/core/text.rs:399`: `no_wrap: max_lines == 0 &&
 /// no_wrap.unwrap_or(false)`), and only a positive limit makes its layout
 /// trim at the slot edge. Two consequences shape this mapping:
 ///
@@ -406,13 +406,13 @@ pub(crate) fn effective_line_count(
 }
 
 /// Whether NSH's text engine treats `text` as several hard lines
-/// (`nsh-platform-windows-0.9.0/src/text.rs:2818`).
+/// (`nsh-platform-windows-0.11.1/src/text.rs`).
 pub(crate) fn has_explicit_line_break(text: &str) -> bool {
     text.contains(['\n', '\r', '\u{2029}'])
 }
 
 /// The NSH overflow mode for a WinUI trimming mode. Both ellipsis modes
-/// produce a trailing ellipsis; NSH 0.9.0 has no word-boundary trimming.
+/// produce a trailing ellipsis; NSH 0.11.1 has no word-boundary trimming.
 pub(crate) fn ellipsize_mode(trimming: TextTrimming) -> EllipsizeMode {
     match trimming {
         TextTrimming::CharacterEllipsis | TextTrimming::WordEllipsis => EllipsizeMode::Tail,
@@ -688,7 +688,7 @@ mod tests {
             ellipsize_mode(TextTrimming::CharacterEllipsis),
             EllipsizeMode::Tail
         );
-        // NSH 0.9.0 trims characters, never whole words: WordEllipsis has no
+        // NSH 0.11.1 trims characters, never whole words: WordEllipsis has no
         // word-boundary equivalent and is documented as a known deviation.
         assert_eq!(
             ellipsize_mode(TextTrimming::WordEllipsis),

@@ -68,7 +68,7 @@ let formula = fluent_math_block(
 ## 字体与许可
 
 - 19 个 KaTeX 字体（`Main-Regular`、`Math-Italic`、`Size1..4` 等）来自 [KaTeX](https://github.com/KaTeX/KaTeX)，**SIL Open Font License 1.1**，版权归 Design Science, Inc.（2009–2010）与 Khan Academy（2014–2018）；允许随软件打包，不允许单独售卖字体，复制时保留版权与许可。
-- 字体字节由 NSH 0.9.0 的 `nsh_base::MATH_FONTS` 提供：一个 230 782 字节的 zstd 包，运行时解出 19 个 TTF，泄漏成 `'static` 后在进程内缓存。不读取系统字体，因此不依赖 Cambria Math，也不会因为机器没装数学字体而缺字。
+- 字体字节由 NSH 0.11.1 的 `nsh_base::MATH_FONTS` 提供：一个 230 782 字节的 zstd 包，运行时解出 19 个 TTF，泄漏成 `'static` 后在进程内缓存。不读取系统字体，因此不依赖 Cambria Math，也不会因为机器没装数学字体而缺字。
 - 没有把任何系统商业字体复制进仓库；数学字形全部是 OFL 字体。
 
 ## 排版模型

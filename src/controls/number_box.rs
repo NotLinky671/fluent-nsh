@@ -781,6 +781,7 @@ pub fn fluent_number_box(
             max: Some(to_f32(high)),
             now: Some(to_f32(current)),
             text: None,
+            ..Default::default()
         })
     })
     .accessibility_actions(vec![

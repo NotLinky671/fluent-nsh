@@ -739,6 +739,7 @@ fn shell(
                 } else {
                     format!("{} of {}", value, max_rating()).into()
                 }),
+                ..Default::default()
             })
         })
         // A read-only row offers no step, which is also how the platform reads

@@ -1187,6 +1187,7 @@ fn shell(
                 max: Some(high() as f32),
                 now: Some(shown() as f32),
                 text: Some(grid().text(shown()).into()),
+                ..Default::default()
             })
         })
         .accessibility_actions(vec![increment, decrement])

@@ -5,7 +5,7 @@
 //! by hard line breaks inside that node, so wrapping, `MaxLines`, trimming and
 //! selection work across the block rather than per paragraph. Paragraph
 //! formatting maps to text styles; per-paragraph alignment and margins are not
-//! available in NSH 0.9.0 (see `docs/controls/rich-text-block.md`).
+//! available in NSH 0.11.1 (see `docs/controls/rich-text-block.md`).
 
 use std::rc::Rc;
 

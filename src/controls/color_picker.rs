@@ -792,6 +792,7 @@ fn picker_slider(
                 max: Some(100.0),
                 now: Some(value.get() * 100.0),
                 text: Some(format!("{}%", (value.get() * 100.0).round() as i32).into()),
+                ..Default::default()
             })
         })
         .accessibility_actions(vec![
@@ -1296,6 +1297,7 @@ pub fn fluent_color_picker(
                     )
                     .into(),
                 ),
+                ..Default::default()
             })
         })
         .capture_keys(KeyCapture::keys(spectrum_capture))
