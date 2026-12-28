@@ -606,7 +606,6 @@ pub fn fluent_date_picker_with_open(
     };
 
     let dismiss = move || {
-        preview.set(None);
         change_open(false);
     };
     let on_dismiss: Rc<dyn Fn()> = Rc::new(dismiss);
