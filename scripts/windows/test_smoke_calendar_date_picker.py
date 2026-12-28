@@ -114,8 +114,14 @@ class MotionAssertionTests(unittest.TestCase):
             self.check_hide(records, 255, label='hide-rise')
         gaps = hide_trace()
         gaps.insert(3, hidden(75))
-        with self.assertRaisesRegex(AssertionError, 'vanished during the fade'):
+        with self.assertRaisesRegex(AssertionError, 'vanished while closing'):
             self.check_hide(gaps, 255, label='hide-gap')
+
+    def test_hide_window_blink_fails(self):
+        records = hide_trace()
+        records.insert(1, hidden(15))
+        with self.assertRaisesRegex(AssertionError, 'vanished while closing'):
+            self.check_hide(records, 255, label='hide-blink')
 
 
 if __name__ == '__main__':

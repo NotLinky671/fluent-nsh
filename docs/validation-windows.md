@@ -1,5 +1,14 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarDatePicker 关闭窗口闪烁修复（2026-12-28）
+
+基线 `04142d5` 加本次未提交变更，工作树/分支 `CalendarDatePicker`，Windows 11 x64 26300、150% DPI、NSH 0.9.0、rustc 1.98.0、Python 3.14.7 / Pillow 13.0.0。用户反馈点击空白处 CalendarView 消失会卡顿一下。
+
+- **旧版现象**。不移动真实鼠标、不激活窗口，仅用 `EnumWindows`/`IsWindowVisible` 轮询样张进程的 `NshPopup` 窗口，并对点击空白、字段与 Escape 三种关闭路径采样：每次关闭在约 58–80 ms 先隐藏或销毁 popup 窗口，约 76–103 ms 又显示窗口并继续淡出，随后约 172–206 ms 最终隐藏/销毁，造成一次可见的消失—重现闪烁。旧探针轨迹 `target/probe/calendar-date-picker/light/hide-trace.json` 与 `interrupt-show-trace.json` 中也存在关闭过程中的 `top=None` 间隙；旧 `check_hide` 只检查淡出段连续挂载，放过了淡出前的窗口消失。
+- **根因与修复**。浮层挂载条件原为 `is_open || closing`；`is_open` 变 false 时 region 条件先求值并卸载浮层，`closing = true` 要到随后用户 effect 才写入，下一帧重新挂载导致窗口闪烁。现新增独立 `mounted` 信号，`when` 只读 `mounted`；打开时置 true，普通淡出结束、减少动效关闭提交或减少动效切换完成时才置 false。公开 API、PopupThemeTransition 时长/曲线、焦点和回调语义未改。
+- **修复后复测**。`target/fix-final/visibility.log` 中点击空白（3 轮）、Escape（2 轮）和字段（2 轮）均只有一次连续的“可见 → 隐藏/销毁”，无隐藏后重现；`control` 空等期间窗口保持可见。探针新增外部空白关闭轨迹并收紧 `check_hide` / `interrupt_show` 为从首次可见到卸载全程不得出现 `None` 帧：`target/probe/calendar-date-picker-fix/light/outside-hide-trace.json` 为 0.0 ms 首次可见、5.9 ms 前保持 255、样本 `255→245→226→184→…→69→33→12`、淡出 97.1 ms、116.1 ms 卸载，顶边全程 57 且无间隙；字段关闭轨迹 0.5 ms 首次可见、23.2 ms 前保持 255、样本 `255→233→191→172→…→69→25`、淡出 84.3 ms、119.5 ms 卸载，无间隙；`interrupt-show` 轨迹顶边 44→47→57、透明度 84→69→56→38→31→19→9、最后可见 282.5 ms、约 288 ms 卸载，无间隙；`reduced-motion` 关闭可见帧到 0.1 ms，10.2 ms 前卸载。其余 `dark`、`high-contrast-preview`、`disabled`、`near-bottom` 用例通过；`light` 打开轨迹为首次可见 194.7 ms（延迟 101.2 ms）、顶边 44→56（12 px）、淡入 99.6 ms、位移持续到 375.9 ms，`near-bottom` 首次可见 184.7 ms（延迟 99.4 ms）、顶边 69→56（13 px）、淡入 85.1 ms。
+- **回归与工程验证**。新增反例 `test_hide_window_blink_fails` 与收紧后的 `check_hide` 要求关闭过程中出现隐藏帧即失败（旧 `target/probe/calendar-date-picker/light/hide-trace.json` 会报 `popup window vanished while closing`）；`python -m unittest discover -s scripts/windows -p 'test_*.py' -v` 共 21 项通过。`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked`（371 通过、0 失败、5 忽略）、`cargo build --workspace --bins --locked`、`cargo deny --locked check` 均通过；文档按既有变通（rustup 1.98.0 PATH 前置、清空 `RUSTC_WRAPPER`、`RUSTDOCFLAGS="-D warnings"`、独立目标目录 `target/final/doc`）通过。日志在 `target/fix-final/{fmt,clippy,test,build,deny,doc,py-tests,probe,visibility}.log`；最终样张二进制 SHA-256 为 `4eff1c6641ba99b3c486777beb5fc718af0160830743859b74bedecf8f7b833e`。未验证项沿用上一节：未在真实系统高对比度/减少动效开关、多显示器/负坐标/DPI 切换、macOS 运行环境复验。
+
 ## CalendarDatePicker（2026-12-28）
 
 基线 `4ea33b1` 加本次未提交变更，工作树 `CalendarDatePicker`（分支 `CalendarDatePicker`），Windows 11 x64 26300、150% DPI、NSH 0.9.0、rustc 1.98.0、Python 3.14.7 / Pillow 13.0.0。对照官方提交 `144a053`（含 `CalendarDatePicker_themeresources.xaml`、`CalendarView_themeresources.xaml`、`FlyoutBase_partial.cpp`、`calendardatepicker_partial.cpp`）与 Gallery `6da9e3a`。浮层直接复用现有 CalendarView 的内部入口 `fluent_calendar_view_with`，不自绘日历；探针在弹层内用 UIA 核对了月份标题按钮、42 个 ISO 日期按钮与 7 个星期文本。

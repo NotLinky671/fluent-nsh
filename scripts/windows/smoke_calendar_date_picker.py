@@ -270,11 +270,11 @@ def collect_open(probe, *, max_ms=1500, stop_on_settle=True):
     return frames
 
 
-def collect_close(probe, *, max_ms=1200):
-    """Post the trigger press to close and capture fade frames until unmounted."""
+def collect_close(probe, *, max_ms=1200, point=None):
+    """Post a press to close (trigger by default) and capture fade frames."""
     frames = []
     pid = pid_of(probe)
-    point = trigger_point(probe)
+    point = point or trigger_point(probe)
     started = time.perf_counter()
     click(probe.hwnd, *point)
     gone_at = None
@@ -409,7 +409,13 @@ def check_show(records, full, direction, *, label):
 def check_hide(records, full, *, label):
     visible = [(i, record) for i, record in enumerate(records) if record['top'] is not None]
     assert visible, f'{label}: popup never painted before closing'
+    first_index = visible[0][0]
     last_index, last = visible[-1]
+    # The overlay must stay mounted from the click until the final fade ends:
+    # unmounting and remounting the popup window during close is a visible blink.
+    assert all(records[i]['top'] is not None for i in range(first_index, last_index + 1)), (
+        f'{label}: popup window vanished while closing'
+    )
     assert last_index + 1 < len(records) and records[last_index + 1]['top'] is None, (
         f'{label}: popup did not unmount after fading'
     )
@@ -430,8 +436,6 @@ def check_hide(records, full, *, label):
         if full * 0.12 < value < full * 0.88
     ]
     assert len(middle) >= 1, f'{label}: no intermediate opacity frame during hide: {samples}'
-    # NSH can briefly hide and re-show the overlay window when close begins;
-    # the fade itself must stay continuously mounted and never jump back up.
     _, fade_start = visible[first_change - 1]
     fade_visible = visible[first_change - 1:]
     fade_tops = [record['top'] for _, record in fade_visible]
@@ -440,10 +444,6 @@ def check_hide(records, full, *, label):
     assert max(fade_tops) - min(fade_tops) <= 1, (
         f'{label}: hide moved the popup during the fade: {fade_tops}'
     )
-    assert all(
-        later_index == earlier_index + 1
-        for (earlier_index, _), (later_index, _) in zip(fade_visible, fade_visible[1:])
-    ), f'{label}: popup window vanished during the fade'
     fade_ms = last['ms'] - fade_start['ms']
     assert 30.0 <= fade_ms <= 260.0, f'{label}: opacity fade took {fade_ms:.1f} ms'
     gone_ms = records[last_index + 1]['ms']
@@ -636,11 +636,15 @@ def light_case(probe):
     wait_expanded(probe, 'Collapsed', popup_expected=False)
     wait_state(probe, other.isoformat(), 3)
 
-    # A press outside the overlay and anchor closes it.
+    # A press outside the overlay and anchor closes it with the same
+    # continuously mounted fade (no window blink).
     press_trigger(probe)
     wait_open_settled(probe)
     width, height = helpers.client_size(probe.hwnd)
-    click(probe.hwnd, 20, height - 40)
+    outside_frames = collect_close(probe, point=(20, height - 40))
+    outside_records = record_frames(outside_frames, sample)
+    outside_summary = check_hide(outside_records, 255, label='outside-hide')
+    save_trace(probe.out / 'outside-hide-trace.json', outside_records, outside_summary)
     wait_expanded(probe, 'Collapsed', popup_expected=False)
     wait_state(probe, other.isoformat(), 3)
 
@@ -706,8 +710,13 @@ def interrupt_show(probe, scale, selected):
                 break
         time.sleep(0)
     records = record_frames(frames, sample)
-    visible = [record for record in records if record['top'] is not None]
+    visible = [(i, record) for i, record in enumerate(records) if record['top'] is not None]
     assert visible, 'interrupted show left no frames'
+    first_index, last_index = visible[0][0], visible[-1][0]
+    assert all(records[i]['top'] is not None for i in range(first_index, last_index + 1)), (
+        'interrupted close vanished and remounted the popup'
+    )
+    visible = [record for _, record in visible]
     final_top = max(record['top'] for record in visible)
     # Translation settles to its final position and the fade only drops.
     assert any(record['top'] == final_top and record['sample'][0] < 220 for record in visible), (

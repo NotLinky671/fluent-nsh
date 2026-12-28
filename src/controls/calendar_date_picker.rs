@@ -317,6 +317,11 @@ pub fn fluent_calendar_date_picker_with_open(
     let flyout_ref = element_ref();
     let grid_ref = element_ref();
 
+    // `when` reads this instead of `is_open || closing`: user effects run
+    // after region bindings, so setting `closing` in the effect below would
+    // leave one commit with both false and unmount the live overlay before
+    // remounting it for the fade (a visible window blink on every close).
+    let mounted = signal(is_open.get_untracked());
     let closing = signal(false);
     let positioned = signal(false);
     let y = animated_value(0.0);
@@ -336,6 +341,7 @@ pub fn fluent_calendar_date_picker_with_open(
         generation.set(id);
         if open {
             let was_closing = closing.get_untracked();
+            mounted.set(true);
             closing.set(false);
             y.stop();
             opacity.stop();
@@ -365,6 +371,7 @@ pub fn fluent_calendar_date_picker_with_open(
                     field_anchor.focus_back(flyout_ref);
                     closing.set(false);
                     positioned.set(false);
+                    mounted.set(false);
                     y.set(-TRANSLATE_DISTANCE);
                     opacity.set(0.0);
                 });
@@ -379,6 +386,7 @@ pub fn fluent_calendar_date_picker_with_open(
                     if end.await && generation.get_untracked() == id && closing.get_untracked() {
                         closing.set(false);
                         positioned.set(false);
+                        mounted.set(false);
                     }
                 });
             }
@@ -395,6 +403,7 @@ pub fn fluent_calendar_date_picker_with_open(
         y.stop();
         opacity.stop();
         if is_open.get_untracked() {
+            mounted.set(true);
             closing.set(false);
             positioned.set(true);
             y.set(0.0);
@@ -402,6 +411,7 @@ pub fn fluent_calendar_date_picker_with_open(
         } else if closing.get_untracked() {
             closing.set(false);
             positioned.set(false);
+            mounted.set(false);
             y.set(-TRANSLATE_DISTANCE);
             opacity.set(0.0);
         }
@@ -615,7 +625,7 @@ pub fn fluent_calendar_date_picker_with_open(
         .child(header_row)
         .child(trigger)
         .child(when(
-            move || is_open.get() || closing.get(),
+            move || mounted.get(),
             move || {
                 let notify = Rc::clone(&notify);
                 let on_pick = move |values: Vec<CalendarDate>| match values.first().copied() {
