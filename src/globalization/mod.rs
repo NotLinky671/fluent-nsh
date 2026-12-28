@@ -207,8 +207,30 @@ impl Calendar {
             target = if n < 0 {
                 self.year_start(target - Duration::days(1))
             } else {
-                self.year_start(target + Duration::days(390))
+                let probe = target + Duration::days(390);
+                if self.is_native(probe) == self.is_native(target) {
+                    self.year_start(probe)
+                } else {
+                    // A partial year at a calendar boundary can be shorter
+                    // than the probe. Find the first day outside this year.
+                    let mut last = target;
+                    let mut next = probe;
+                    while (next - last).num_days() > 1 {
+                        let mid = last + Duration::days((next - last).num_days() / 2);
+                        if self.is_native(mid) == self.is_native(target)
+                            && self.parts(mid).year == self.parts(target).year
+                        {
+                            last = mid;
+                        } else {
+                            next = mid;
+                        }
+                    }
+                    next
+                }
             }
+        }
+        if self.is_native(target) != self.is_native(d) {
+            return target;
         }
         let year = self.parts(target).year;
         let source = self.month_start(d);

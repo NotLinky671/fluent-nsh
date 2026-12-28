@@ -154,9 +154,15 @@ impl Page {
     fn down(self, d: CalendarDate, cal: &Locale) -> Self {
         match self.mode {
             Mode::Decade => Self {
-                date: bounded(
-                    cal.shift_years(self.date, cal.parts(d).year - cal.parts(self.date).year),
-                ),
+                // Display years on opposite sides of a fallback boundary
+                // have different epochs. The cell already has its civil date.
+                date: if cal.is_native(self.date) != cal.is_native(d) {
+                    d
+                } else {
+                    bounded(
+                        cal.shift_years(self.date, cal.parts(d).year - cal.parts(self.date).year),
+                    )
+                },
                 mode: Mode::Year,
             },
             Mode::Year => Self {
