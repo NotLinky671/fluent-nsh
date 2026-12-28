@@ -593,6 +593,9 @@ pub fn fluent_combo_box(
                             })
                             .truncate()
                             .text_size(px(14.0))
+                            // Match the header's line box so the single-line clip
+                            // leaves room below the baseline for g, p and y.
+                            .line_height(px(20.0))
                             .text_color(move || {
                                 if disabled.get() {
                                     p.disabled_text
@@ -651,6 +654,56 @@ pub fn fluent_combo_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[component]
+    fn Descenders() -> impl IntoElement {
+        view().children(
+            [
+                (94., "SelectionMode", "Single"),
+                (208., "CalendarIdentifier", "GregorianCalendar"),
+                (208., "Language", "English"),
+            ]
+            .map(|(width, header, label)| {
+                view().w(px(width)).child(fluent_combo_box(
+                    header,
+                    "",
+                    vec![SelectItem::new(label, label)],
+                    signal(Some(SharedString::from(label))),
+                    false,
+                    |_| {},
+                ))
+            }),
+        )
+    }
+
+    #[test]
+    fn trigger_reserves_a_full_line_for_descenders() {
+        use nsh_core::{Core, MountItem, Points, Size, element::Root};
+        #[cfg(windows)]
+        let engine = nsh_platform_windows::DWriteTextEngine::default();
+        #[cfg(not(windows))]
+        let engine = nsh_core::ApproxTextEngine;
+        let mut core = Core::new(
+            engine,
+            Size {
+                width: Points(360.),
+                height: Points(400.),
+            },
+        );
+        core.mount_root(&Root::new::<Descenders>(|| ()));
+        let batch = core.commit().unwrap();
+        for name in ["Language", "Single", "GregorianCalendar", "English"] {
+            let content = batch
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MountItem::Text { text, content, .. } if text.text == name => Some(content),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing text {name}"));
+            assert_eq!(content.size.height.0, 20., "{name}");
+        }
+    }
 
     fn clip_edges(split: &SplitOpen, radius: f32, height: f32) -> (f32, f32) {
         let (clip, _) = split.clip(radius).resolve(size(px(200.0), px(height)));

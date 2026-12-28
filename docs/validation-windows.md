@@ -1,5 +1,11 @@
 # Windows 组件库与独立样张验证记录
 
+## ComboBox 字母下伸部（2026-12-28）
+
+基线 `7344b41`，Windows x86_64、NSH 0.9.0。CalendarView 样张的 `Single`、`GregorianCalendar` 和 `English` 复用 `fluent_combo_box`。用户截图中字段里的 `g` 底部被截，标题 `Language` 完整。用 NSH 的 `DWriteTextEngine` 无窗口挂载时，旧代码的 `English` 内容区为 18 DIP，标题为 20 DIP，20 DIP 断言失败。为字段值和共用的占位符设置 20 DIP 行高后，三个值及标题的内容区均为 20 DIP。字段高度仍为 32 DIP，未改弹层行或动画。
+
+`cargo test --locked --lib combo_box` 五项通过，包含上述回归测试及原有动效测试。日志见 `target/descender-before.log`、`target/descender-after.log`。未启动真实窗口，未进行原生像素复验。
+
 ## CalendarView 初始状态和字重（2026-12-28）
 
 基线 `7681c86`，Windows x86_64、NSH 0.9.0。Showcase 初始选择为空，仍从系统本地日期定位今天。无窗口挂载样张检查今天的框为 38 × 38 DIP、半径 19 DIP、零描边、有填充，且无日期选中。直径沿用参考图约 40 DIP 格内的 38 DIP 圆，选中外圈在原直径内绘制。WinUI 模板 `CalendarViewWeekDayFontWeight` 为 SemiBold。无窗口挂载控件检查七个英文星期为 600、中文年月标题依次为 600 / 400 / 600 / 400，英文标题保持 600。`cargo test --locked --lib calendar_view` 八项通过，见 `target/type-test.log`。未修改动画，未打开桌面窗口核对实际字体和像素。

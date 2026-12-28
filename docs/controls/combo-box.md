@@ -41,6 +41,7 @@ fluent_combo_box(
 | 项 | 值 | 依据 |
 | --- | --- | --- |
 | 字段高度 | 32 DIP | 模板 `ComboBoxMinHeight`。 |
+| 字段文字 | 14 DIP 字号、20 DIP 行高 | 选中值和占位符沿用标题行高，为 `g`、`p`、`y` 等字母在基线以下的部分留出空间。单行超宽时仍在末尾省略。 |
 | 字段最小宽度 | 64 DIP | 模板 `ComboBoxThemeMinWidth`。 |
 | 字段圆角 | 4 DIP | `ControlCornerRadius`。 |
 | 字段边框 | 1 DIP，顶 `CONTROL_EDGE`、底 `CONTROL_EDGE_STRONG` | WinUI 的 `ControlElevationBorderBrush` 是 3px 纵向渐变；NSH 每边一色，用软顶/硬底近似，深色下翻转。 |
