@@ -54,6 +54,7 @@ See the component table below for all available `--bin` targets.
 | CheckBox | `fluent_checkbox` | [checkbox.md](docs/controls/checkbox.md) | `checkbox` |
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
 | CalendarView | `fluent_calendar_view`, `CalendarViewSettings`, `CalendarDate`, `CalendarSelectionMode`, `CalendarIdentifier`, `CalendarLanguage`, [`globalization::Calendar`](src/globalization/mod.rs) | [calendar-view.md](docs/controls/calendar-view.md) | `calendar_view` |
+| CalendarDatePicker | `fluent_calendar_date_picker`, `fluent_calendar_date_picker_with_open`, `CalendarDatePickerSettings` | [calendar-date-picker.md](docs/controls/calendar-date-picker.md) | `calendar_date_picker` |
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
@@ -70,6 +71,8 @@ See the component table below for all available `--bin` targets.
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
 
 RatingControl draws its stars as Fluent System Icons rather than the `RatingItemFontInfo` glyphs, and `RatingItemImageInfo` is not implemented. Values are `-1` for "not rated"; `is_read_only` and `is_clear_enabled` keep WinUI's semantics. See [rating-control.md](docs/controls/rating-control.md).
+
+CalendarDatePicker is a caller-owned date field with the `select a date` placeholder, a default ±100-year range and a proposal-based `change` callback. Its flyout reuses the existing CalendarView and follows WinUI's PopupThemeTransition (367 ms slide, linear 83 ms fade after an 83 ms hold, linear 83 ms fade out), reduced motion, range clamping and flipping. `Calendar::format` formats dates; field states, flyout styling, accessibility gaps and unsupported properties are in [calendar-date-picker.md](docs/controls/calendar-date-picker.md).
 
 NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing it back to `value` keeps it. Inline / Compact spin buttons, expression evaluation, both validation modes and the known deviations are covered in [number-box.md](docs/controls/number-box.md).
 

@@ -54,6 +54,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | CheckBox | `fluent_checkbox` | [checkbox.md](docs/controls/checkbox.md) | `checkbox` |
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
 | CalendarView | `fluent_calendar_view`, `CalendarViewSettings`, `CalendarDate`, `CalendarSelectionMode`, `CalendarIdentifier`, `CalendarLanguage`, [`globalization::Calendar`](src/globalization/mod.rs) | [calendar-view.md](docs/controls/calendar-view.md) | `calendar_view` |
+| CalendarDatePicker | `fluent_calendar_date_picker`, `fluent_calendar_date_picker_with_open`, `CalendarDatePickerSettings` | [calendar-date-picker.md](docs/controls/calendar-date-picker.md) | `calendar_date_picker` |
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
@@ -70,6 +71,8 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
+
+CalendarDatePicker 是调用方持有日期的日期字段，占位默认 `select a date`、日期约束默认前后 100 年，`change` 是提案；浮层直接复用现有 CalendarView，带 WinUI PopupThemeTransition（367 ms 位移、延迟 83 ms 后线性 83 ms 淡入、线性 83 ms 淡出）、减少动效、范围限制与上下翻转，字段引用 `Calendar::format` 格式化日期。字段状态、浮层外观、无障碍与未实现属性的差异见 [calendar-date-picker.md](docs/controls/calendar-date-picker.md)。
 
 NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 

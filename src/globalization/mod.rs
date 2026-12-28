@@ -58,6 +58,7 @@ pub struct Calendar {
     language: CalendarLanguage,
     id: CalendarIdentifier,
     cache: RefCell<HashMap<NaiveDate, Rc<Parts>>>,
+    formatted: RefCell<HashMap<(NaiveDate, String), String>>,
 }
 impl Calendar {
     pub fn new(language: CalendarLanguage, id: CalendarIdentifier) -> Self {
@@ -75,6 +76,7 @@ impl Calendar {
             language,
             id,
             cache: RefCell::default(),
+            formatted: RefCell::default(),
         }
     }
     /// Week start indexed from Sunday (0) through Saturday (6).
@@ -143,6 +145,49 @@ impl Calendar {
         }
         cache.insert(d, p.clone());
         p
+    }
+    /// Format a date with the localized short-date pattern, or with a WinUI
+    /// `DateTimeFormatter` template such as
+    /// `"{dayofweek.full}, {month.full} {day.integer}, {year.full}"`.
+    /// Empty templates use the localized short date.
+    pub fn format(&self, d: NaiveDate, template: Option<&str>) -> String {
+        let template = template.filter(|t| !t.is_empty());
+        let key = (d, template.unwrap_or_default().to_owned());
+        if let Some(text) = self.formatted.borrow().get(&key) {
+            return text.clone();
+        }
+        let text = self
+            .native
+            .as_ref()
+            .and_then(|n| n.format(d, template))
+            .unwrap_or_else(|| self.fallback_format(d, template));
+        let mut cache = self.formatted.borrow_mut();
+        if cache.len() >= 1024 {
+            cache.clear();
+        }
+        cache.insert(key, text.clone());
+        text
+    }
+    fn fallback_format(&self, d: NaiveDate, template: Option<&str>) -> String {
+        let zh = self.language == CalendarLanguage::Chinese;
+        let Some(template) = template else {
+            return if zh {
+                format!("{:04}/{:02}/{:02}", d.year(), d.month(), d.day())
+            } else {
+                format!("{:02}/{:02}/{:04}", d.month(), d.day(), d.year())
+            };
+        };
+        let parts = self.parts(d);
+        let mut out = String::new();
+        for part in parse_template(template) {
+            match part {
+                FormatPart::Literal(text) => out.push_str(text),
+                FormatPart::Token { name, arg } => {
+                    out.push_str(&fallback_token(self, d, &parts, name, arg, zh))
+                }
+            }
+        }
+        out
     }
     // Count Hebrew leap months before this year. Align each 4-column
     // viewport to the same continuous sequence, even in 13-month years.
@@ -237,5 +282,118 @@ impl Calendar {
         let start = self.month_start(d);
         (start + Duration::days(i64::from(day.max(1)) - 1))
             .min(self.next(start) - Duration::days(1))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FormatPart<'a> {
+    Literal(&'a str),
+    Token { name: &'a str, arg: Option<&'a str> },
+}
+
+/// Split a WinUI `DateTimeFormatter` template into literal runs and tokens.
+pub(crate) fn parse_template(template: &str) -> Vec<FormatPart<'_>> {
+    let mut parts = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        if open > 0 {
+            parts.push(FormatPart::Literal(&rest[..open]));
+        }
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            parts.push(FormatPart::Literal(&rest[open..]));
+            return parts;
+        };
+        let raw = &after[..close];
+        let (name, arg) = match raw.split_once('(') {
+            Some((name, arg)) => (name, arg.strip_suffix(')')),
+            None => (raw, None),
+        };
+        parts.push(FormatPart::Token { name, arg });
+        rest = &after[close + 1..];
+    }
+    if !rest.is_empty() {
+        parts.push(FormatPart::Literal(rest));
+    }
+    parts
+}
+
+fn fallback_token(
+    cal: &Calendar,
+    d: NaiveDate,
+    parts: &Parts,
+    name: &str,
+    arg: Option<&str>,
+    zh: bool,
+) -> String {
+    let padded = |value: u32, width: usize| match arg {
+        Some(arg) if arg.parse::<usize>().ok() == Some(width) => format!("{value:0width$}"),
+        _ => value.to_string(),
+    };
+    match name {
+        "year.full" => parts.year.to_string(),
+        "year.abbreviated" => format!("{:02}", parts.year.rem_euclid(100)),
+        "month.full" => {
+            if zh {
+                format!("{}月", parts.month)
+            } else if cal.id == CalendarIdentifier::Gregorian {
+                d.format("%B").to_string()
+            } else {
+                parts.month_label.clone()
+            }
+        }
+        "month.abbreviated" => {
+            if zh {
+                format!("{}月", parts.month)
+            } else if cal.id == CalendarIdentifier::Gregorian {
+                d.format("%b").to_string()
+            } else {
+                parts.month_label.clone()
+            }
+        }
+        "month.integer" | "month.numeric" => padded(parts.month, 2),
+        "day.integer" | "day.numeric" => padded(parts.day, 2),
+        "dayofweek.full" => {
+            let index = d.weekday().num_days_from_sunday() as usize;
+            if zh {
+                [
+                    "星期日",
+                    "星期一",
+                    "星期二",
+                    "星期三",
+                    "星期四",
+                    "星期五",
+                    "星期六",
+                ][index]
+                    .to_owned()
+            } else {
+                d.format("%A").to_string()
+            }
+        }
+        "dayofweek.abbreviated" => {
+            let index = d.weekday().num_days_from_sunday() as usize;
+            if arg == Some("2") {
+                cal.weekdays()[index].clone()
+            } else if zh {
+                ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][index].to_owned()
+            } else {
+                d.format("%a").to_string()
+            }
+        }
+        "era.full" => {
+            if zh {
+                "公元".to_owned()
+            } else {
+                "Anno Domini".to_owned()
+            }
+        }
+        "era.abbreviated" => {
+            if zh {
+                "公元".to_owned()
+            } else {
+                "AD".to_owned()
+            }
+        }
+        _ => String::new(),
     }
 }

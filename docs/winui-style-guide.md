@@ -41,6 +41,7 @@ WinUI 以中性的窗口底色、内容层、控件填充和描边建立层级�
 | `SubtleFillColorSecondary` | `#09000000` | `#0FFFFFFF` |
 | `SubtleFillColorTertiary` | `#06000000` | `#0AFFFFFF` |
 | `ControlFillColorDefault` | `#B3FFFFFF` | `#0FFFFFFF` |
+| `ControlFillColorInputActive` | `#FFFFFF` | `#B31E1E1E` |
 | `ControlFillColorSecondary` | `#80F9F9F9` | `#15FFFFFF` |
 | `ControlFillColorTertiary` | `#4DF9F9F9` | `#08FFFFFF` |
 | `ControlFillColorDisabled` | `#4DF9F9F9` | `#0BFFFFFF` |
@@ -70,6 +71,8 @@ Fluent NSH 在独立背景层上做 83 ms 线性过渡。边框、文字和焦�
 MenuFlyout 使用 250 ms、`cubic-bezier(0,0,0,1)` 的入场揭示和 83 ms 线性退场淡出。Fluent NSH 保持弹层定位不变，内部面板以实际高度的 50% 为初始偏移，连同文字滑入固定裁剪边界；退场使用 NSH Menu 的透明度过渡。未单独复现 WinUI 的独立边框缩放。详见 [DropDownButton 菜单动效](controls/drop-down-button.md#菜单动效)。
 
 WinUI MenuFlyout 默认使用 Desktop Acrylic 系统背景。NSH 0.9 的独立弹窗不能直接模糊宿主页面，本库把 [In-app Acrylic](../src/material.rs) 放在宿主的轻关闭覆盖层，用与浮动导航相同的背景滤镜、着色和噪点近似。菜单越过宿主边界、关闭透明效果或启用高对比度时，弹窗使用整块实色。
+
+CalendarDatePicker 的浮层使用 WinUI `PopupThemeTransition`（[FlyoutBase](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/dxaml/lib/FlyoutBase_partial.cpp)）：Bottom 起态 `y=-50` DIP、Top 起态 `y=+50` DIP，367 ms、`cubic-bezier(0.1,0.9,0.2,1.0)` 到 0；透明度 0→1 线性 83 ms、延迟 83 ms；关闭时平移保持 0，透明度线性 83 ms 到 0。字段颜色是模板 `KeyTime="0"` 的离散切换，不套用按钮的 83 ms 填充过渡。详见 [CalendarDatePicker 动效](controls/calendar-date-picker.md#动效)。
 
 ### 动效核对方法
 
@@ -107,6 +110,7 @@ WinUI MenuFlyout 默认使用 Desktop Acrylic 系统背景。NSH 0.9 的独立�
 | ContentDialog | 标题 20 Semibold，正文 14，分区内边距 24。模板的宽度范围 320–548，高度范围 184–756。 | [尺寸资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L12-L18) · [内容模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/ContentDialog_themeresources.xaml#L223-L249) |
 | TextBox | 正文 14，默认 Header 字重 Normal。表单自定义标签按实际语义选择排版角色。 | [字体默认值](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/TextBox_themeresources.xaml#L181-L188) · [Header 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/TextBox_themeresources.xaml#L335) |
 | RatingControl | 星形字号 32、行高 32，星形按 `FontSize / 2` 绘制，星间距默认取「实测星宽 − 字号」（`MUX_RatingControlDefaultFontInfo` 字形 E735/E734），标题左间距 12、标题字号默认 `Caption`。**没有缩放动效**：`Scale.X/Y` 的表达式动画 `max(-0.0005 * scalar * (starCenter − focal)^2 + scalar, 0.5)` 自始存在，但 WinUI 3 从不改写焦点（`starsScaleFocalPoint` 恒为 `c_noPointerOverMagicNumber = -100`），任何星都取到下限 `0.5`，所以星恒以 16 DIP 绘制；悬停只改填充（`ceil` 到整星）与 `CommonStates` 画刷，且即时切换。按下星带捕获指针，**释放**时按 `ceil(x / 实际星带宽 * MaxRating)` 提交（可负，从而支持拖出清除）；`IsClearEnabled` 时点已满值星清除，`PlaceholderValue` 只在 `Value = -1` 时显示。 | [主题资源](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/RatingControl/RatingControl_themeresources.xaml)和[模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/RatingControl/RatingControl.xaml)和[代码](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/RatingControl/RatingControl.cpp) |
+| CalendarDatePicker | 字段最小高 32、圆角 4、四边 1 DIP，标题 14/20 且下边距 8，日期文字 14/20、左 12 下 2，右侧 32 DIP 图标列居中 12 DIP 日历图标；占位默认 `select a date`，默认范围 `today` 前后 100 年，组标签默认隐藏、邻月日期默认显示。字段状态（Normal/PointerOver/Pressed/Disabled + Selected）全部离散切换，无 BrushTransition。浮层圆角 8、内边距 0、与字段间隙 4 DIP，复用现有 CalendarView 而不自绘；CalendarDatePicker 模板清空 FlyoutPresenter 的边框与内边距，只保留 CalendarView 自己的 1 DIP 边框（高对比度也是 1 DIP，区别于通用 FlyoutPresenter 的 2 DIP）。PopupThemeTransition：位移 ±50 DIP / 367 ms / `cubic-bezier(0.1,0.9,0.2,1.0)`，透明度线性 83 ms 延迟 83 ms 淡入，关闭保持平移 0 并线性 83 ms 淡出。背景用 `surface` 实色近似官方 Acrylic + `ControlFillColorInputActive`。参数、状态矩阵、动画轨迹与偏差见 [CalendarDatePicker](controls/calendar-date-picker.md)。 | [模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CalendarDatePicker_themeresources.xaml) · [CalendarView 模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CalendarView_themeresources.xaml) |
 
 ## WinUI Gallery 页面约定
 

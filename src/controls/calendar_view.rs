@@ -71,6 +71,32 @@ fn date(year: i32, month: u32) -> CalendarDate {
 fn bounded(d: CalendarDate) -> CalendarDate {
     d.clamp(date(1, 1), date(10000, 1).pred_opt().unwrap())
 }
+fn first_date() -> CalendarDate {
+    date(1, 1)
+}
+fn last_date() -> CalendarDate {
+    date(10000, 1).pred_opt().unwrap()
+}
+
+/// Optional inclusive date bounds shared with CalendarDatePicker.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CalendarViewRange {
+    pub min: Option<Prop<Option<CalendarDate>>>,
+    pub max: Option<Prop<Option<CalendarDate>>>,
+}
+impl CalendarViewRange {
+    fn bounds(&self) -> (CalendarDate, CalendarDate) {
+        let min = self
+            .min
+            .map_or_else(first_date, |p| p.get().unwrap_or_else(first_date));
+        let max = self
+            .max
+            .map_or_else(last_date, |p| p.get().unwrap_or_else(last_date));
+        let min = bounded(min);
+        let max = bounded(max);
+        (min.min(max), min.max(max))
+    }
+}
 #[derive(Clone)]
 struct DisplayCalendar(Rc<Locale>);
 impl PartialEq for DisplayCalendar {
@@ -282,6 +308,7 @@ impl Motion {
 struct Calendar {
     theme: FluentTheme,
     settings: CalendarViewSettings,
+    range: CalendarViewRange,
     locale: Memo<DisplayCalendar>,
     page: Signal<Page>,
     selected: Prop<Vec<CalendarDate>>,
@@ -290,8 +317,37 @@ struct Calendar {
     grid_node: ElementRef,
 }
 impl Calendar {
+    fn clamp_date(&self, d: CalendarDate) -> CalendarDate {
+        let (min, max) = self.range.bounds();
+        bounded(d).clamp(min, max)
+    }
+    fn clamp_page(&self, page: Page) -> Page {
+        Page {
+            date: self.clamp_date(page.date),
+            ..page
+        }
+    }
+    fn overlaps(&self, d: CalendarDate, mode: Mode, cal: &Locale) -> bool {
+        let (min, max) = self.range.bounds();
+        let (start, end) = match mode {
+            Mode::Month => (d, d),
+            Mode::Year => {
+                let start = cal.month_start(d);
+                (
+                    start,
+                    cal.shift_months(start, 1).pred_opt().unwrap_or(start),
+                )
+            }
+            Mode::Decade => {
+                let start = cal.year_start(d);
+                (start, cal.shift_years(start, 1).pred_opt().unwrap_or(start))
+            }
+        };
+        end >= min && start <= max
+    }
     fn navigate(&self, next: Page) {
         let old = self.page.get_untracked();
+        let next = self.clamp_page(next);
         if old == next || self.settings.disabled.get_untracked() {
             return;
         }
@@ -307,7 +363,11 @@ impl Calendar {
             return;
         }
         let page = self.page.get_untracked();
-        self.navigate(page.down(d, &self.locale.get_untracked().0));
+        let cal = self.locale.get_untracked().0;
+        if !self.overlaps(d, page.mode, &cal) {
+            return;
+        }
+        self.navigate(page.down(d, &cal));
         if page.mode == Mode::Month
             && let Some(values) = proposal(
                 self.settings.selection_mode.get_untracked(),
@@ -428,6 +488,10 @@ impl Calendar {
                         && selected.get().contains(&d)
                 });
                 let this = self.clone();
+                let range_cal = cal.clone();
+                let range_this = this.clone();
+                let in_range = computed(move || range_this.overlaps(d, page.mode, &range_cal));
+                let off = computed(move || settings.disabled.get() || !in_range.get());
                 let mut cell = view()
                     .size(px(if days { 38. } else { 52. }))
                     .group_named("calendar-cell")
@@ -444,15 +508,16 @@ impl Calendar {
                     })
                     .role(AccessibilityRole::Button)
                     .label(SharedString::from(name))
-                    .disabled(settings.disabled)
+                    .disabled(move || off.get())
                     .accessibility_state(move || AccessibilityState {
                         selected: on.get(),
+                        disabled: off.get(),
                         ..Default::default()
                     })
                     .bg(move || {
                         if !today || on.get() {
                             CLEAR
-                        } else if settings.disabled.get() {
+                        } else if off.get() {
                             p.accent_fill_disabled
                         } else {
                             p.accent_fill
@@ -500,7 +565,7 @@ impl Calendar {
                                 if !on.get() {
                                     return Painter::new();
                                 }
-                                let accent = if settings.disabled.get() {
+                                let accent = if off.get() {
                                     p.accent_fill_disabled
                                 } else {
                                     p.accent_fill
@@ -519,7 +584,7 @@ impl Calendar {
                             .inset_0()
                             .pointer_events(PointerEvents::None)
                             .text_color(move || {
-                                if settings.disabled.get() {
+                                if off.get() {
                                     p.accent_fill_disabled
                                 } else {
                                     p.accent_fill
@@ -537,7 +602,7 @@ impl Calendar {
                         text(SharedString::from(label))
                             .text_size(px(14.))
                             .text_color(move || {
-                                if settings.disabled.get() {
+                                if off.get() {
                                     p.disabled_text
                                 } else if today {
                                     p.on_accent
@@ -611,11 +676,31 @@ pub fn fluent_calendar_view(
     settings: CalendarViewSettings,
     change: impl Fn(Vec<CalendarDate>) + 'static,
 ) -> impl IntoElement {
+    fluent_calendar_view_with(
+        selected,
+        settings,
+        CalendarViewRange::default(),
+        None,
+        true,
+        change,
+    )
+}
+
+pub(crate) fn fluent_calendar_view_with(
+    selected: impl Into<Prop<Vec<CalendarDate>>>,
+    settings: CalendarViewSettings,
+    range: CalendarViewRange,
+    grid_ref: Option<ElementRef>,
+    framed: bool,
+    change: impl Fn(Vec<CalendarDate>) + 'static,
+) -> impl IntoElement {
     let theme = FluentTheme::current();
     let p = theme.palette();
     let motion = Motion::new();
+    let initial = bounded(settings.display_date.unwrap_or(settings.today));
+    let (min, max) = range.bounds();
     let page = signal(Page {
-        date: bounded(settings.display_date.unwrap_or(settings.today)),
+        date: initial.clamp(min, max),
         mode: Mode::Month,
     });
     let locale = computed(move || {
@@ -628,11 +713,12 @@ pub fn fluent_calendar_view(
         locale,
         theme,
         settings,
+        range,
         page,
         selected: selected.into(),
         change: Box::new(change),
         motion,
-        grid_node: element_ref(),
+        grid_node: grid_ref.unwrap_or_else(element_ref),
     });
     let title = computed(move || SharedString::from(page.get().title(&locale.get().0)));
     let heading = calendar.clone();
@@ -681,6 +767,7 @@ pub fn fluent_calendar_view(
             .svg_markup()
             .expect("valid caret SVG");
         let c = calendar.clone();
+        let c_disabled = calendar.clone();
         header = header.child(
             fluent_icon_button(
                 name,
@@ -689,7 +776,8 @@ pub fn fluent_calendar_view(
                     settings.disabled.get() || {
                         let current = page.get();
                         let cal = locale.get().0;
-                        current.step(n, &cal).item(0, &cal) == current.item(0, &cal)
+                        let next = c_disabled.clamp_page(current.step(n, &cal));
+                        next.item(0, &cal) == current.item(0, &cal)
                     }
                 }),
                 move || c.navigate(page.get_untracked().step(n, &locale.get_untracked().0)),
@@ -739,14 +827,15 @@ pub fn fluent_calendar_view(
                 .bind_opacity(&motion.opacity)
                 .child(dynamic(move || calendar.grid())),
         );
-    view()
-        .flex_col()
-        .w(px(286.))
-        .flex_shrink(0.)
-        .rounded(px(4.))
-        .border(px(1.))
-        .border_color(p.border)
-        .bg(p.surface)
-        .child(header)
-        .child(grid)
+    let root = view().flex_col().w(px(286.)).flex_shrink(0.);
+    if framed {
+        root.rounded(px(4.))
+            .border(px(1.))
+            .border_color(p.border)
+            .bg(p.surface)
+            .child(header)
+            .child(grid)
+    } else {
+        root.child(header).child(grid)
+    }
 }
