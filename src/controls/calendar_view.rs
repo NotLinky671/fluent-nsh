@@ -108,18 +108,27 @@ impl Page {
         if self.mode == Mode::Month { 40. } else { 70. }
     }
     fn rows_to(self, next: Self, cal: &Locale) -> i32 {
-        if self.mode != next.mode {
+        if self.mode != next.mode || cal.is_native(self.date) != cal.is_native(next.date) {
             return 0;
         }
         let first = self.item(0, cal);
         let target = next.item(0, cal);
-        match self.mode {
+        // Leading grid cells may cross the native boundary before the anchor does.
+        if cal.is_native(first) != cal.is_native(target) {
+            return 0;
+        }
+        let delta = match self.mode {
             Mode::Month => (target - first).num_weeks() as i32,
             Mode::Year => {
                 cal.year_row_origin(next.date).div_euclid(4)
                     - cal.year_row_origin(self.date).div_euclid(4)
             }
             Mode::Decade => (cal.parts(target).year - cal.parts(first).year) / 4,
+        };
+        if delta.unsigned_abs() > MAX_EXTRA_ROWS as u32 {
+            0
+        } else {
+            delta
         }
     }
     fn step(self, n: i32, cal: &Locale) -> Self {
@@ -207,10 +216,30 @@ struct Motion {
     generation: Signal<u64>,
 }
 const CURVE: Easing = Easing::Bezier(0.4, 0., 0.2, 1.);
-fn tracks(old: Page, new: Page, cal: &Locale, reduced: bool) -> [(f32, f32, f32); 4] {
+const MAX_EXTRA_ROWS: i32 = 12;
+struct Transition {
+    tracks: [(f32, f32, f32); 4],
+    extra: (i32, i32),
+    resume: bool,
+}
+fn transition(
+    old: Page,
+    new: Page,
+    cal: &Locale,
+    reduced: bool,
+    (before, after): (i32, i32),
+) -> Transition {
+    let delta = if reduced { 0 } else { old.rows_to(new, cal) };
+    let union = ((before + delta).max(0), (after - delta).max(0));
+    let resume = delta != 0 && before + after > 0 && union.0 + union.1 <= MAX_EXTRA_ROWS;
+    let extra = if resume {
+        union
+    } else {
+        (delta.max(0), (-delta).max(0))
+    };
     let zoom = old.mode != new.mode;
     let scale = if new.mode > old.mode { 1.29 } else { 0.84 };
-    let y = old.rows_to(new, cal) as f32 * new.row_height();
+    let y = delta as f32 * new.row_height();
     let track = |from, to, ms, enabled: bool| {
         if reduced || !enabled {
             (to, to, 0.)
@@ -218,12 +247,16 @@ fn tracks(old: Page, new: Page, cal: &Locale, reduced: bool) -> [(f32, f32, f32)
             (from, to, ms)
         }
     };
-    [
-        track(0., 1., 167., zoom),
-        track(0., 1., 350., zoom),
-        track(scale, 1., 350., zoom),
-        track(y, 0., 300., !zoom),
-    ]
+    Transition {
+        extra,
+        resume,
+        tracks: [
+            track(0., 1., 167., zoom),
+            track(0., 1., 350., zoom),
+            track(scale, 1., 350., zoom),
+            track(y, 0., 300., delta != 0),
+        ],
+    }
 }
 impl Motion {
     fn new() -> Self {
@@ -239,21 +272,15 @@ impl Motion {
     fn play(self, old: Page, new: Page, cal: &Locale, reduced: bool) {
         let generation = self.generation.get_untracked().wrapping_add(1);
         self.generation.set(generation);
-        let delta = old.rows_to(new, cal);
-        let (before, after) = self.extra.get_untracked();
-        let union = ((before + delta).max(0), (after - delta).max(0));
-        // Bound the number of mounted rows during extended key repeat.
-        let resume = before + after > 0 && union.0 + union.1 <= 12;
-        self.extra.set(if reduced || delta == 0 {
-            (0, 0)
-        } else if resume {
-            union
-        } else {
-            (delta.max(0), (-delta).max(0))
-        });
+        let Transition {
+            tracks,
+            extra,
+            resume,
+        } = transition(old, new, cal, reduced, self.extra.get_untracked());
+        self.extra.set(extra);
         for (value, (from, to, ms)) in [self.header, self.opacity, self.scale, self.y]
             .into_iter()
-            .zip(tracks(old, new, cal, reduced))
+            .zip(tracks)
         {
             value.stop();
             if ms == 0. {
@@ -297,7 +324,10 @@ impl Calendar {
         }
         self.page.set(next);
         let cal = self.locale.get_untracked().0;
-        if old.mode != next.mode || old.item(0, &cal) != next.item(0, &cal) {
+        if old.mode != next.mode
+            || cal.is_native(old.date) != cal.is_native(next.date)
+            || old.item(0, &cal) != next.item(0, &cal)
+        {
             self.motion
                 .play(old, next, &cal, self.theme.reduced_motion())
         }

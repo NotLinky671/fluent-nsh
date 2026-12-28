@@ -57,7 +57,7 @@ pub struct Calendar {
     native: Option<Native>,
     language: CalendarLanguage,
     id: CalendarIdentifier,
-    cache: RefCell<HashMap<NaiveDate, Rc<Parts>>>,
+    cache: RefCell<HashMap<NaiveDate, (Rc<Parts>, bool)>>,
 }
 impl Calendar {
     pub fn new(language: CalendarLanguage, id: CalendarIdentifier) -> Self {
@@ -101,54 +101,57 @@ impl Calendar {
     /// Use the legacy Gregorian (or Thai solar) representation when the OS
     /// cannot represent this date in the requested calendar.
     pub fn parts(&self, d: NaiveDate) -> Rc<Parts> {
-        if let Some(p) = self.cache.borrow().get(&d) {
-            return p.clone();
+        self.resolve(d).0
+    }
+    pub(crate) fn is_native(&self, d: NaiveDate) -> bool {
+        self.resolve(d).1
+    }
+    fn resolve(&self, d: NaiveDate) -> (Rc<Parts>, bool) {
+        if let Some(entry) = self.cache.borrow().get(&d) {
+            return entry.clone();
         }
-        let p = Rc::new(
-            self.native
-                .as_ref()
-                .and_then(|n| n.parts(d))
-                .unwrap_or_else(|| {
-                    let year = d.year()
-                        + if self.id == CalendarIdentifier::Thai {
-                            543
-                        } else {
-                            0
-                        };
-                    let month = d.month();
-                    let day = d.day();
-                    let zh = self.language == CalendarLanguage::Chinese;
-                    Parts {
-                        year,
-                        month,
-                        day,
-                        title: if zh {
-                            format!("{year}年{month}月")
-                        } else {
-                            format!("{} {year}", d.format("%B"))
-                        },
-                        month_label: if zh {
-                            format!("{month}月")
-                        } else {
-                            d.format("%b").to_string()
-                        },
-                        day_label: day.to_string(),
-                        year_label: year.to_string(),
-                    }
-                }),
-        );
+        let native = self.native.as_ref().and_then(|n| n.parts(d));
+        let supported = native.is_some();
+        let p = Rc::new(native.unwrap_or_else(|| {
+            let year = d.year()
+                + if self.id == CalendarIdentifier::Thai {
+                    543
+                } else {
+                    0
+                };
+            let month = d.month();
+            let day = d.day();
+            let zh = self.language == CalendarLanguage::Chinese;
+            Parts {
+                year,
+                month,
+                day,
+                title: if zh {
+                    format!("{year}年{month}月")
+                } else {
+                    format!("{} {year}", d.format("%B"))
+                },
+                month_label: if zh {
+                    format!("{month}月")
+                } else {
+                    d.format("%b").to_string()
+                },
+                day_label: day.to_string(),
+                year_label: year.to_string(),
+            }
+        }));
         let mut cache = self.cache.borrow_mut();
         if cache.len() >= 1024 {
             cache.clear()
         }
-        cache.insert(d, p.clone());
-        p
+        cache.insert(d, (p.clone(), supported));
+        (p, supported)
     }
     // Count Hebrew leap months before this year. Align each 4-column
     // viewport to the same continuous sequence, even in 13-month years.
     pub(crate) fn year_row_origin(&self, d: NaiveDate) -> i32 {
         let year = self.parts(d).year;
-        let leap = if self.id == CalendarIdentifier::Hebrew && year > 0 && self.native.is_some() {
+        let leap = if self.id == CalendarIdentifier::Hebrew && year > 0 && self.is_native(d) {
             (7 * year - 6).div_euclid(19)
         } else {
             0
