@@ -1,5 +1,9 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 样张本地日期（2026-12-28）
+
+基线 `6933e2c`。样张复用 `CalendarViewSettings` 的本地日期作为初始选择，Windows 探针按当月推导六周范围。`cargo test --locked -p fluent-nsh-showcase --bin calendar_view -- --nocapture` 无窗口挂载样张，读取选中日期为 `2026-12-28`，与 Windows `Get-Date` 一致。样张构建、定向 Clippy、格式和探针语法检查通过。未启动桌面探针，未测试跨午夜自动刷新。
+
 ## CalendarView 选中环与导航按钮（2026-12-27）
 
 基线 `8f3a0b2`，Windows x86_64、rustc 1.98.0、NSH 0.9.0。根据两张用户截图修正选中今天的悬停状态和当前月份的额外焦点圈。原先用普通焦点事件画圈，鼠标按下后可能再次收到焦点事件。现在由网格的 `focus-visible` 状态驱动键盘焦点环。今天的选中样式改用三个同心填充，白色层不再随悬停隐藏。导航按钮从相邻的 38 DIP 方块改为 32 × 34 DIP，间距 6 DIP，图标可见宽度约 8 DIP。

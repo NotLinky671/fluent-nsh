@@ -1,4 +1,4 @@
-//! WinUI Gallery CalendarView example, with a fixed reference date.
+//! WinUI Gallery CalendarView example, initially selecting the local date.
 use fluent_nsh::{
     controls::*,
     theme::FluentTheme,
@@ -29,15 +29,12 @@ fn choice(
 }
 fn example() -> impl IntoElement {
     let p = FluentTheme::current().palette();
-    let today = CalendarDate::from_ymd_opt(2026, 12, 26).unwrap();
-    let selected = signal(vec![today]);
     let labels = signal(CheckboxState::Checked);
     let scope = signal(CheckboxState::Checked);
     let mode = signal(SharedString::from("Single"));
     let calendar = signal(SharedString::from("GregorianCalendar"));
     let language = signal(SharedString::from("English"));
     let settings = CalendarViewSettings {
-        today,
         group_labels: computed(move || labels.get() == CheckboxState::Checked).into(),
         out_of_scope: computed(move || scope.get() == CheckboxState::Checked).into(),
         selection_mode: computed(move || match mode.get().as_ref() {
@@ -64,6 +61,7 @@ fn example() -> impl IntoElement {
         .into(),
         ..Default::default()
     };
+    let selected = signal(vec![settings.today]);
     let controls = view()
         .w(px(240.))
         .flex_shrink_0()
@@ -159,3 +157,44 @@ fn main() -> impl std::process::Termination {
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root};
+
+    #[component]
+    fn CalendarExample() -> impl IntoElement {
+        example()
+    }
+
+    #[test]
+    fn opens_with_local_today_selected() {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            Size {
+                width: Points(1280.),
+                height: Points(420.),
+            },
+        );
+        core.mount_root(&Root::new::<CalendarExample>(|| ()));
+        let batch = core.commit().unwrap();
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let expected = CalendarViewSettings::default().today.to_string();
+        let selected: Vec<_> = batch
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MountItem::ViewProps { props, .. } if props.accessibility.state.selected => props
+                    .accessibility
+                    .label
+                    .as_deref()
+                    .filter(|label| label.parse::<CalendarDate>().is_ok()),
+                _ => None,
+            })
+            .collect();
+        println!("Selected calendar dates: {selected:?}");
+        assert_eq!(selected, [expected.as_str()]);
+    }
+}

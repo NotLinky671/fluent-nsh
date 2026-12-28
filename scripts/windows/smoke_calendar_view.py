@@ -7,13 +7,17 @@ from specimen_cli import read_tree, run, save_frame
 
 def check(probe):
     """Check all six weeks, column alignment and the five Gallery settings."""
-    names = [(date(2026, 11, 29) + timedelta(days=i)).isoformat() for i in range(42)]
+    first = date.today().replace(day=1)
+    start = first - timedelta(days=first.isoweekday() % 7)
+    names = [(start + timedelta(days=i)).isoformat() for i in range(42)]
+    months = 'January February March April May June July August September October November December'.split()
+    title = f'{months[first.month - 1]} {first.year}'
     settings = ['IsGroupLabelVisible', 'IsOutOfScopeEnabled', 'SelectionMode',
                 'CalendarIdentifier', 'Language']
 
     def ready():
         tree = read_tree(probe) or []
-        return all(named(tree, name) for name in ['December 2026', *settings, *names])
+        return all(named(tree, name) for name in [title, *settings, *names])
 
     eventually(ready, 'CalendarView or settings did not mount')
     tree = read_tree(probe)

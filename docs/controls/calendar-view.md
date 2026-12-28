@@ -4,7 +4,7 @@
 
 `fluent_calendar_view` 由调用方持有选中日期，默认 Single，重复激活取消，Multiple 逐个切换，None 只浏览。调用方决定是否写回一次完整提案。控件持有当前页与键盘位置。NSH Calendar 的连续区间不能表达离散多选，因此复用原生按压节点、标题按钮和动画值。默认本地今天、周日起、六周、显示月首标签和邻月弱化。标题逐级上钻，年份和月份逐级返回。
 
-[独立样张](../../showcase/src/bin/calendar_view.rs) 固定今天为 2026-12-26 并初始选中它。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
+[独立样张](../../showcase/src/bin/calendar_view.rs) 启动时读取系统本地日期，显示当天所在月份并初始选中当天。跨午夜保持打开时不会自动刷新。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
 
 网格是一个 Tab 停点，方向键按格或行移动，PageUp / PageDown 翻页，Ctrl + ↑ / ↓ 切换层级，Enter / 空格激活。日期节点公开按钮角色、ISO 日期和选中状态。未实现完整 UIA Grid / Table 模式、滚动惯性、禁选日、密度条或任意日历系统。日期范围为公历 1 至 9999 年，Thai 采用现代佛历年份偏移 543，语言仅切换英文和中文月份、星期。禁用阻止导航和选择。
 
