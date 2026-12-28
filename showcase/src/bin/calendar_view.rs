@@ -1,4 +1,4 @@
-//! WinUI Gallery CalendarView example, initially selecting the local date.
+//! WinUI Gallery CalendarView example, highlighting today without an initial selection.
 use fluent_nsh::{
     controls::*,
     theme::FluentTheme,
@@ -61,7 +61,7 @@ fn example() -> impl IntoElement {
         .into(),
         ..Default::default()
     };
-    let selected = signal(vec![settings.today]);
+    let selected = signal(Vec::<CalendarDate>::new());
     let controls = view()
         .w(px(240.))
         .flex_shrink_0()
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_with_local_today_selected() {
+    fn opens_with_local_today_highlighted_but_unselected() {
         let mut core = Core::new(
             ApproxTextEngine,
             Size {
@@ -182,6 +182,24 @@ mod tests {
         let runtime = nsh_core::element::Runtime::default();
         let _entered = runtime.enter();
         let expected = CalendarViewSettings::default().today.to_string();
+        let today = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some(expected.as_str()) =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .expect("local date is visible");
+        assert!(batch.items.iter().any(|item| {
+            matches!(item,MountItem::Frame{id,frame} if *id==today && frame.size.width.0==38. && frame.size.height.0==38.)
+        }));
+        assert!(batch.items.iter().any(|item| {
+            matches!(item,MountItem::ViewStyle{id,style} if *id==today && style.border_radius.0==19. && style.borders.widths.top.0==0. && style.background_color.0 & 255 != 0)
+        }));
         let selected: Vec<_> = batch
             .items
             .iter()
@@ -194,7 +212,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        println!("Selected calendar dates: {selected:?}");
-        assert_eq!(selected, [expected.as_str()]);
+        assert!(
+            selected.is_empty(),
+            "unexpected initial selection: {selected:?}"
+        );
     }
 }

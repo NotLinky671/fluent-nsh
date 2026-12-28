@@ -4,13 +4,13 @@
 
 `fluent_calendar_view` 由调用方持有选中日期，默认 Single，重复激活取消，Multiple 逐个切换，None 只浏览。调用方决定是否写回一次完整提案。控件持有当前页与键盘位置。NSH Calendar 的连续区间不能表达离散多选，因此复用原生按压节点、标题按钮和动画值。默认本地今天、周日起、六周、显示月首标签和邻月弱化。标题逐级上钻，年份和月份逐级返回。
 
-[独立样张](../../showcase/src/bin/calendar_view.rs) 启动时读取系统本地日期，显示当天所在月份并初始选中当天。跨午夜保持打开时不会自动刷新。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
+[独立样张](../../showcase/src/bin/calendar_view.rs) 启动时读取系统本地日期，显示当天所在月份，初始选择为空。今天用直径 38 DIP 的实心圆标记，选中后在同一直径内显示圆环。跨午夜保持打开时不会自动刷新。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
 
 网格是一个 Tab 停点，方向键按格或行移动，PageUp / PageDown 翻页，Ctrl + ↑ / ↓ 切换层级，Enter / 空格激活。日期节点公开按钮角色、ISO 日期和选中状态。未实现完整 UIA Grid / Table 模式、滚动惯性、禁选日、密度条或任意日历系统。日期范围为公历 1 至 9999 年，Thai 采用现代佛历年份偏移 543，语言仅切换英文和中文月份、星期。禁用阻止导航和选择。
 
 ## 网格与状态
 
-日期页为 7 × 6，月和年选择页为 4 × 4，保留相邻范围的项目。月份按年份和月份共同匹配今天，年份按年匹配。年代页按参考图的列对齐方式连续排布，2020 - 2029 页从 2018 开始，到 2033 结束。标题左对齐，导航用仓库 Fluent System Icons 的 `caret_up` 和 `caret_down`（12 Filled）替代模板的 EDDB / EDDC。按模板间距和参考图，按钮采用 32 × 34 DIP，间隔 6 DIP、右侧留 7 DIP。12 Filled 图标的路径占画布宽度的一半，用 16 DIP 画布得到约 8 DIP 的可见宽度。
+日期页为 7 × 6，月和年选择页为 4 × 4，保留相邻范围的项目。月份按年份和月份共同匹配今天，年份按年匹配。年代页按参考图的列对齐方式连续排布，2020 - 2029 页从 2018 开始，到 2033 结束。标题左对齐，中文标题的“年”“月”用常规字重，数字和英文星期使用 SemiBold。导航用仓库 Fluent System Icons 的 `caret_up` 和 `caret_down`（12 Filled）替代模板的 EDDB / EDDC。按模板间距和参考图，按钮采用 32 × 34 DIP，间隔 6 DIP、右侧留 7 DIP。12 Filled 图标的路径占画布宽度的一半，用 16 DIP 画布得到约 8 DIP 的可见宽度。
 
 圆形模板设置 `CalendarItemBorderThickness=1`。[CalendarViewBaseItemChrome](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp) 的 `TodaySelectedInnerBorderThickness` 为 2 DIP。今天被选中时画强调色外沿和白色内环，38、36、32 DIP 三个圆在同一张 NSH Canvas 上以 (19, 19) DIP 为圆心绘制，避免嵌套视图在分数缩放下分别对齐像素。外沿厚 1 DIP，在 150% 缩放下为 1.5 物理像素。悬停和按下只改变最内层的填充。当前月和当前年用无描边圆形。焦点环由网格的 `focus-visible` 控制，指针点击不额外描边。普通项目悬停用次级弱填充，已选日期保留强调色细线。高对比度沿用主题画刷。
 

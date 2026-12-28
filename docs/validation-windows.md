@@ -1,5 +1,9 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 初始状态和字重（2026-12-28）
+
+基线 `7681c86`，Windows x86_64、NSH 0.9.0。Showcase 初始选择为空，仍从系统本地日期定位今天。无窗口挂载样张检查今天的框为 38 × 38 DIP、半径 19 DIP、零描边、有填充，且无日期选中。直径沿用参考图约 40 DIP 格内的 38 DIP 圆，选中外圈在原直径内绘制。WinUI 模板 `CalendarViewWeekDayFontWeight` 为 SemiBold。无窗口挂载控件检查七个英文星期为 600、中文年月标题依次为 600 / 400 / 600 / 400，英文标题保持 600。`cargo test --locked --lib calendar_view` 八项通过，见 `target/type-test.log`。未修改动画，未打开桌面窗口核对实际字体和像素。
+
 ## CalendarView 同心外圈（2026-12-28）
 
 基线 `448bfc9`。用户的 72 × 69 像素截图中，选中今天的蓝边右上细、右下粗。将三层独立布局改为一张画布。`cargo test --locked --lib calendar_view` 七项通过，挂载测试检查画布命令圆心均为 (19, 19)，半径依次为 19、18、16 DIP。150% 缩放时外沿理论宽度 1.5 像素。两轮悬停和离开只改变中心画刷。见 `target/geometry.log`。未启动桌面窗口，未实测修正后的屏幕像素。未改变翻页或缩放动画。

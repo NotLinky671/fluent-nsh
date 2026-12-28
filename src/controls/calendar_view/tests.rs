@@ -137,6 +137,63 @@ fn TestCalendar() -> impl IntoElement {
         }))
 }
 
+#[component]
+fn ChineseCalendar() -> impl IntoElement {
+    fluent_calendar_view(
+        Vec::<CalendarDate>::new(),
+        CalendarViewSettings {
+            today: month(2026, 12, 26).date,
+            language: CalendarLanguage::Chinese.into(),
+            ..Default::default()
+        },
+        |_| {},
+    )
+}
+
+#[test]
+fn calendar_text_weights_follow_language() {
+    use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root};
+    for (root, heading, weights) in [
+        (Root::new::<TestCalendar>(|| ()), "December 2026", vec![600]),
+        (
+            Root::new::<ChineseCalendar>(|| ()),
+            "2026年12月",
+            vec![600, 400, 600, 400],
+        ),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            Size {
+                width: Points(360.),
+                height: Points(420.),
+            },
+        );
+        core.mount_root(&root);
+        let batch = core.commit().unwrap();
+        let runs = |name: &str| {
+            batch
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MountItem::Text { text, .. } if text.text == name => Some(
+                        text.spans
+                            .iter()
+                            .map(|s| s.style.font_weight)
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        assert_eq!(runs(heading), weights);
+        if heading == "December 2026" {
+            for name in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+                assert_eq!(runs(name), [600]);
+            }
+        }
+    }
+}
+
 #[test]
 fn mounted_grid_dispatches_one_proposal_per_activation() {
     use nsh_core::{

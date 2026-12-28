@@ -383,11 +383,16 @@ impl Calendar {
                 CalendarLanguage::Chinese => ["日", "一", "二", "三", "四", "五", "六"],
             };
             body = body.child(view().flex_row().h(px(44.)).children(names.map(|name| {
-                view()
-                    .w(px(40.))
-                    .items_center()
-                    .justify_center()
-                    .child(text(name).text_size(px(12.)).text_color(p.ink))
+                view().w(px(40.)).items_center().justify_center().child(
+                    text(name)
+                        .text_size(px(12.))
+                        .font_weight(if lang == CalendarLanguage::English {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(p.ink),
+                )
             })));
         }
         let (rows, cols) = if days { (6, 7) } else { (4, 4) };
@@ -668,11 +673,26 @@ pub fn fluent_calendar_view(
                 ButtonAppearance::Subtle,
                 computed(move || settings.disabled.get() || page.get().mode == Mode::Decade),
                 move || heading.navigate(page.get_untracked().up()),
-                view().pl(px(8.)).bind_opacity(&motion.header).child(
-                    text(title)
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD),
-                ),
+                view()
+                    .pl(px(8.))
+                    .bind_opacity(&motion.header)
+                    .child(dynamic(move || {
+                        let title = title.get();
+                        let heading = text("")
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD);
+                        if let Some((year, month)) =
+                            title.strip_suffix('月').and_then(|s| s.split_once('年'))
+                        {
+                            heading
+                                .child(year.to_owned())
+                                .child(text("年").font_weight(FontWeight::NORMAL))
+                                .child(month.to_owned())
+                                .child(text("月").font_weight(FontWeight::NORMAL))
+                        } else {
+                            heading.child(title.to_string())
+                        }
+                    })),
             )
             .flex_row()
             .justify_start()
