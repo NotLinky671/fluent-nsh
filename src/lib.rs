@@ -4,6 +4,7 @@ mod carousel;
 pub mod controls;
 mod dialog;
 pub mod form;
+pub mod globalization;
 pub mod icons;
 mod material;
 pub mod math;

@@ -1,0 +1,241 @@
+//! Native date formatting and calendar arithmetic for date controls.
+use chrono::{Datelike, Duration, NaiveDate};
+#[cfg(test)]
+mod tests;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::Native;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::Native;
+
+/// The preferred locale. Tags use BCP 47, e.g. `fr-FR`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarLanguage {
+    #[default]
+    English,
+    Chinese,
+    System,
+    Tag(&'static str),
+}
+impl CalendarLanguage {
+    pub fn tag(self) -> Option<&'static str> {
+        match self {
+            Self::English => Some("en-US"),
+            Self::Chinese => Some("zh-CN"),
+            Self::System => None,
+            Self::Tag(tag) => Some(tag),
+        }
+    }
+}
+/// The display calendar. Public date values stay Gregorian.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarIdentifier {
+    #[default]
+    Gregorian,
+    Thai,
+    Hebrew,
+    Hijri,
+    Persian,
+    UmAlQura,
+}
+#[derive(Debug)]
+pub struct Parts {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub title: String,
+    pub year_label: String,
+    pub month_label: String,
+    pub day_label: String,
+}
+/// A snapshot of the requested locale, reusable on the UI thread.
+pub struct Calendar {
+    native: Option<Native>,
+    language: CalendarLanguage,
+    id: CalendarIdentifier,
+    cache: RefCell<HashMap<NaiveDate, Rc<Parts>>>,
+}
+impl Calendar {
+    pub fn new(language: CalendarLanguage, id: CalendarIdentifier) -> Self {
+        Self::for_locale(language.tag(), id)
+    }
+    pub fn for_locale(tag: Option<&str>, id: CalendarIdentifier) -> Self {
+        let native = Native::new(tag, id).or_else(|| Native::new(None, id));
+        let language = if tag.is_some_and(|s| s.starts_with("zh")) {
+            CalendarLanguage::Chinese
+        } else {
+            CalendarLanguage::English
+        };
+        Self {
+            native,
+            language,
+            id,
+            cache: RefCell::default(),
+        }
+    }
+    /// Week start indexed from Sunday (0) through Saturday (6).
+    pub fn first_weekday(&self) -> u32 {
+        self.native.as_ref().map_or(0, Native::first_weekday) % 7
+    }
+    /// Short weekday headers in display order.
+    pub fn weekdays(&self) -> [String; 7] {
+        let mut labels = self
+            .native
+            .as_ref()
+            .map(Native::weekdays)
+            .unwrap_or_else(|| {
+                if self.language == CalendarLanguage::Chinese {
+                    ["日", "一", "二", "三", "四", "五", "六"]
+                } else {
+                    ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+                }
+                .map(String::from)
+            });
+        labels.rotate_left(self.first_weekday() as usize);
+        labels
+    }
+    /// Use the legacy Gregorian (or Thai solar) representation when the OS
+    /// cannot represent this date in the requested calendar.
+    pub fn parts(&self, d: NaiveDate) -> Rc<Parts> {
+        if let Some(p) = self.cache.borrow().get(&d) {
+            return p.clone();
+        }
+        let p = Rc::new(
+            self.native
+                .as_ref()
+                .and_then(|n| n.parts(d))
+                .unwrap_or_else(|| {
+                    let year = d.year()
+                        + if self.id == CalendarIdentifier::Thai {
+                            543
+                        } else {
+                            0
+                        };
+                    let month = d.month();
+                    let day = d.day();
+                    let zh = self.language == CalendarLanguage::Chinese;
+                    Parts {
+                        year,
+                        month,
+                        day,
+                        title: if zh {
+                            format!("{year}年{month}月")
+                        } else {
+                            format!("{} {year}", d.format("%B"))
+                        },
+                        month_label: if zh {
+                            format!("{month}月")
+                        } else {
+                            d.format("%b").to_string()
+                        },
+                        day_label: day.to_string(),
+                        year_label: year.to_string(),
+                    }
+                }),
+        );
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= 1024 {
+            cache.clear()
+        }
+        cache.insert(d, p.clone());
+        p
+    }
+    // Count Hebrew leap months before this year. Align each 4-column
+    // viewport to the same continuous sequence, even in 13-month years.
+    pub(crate) fn year_row_origin(&self, d: NaiveDate) -> i32 {
+        let year = self.parts(d).year;
+        let leap = if self.id == CalendarIdentifier::Hebrew && year > 0 && self.native.is_some() {
+            (7 * year - 6).div_euclid(19)
+        } else {
+            0
+        };
+        (year - 1) * 12 + leap
+    }
+    /// First civil date of the containing month.
+    pub fn month_start(&self, d: NaiveDate) -> NaiveDate {
+        d.checked_sub_signed(Duration::days(i64::from(self.parts(d).day) - 1))
+            .unwrap_or(NaiveDate::MIN)
+    }
+    fn next(&self, d: NaiveDate) -> NaiveDate {
+        // A 32-day probe lands in the following month for the supported calendars.
+        let next = self.month_start(d + Duration::days(32));
+        if next > d {
+            next
+        } else {
+            d + Duration::days(1)
+        }
+    }
+    pub(crate) fn shift_months(&self, d: NaiveDate, n: i32) -> NaiveDate {
+        let mut start = self.month_start(d);
+        let delta = d - start;
+        for _ in 0..n.unsigned_abs() {
+            start = if n < 0 {
+                self.month_start(start - Duration::days(1))
+            } else {
+                self.next(start)
+            }
+        }
+        (start + delta).min(self.next(start) - Duration::days(1))
+    }
+    /// First civil date of the containing year.
+    pub fn year_start(&self, d: NaiveDate) -> NaiveDate {
+        let mut start = self.month_start(d);
+        let year = self.parts(d).year;
+        for _ in 0..13 {
+            let Some(prev) = start.pred_opt() else { break };
+            if self.parts(prev).year != year {
+                break;
+            }
+            start = self.month_start(prev)
+        }
+        start
+    }
+    pub(crate) fn shift_years(&self, d: NaiveDate, n: i32) -> NaiveDate {
+        if n == 0 {
+            return d;
+        }
+        let mut start = self.year_start(d);
+        let mut target = start;
+        for _ in 0..n.unsigned_abs() {
+            target = if n < 0 {
+                self.year_start(target - Duration::days(1))
+            } else {
+                self.year_start(target + Duration::days(390))
+            }
+        }
+        let year = self.parts(target).year;
+        let source = self.month_start(d);
+        let mut ordinal = 0;
+        while start < source && ordinal < 12 {
+            start = self.next(start);
+            ordinal += 1;
+        }
+        // Adar I is inserted before Adar in a Hebrew leap year. Keep Nisan
+        // and later months aligned when jumping across leap years.
+        if self.id == CalendarIdentifier::Hebrew && ordinal >= 5 {
+            let leap = |y: i32| (7 * y + 1).rem_euclid(19) < 7;
+            match (leap(self.parts(d).year), leap(year)) {
+                (true, false) if ordinal > 5 => ordinal -= 1,
+                (false, true) => ordinal += 1,
+                _ => {}
+            }
+        }
+        for _ in 0..ordinal {
+            let next = self.next(target);
+            if self.parts(next).year != year {
+                break;
+            }
+            target = next;
+        }
+        self.with_day(target, self.parts(d).day)
+    }
+    pub(crate) fn with_day(&self, d: NaiveDate, day: u32) -> NaiveDate {
+        let start = self.month_start(d);
+        (start + Duration::days(i64::from(day.max(1)) - 1))
+            .min(self.next(start) - Duration::days(1))
+    }
+}

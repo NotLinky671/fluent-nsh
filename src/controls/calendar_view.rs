@@ -1,11 +1,13 @@
 //! Inline calendar with controlled, potentially disjoint selection.
 use super::{ButtonAppearance, CLEAR, fluent_icon_button, interaction};
+use crate::globalization::Calendar as Locale;
+pub use crate::globalization::{CalendarIdentifier, CalendarLanguage};
 use crate::{
     FluentTheme,
     icons::{IconStyle, icon_variant},
 };
 pub use chrono::NaiveDate as CalendarDate;
-use chrono::{Datelike, Days, Local, Months};
+use chrono::{Datelike, Days, Local};
 use nsh_core::{
     KeyCapture,
     element::{ElementRef, Painter, canvas},
@@ -23,25 +25,6 @@ pub enum CalendarSelectionMode {
     #[default]
     Single,
     Multiple,
-}
-/// Language of month names and weekday headings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CalendarLanguage {
-    #[default]
-    English,
-    Chinese,
-}
-/// Solar year numbering. Values and callbacks always use Gregorian dates.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CalendarIdentifier {
-    #[default]
-    Gregorian,
-    Thai,
-}
-impl CalendarIdentifier {
-    fn offset(self) -> i32 {
-        if self == Self::Thai { 543 } else { 0 }
-    }
 }
 /// Calendar options. The date anchors are read once on construction.
 #[derive(Clone, Copy)]
@@ -88,63 +71,65 @@ fn date(year: i32, month: u32) -> CalendarDate {
 fn bounded(d: CalendarDate) -> CalendarDate {
     d.clamp(date(1, 1), date(10000, 1).pred_opt().unwrap())
 }
-fn shift(d: CalendarDate, n: i32) -> CalendarDate {
-    let months = Months::new(n.unsigned_abs());
-    bounded(
-        if n < 0 {
-            d.checked_sub_months(months)
-        } else {
-            d.checked_add_months(months)
-        }
-        .unwrap_or(d),
-    )
+#[derive(Clone)]
+struct DisplayCalendar(Rc<Locale>);
+impl PartialEq for DisplayCalendar {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 impl Page {
-    fn decade(self, offset: i32) -> i32 {
-        (self.date.year() + offset) / 10 * 10 - offset
+    fn decade(self, cal: &Locale) -> i32 {
+        cal.parts(self.date).year.div_euclid(10) * 10
     }
-    fn item(self, index: i32, offset: i32) -> CalendarDate {
+    fn item(self, index: i32, cal: &Locale) -> CalendarDate {
         let d = self.date;
         match self.mode {
             Mode::Month => {
-                let start = d.with_day(1).unwrap();
-                start - Days::new(start.weekday().num_days_from_sunday().into())
-                    + chrono::Duration::days(index.into())
+                let start = cal.month_start(d);
+                let leading =
+                    (start.weekday().num_days_from_sunday() + 7 - cal.first_weekday()) % 7;
+                start - Days::new(leading.into()) + chrono::Duration::days(index.into())
             }
-            Mode::Year => date(
-                d.year() + index.div_euclid(12),
-                index.rem_euclid(12) as u32 + 1,
+            Mode::Year => cal.shift_months(
+                cal.year_start(d),
+                index - cal.year_row_origin(d).rem_euclid(4),
             ),
             Mode::Decade => {
-                // Four columns stay aligned when successive decades share a row.
-                let first = self.decade(offset);
-                date(first - (first + offset - 2).rem_euclid(4) + index, 1)
+                let first = self.decade(cal);
+                cal.shift_years(
+                    cal.year_start(d),
+                    first - (first - 2).rem_euclid(4) + index - cal.parts(d).year,
+                )
             }
         }
     }
     fn row_height(self) -> f32 {
         if self.mode == Mode::Month { 40. } else { 70. }
     }
-    fn rows_to(self, next: Self, offset: i32) -> i32 {
+    fn rows_to(self, next: Self, cal: &Locale) -> i32 {
         if self.mode != next.mode {
             return 0;
         }
-        let first = self.item(0, offset);
-        let target = next.item(0, offset);
+        let first = self.item(0, cal);
+        let target = next.item(0, cal);
         match self.mode {
             Mode::Month => (target - first).num_weeks() as i32,
-            Mode::Year => (target.year() - first.year()) * 3,
-            Mode::Decade => (target.year() - first.year()) / 4,
+            Mode::Year => {
+                cal.year_row_origin(next.date).div_euclid(4)
+                    - cal.year_row_origin(self.date).div_euclid(4)
+            }
+            Mode::Decade => (cal.parts(target).year - cal.parts(first).year) / 4,
         }
     }
-    fn step(self, n: i32) -> Self {
-        let months = match self.mode {
-            Mode::Month => 1,
-            Mode::Year => 12,
-            Mode::Decade => 120,
+    fn step(self, n: i32, cal: &Locale) -> Self {
+        let date = match self.mode {
+            Mode::Month => cal.shift_months(self.date, n),
+            Mode::Year => cal.shift_years(self.date, n),
+            Mode::Decade => cal.shift_years(self.date, 10 * n),
         };
         Self {
-            date: shift(self.date, n * months),
+            date: bounded(date),
             ..self
         }
     }
@@ -157,45 +142,41 @@ impl Page {
             ..self
         }
     }
-    fn down(self, d: CalendarDate) -> Self {
+    fn down(self, d: CalendarDate, cal: &Locale) -> Self {
         match self.mode {
             Mode::Decade => Self {
-                date: shift(self.date, (d.year() - self.date.year()) * 12),
+                date: bounded(
+                    cal.shift_years(self.date, cal.parts(d).year - cal.parts(self.date).year),
+                ),
                 mode: Mode::Year,
             },
             Mode::Year => Self {
-                date: shift(
-                    self.date,
-                    (d.year() - self.date.year()) * 12 + d.month() as i32
-                        - self.date.month() as i32,
-                ),
+                date: bounded(cal.with_day(d, cal.parts(self.date).day)),
                 mode: Mode::Month,
             },
             Mode::Month => Self { date: d, ..self },
         }
     }
-    fn matches(self, d: CalendarDate) -> bool {
+    fn matches(self, d: CalendarDate, cal: &Locale) -> bool {
         match self.mode {
             Mode::Month => self.date == d,
-            Mode::Year => self.date.year() == d.year() && self.date.month() == d.month(),
-            Mode::Decade => self.date.year() == d.year(),
+            Mode::Year => cal.month_start(self.date) == cal.month_start(d),
+            Mode::Decade => cal.parts(self.date).year == cal.parts(d).year,
         }
     }
-    fn title(self, lang: CalendarLanguage, offset: i32) -> String {
-        let year = self.date.year() + offset;
+    fn title(self, cal: &Locale) -> String {
+        let p = cal.parts(self.date);
         match self.mode {
-            Mode::Month if lang == CalendarLanguage::English => {
-                format!("{} {year}", self.date.format("%B"))
-            }
-            Mode::Month => format!("{year}年{}月", self.date.month()),
-            Mode::Year => year.to_string(),
+            Mode::Month => p.title.clone(),
+            Mode::Year => p.year_label.clone(),
             Mode::Decade => {
-                let first = self.decade(offset) + offset;
+                let first = self.decade(cal);
                 format!("{first} - {}", first + 9)
             }
         }
     }
 }
+
 fn proposal(
     mode: CalendarSelectionMode,
     mut selected: Vec<CalendarDate>,
@@ -226,10 +207,10 @@ struct Motion {
     generation: Signal<u64>,
 }
 const CURVE: Easing = Easing::Bezier(0.4, 0., 0.2, 1.);
-fn tracks(old: Page, new: Page, offset: i32, reduced: bool) -> [(f32, f32, f32); 4] {
+fn tracks(old: Page, new: Page, cal: &Locale, reduced: bool) -> [(f32, f32, f32); 4] {
     let zoom = old.mode != new.mode;
     let scale = if new.mode > old.mode { 1.29 } else { 0.84 };
-    let y = old.rows_to(new, offset) as f32 * new.row_height();
+    let y = old.rows_to(new, cal) as f32 * new.row_height();
     let track = |from, to, ms, enabled: bool| {
         if reduced || !enabled {
             (to, to, 0.)
@@ -255,10 +236,10 @@ impl Motion {
             generation: signal(0),
         }
     }
-    fn play(self, old: Page, new: Page, offset: i32, reduced: bool) {
+    fn play(self, old: Page, new: Page, cal: &Locale, reduced: bool) {
         let generation = self.generation.get_untracked().wrapping_add(1);
         self.generation.set(generation);
-        let delta = old.rows_to(new, offset);
+        let delta = old.rows_to(new, cal);
         let (before, after) = self.extra.get_untracked();
         let union = ((before + delta).max(0), (after - delta).max(0));
         // Bound the number of mounted rows during extended key repeat.
@@ -272,7 +253,7 @@ impl Motion {
         });
         for (value, (from, to, ms)) in [self.header, self.opacity, self.scale, self.y]
             .into_iter()
-            .zip(tracks(old, new, offset, reduced))
+            .zip(tracks(old, new, cal, reduced))
         {
             value.stop();
             if ms == 0. {
@@ -301,6 +282,7 @@ impl Motion {
 struct Calendar {
     theme: FluentTheme,
     settings: CalendarViewSettings,
+    locale: Memo<DisplayCalendar>,
     page: Signal<Page>,
     selected: Prop<Vec<CalendarDate>>,
     change: Box<dyn Fn(Vec<CalendarDate>)>,
@@ -314,10 +296,10 @@ impl Calendar {
             return;
         }
         self.page.set(next);
-        let offset = self.settings.identifier.get_untracked().offset();
-        if old.mode != next.mode || old.item(0, offset) != next.item(0, offset) {
+        let cal = self.locale.get_untracked().0;
+        if old.mode != next.mode || old.item(0, &cal) != next.item(0, &cal) {
             self.motion
-                .play(old, next, offset, self.theme.reduced_motion())
+                .play(old, next, &cal, self.theme.reduced_motion())
         }
     }
     fn activate(&self, d: CalendarDate) {
@@ -325,7 +307,7 @@ impl Calendar {
             return;
         }
         let page = self.page.get_untracked();
-        self.navigate(page.down(d));
+        self.navigate(page.down(d, &self.locale.get_untracked().0));
         if page.mode == Mode::Month
             && let Some(values) = proposal(
                 self.settings.selection_mode.get_untracked(),
@@ -349,10 +331,11 @@ impl Calendar {
             }
             return;
         }
+        let cal = self.locale.get_untracked().0;
         let width = if page.mode == Mode::Month { 7 } else { 4 };
         let n = match e.key.as_ref() {
-            "PageUp" => return self.navigate(page.step(-1)),
-            "PageDown" => return self.navigate(page.step(1)),
+            "PageUp" => return self.navigate(page.step(-1, &cal)),
+            "PageDown" => return self.navigate(page.step(1, &cal)),
             "ArrowLeft" => -1,
             "ArrowRight" => 1,
             "ArrowUp" => -width,
@@ -364,8 +347,8 @@ impl Calendar {
         };
         let date = match page.mode {
             Mode::Month => bounded(page.date + chrono::Duration::days(n.into())),
-            Mode::Year => shift(page.date, n),
-            Mode::Decade => shift(page.date, n * 12),
+            Mode::Year => bounded(cal.shift_months(page.date, n)),
+            Mode::Decade => bounded(cal.shift_years(page.date, n)),
         };
         self.navigate(Page { date, ..page });
     }
@@ -374,14 +357,11 @@ impl Calendar {
         let settings = self.settings;
         let p = self.theme.palette();
         let lang = settings.language.get();
-        let offset = settings.identifier.get().offset();
+        let cal = self.locale.get().0;
         let days = page.mode == Mode::Month;
         let mut body = view().flex_col().items_center();
         if days {
-            let names = match lang {
-                CalendarLanguage::English => ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
-                CalendarLanguage::Chinese => ["日", "一", "二", "三", "四", "五", "六"],
-            };
+            let names = cal.weekdays();
             body = body.child(view().flex_row().h(px(44.)).children(names.map(|name| {
                 view().w(px(40.)).items_center().justify_center().child(
                     text(name)
@@ -416,38 +396,32 @@ impl Calendar {
                             .accessibility_elements_hidden(true)
                     });
             for col in 0..cols {
-                let d = page.item(row * cols + col, offset);
+                let d = page.item(row * cols + col, &cal);
                 let w = if days { 40. } else { 70. };
                 let slot = view().w(px(w)).h(px(h)).items_center().justify_center();
                 if d != bounded(d) {
                     line = line.child(slot);
                     continue;
                 }
-                let month = || {
-                    if lang == CalendarLanguage::English {
-                        d.format("%b").to_string()
-                    } else {
-                        format!("{}月", d.month())
-                    }
-                };
+                let parts = cal.parts(d);
                 let label = match page.mode {
-                    Mode::Month => d.day().to_string(),
-                    Mode::Year => month(),
-                    Mode::Decade => (d.year() + offset).to_string(),
+                    Mode::Month => parts.day_label.clone(),
+                    Mode::Year => parts.month_label.clone(),
+                    Mode::Decade => parts.year_label.clone(),
                 };
                 let name = if days { d.to_string() } else { label.clone() };
                 let outside = match page.mode {
-                    Mode::Month => d.month() != page.date.month(),
-                    Mode::Year => d.year() != page.date.year(),
+                    Mode::Month => cal.month_start(d) != cal.month_start(page.date),
+                    Mode::Year => parts.year != cal.parts(page.date).year,
                     Mode::Decade => {
-                        !(page.decade(offset)..page.decade(offset) + 10).contains(&d.year())
+                        !(page.decade(&cal)..page.decade(&cal) + 10).contains(&parts.year)
                     }
                 };
                 let today = Page {
                     date: settings.today,
                     mode: page.mode,
                 }
-                .matches(d);
+                .matches(d, &cal);
                 let selected = self.selected;
                 let on = computed(move || {
                     days && settings.selection_mode.get() != CalendarSelectionMode::None
@@ -575,7 +549,7 @@ impl Calendar {
                             }),
                     );
                 // Keep keyboard focus outside the selected item's 1 DIP stroke.
-                if page.matches(d) {
+                if page.matches(d, &cal) {
                     cell = cell.child(
                         view()
                             .absolute()
@@ -591,13 +565,14 @@ impl Calendar {
                     );
                 }
                 if settings.group_labels.get()
-                    && ((days && d.day() == 1) || (page.mode == Mode::Year && d.month() == 1))
+                    && ((days && parts.day == 1)
+                        || (page.mode == Mode::Year && d == cal.year_start(d)))
                 {
                     cell = cell.child(
                         text(SharedString::from(if days {
-                            month()
+                            parts.month_label.clone()
                         } else {
-                            (d.year() + offset).to_string()
+                            parts.year_label.clone()
                         }))
                         .absolute()
                         .top(px(if days { 0. } else { 6. }))
@@ -643,7 +618,14 @@ pub fn fluent_calendar_view(
         date: bounded(settings.display_date.unwrap_or(settings.today)),
         mode: Mode::Month,
     });
+    let locale = computed(move || {
+        DisplayCalendar(Rc::new(Locale::new(
+            settings.language.get(),
+            settings.identifier.get(),
+        )))
+    });
     let calendar = Rc::new(Calendar {
+        locale,
         theme,
         settings,
         page,
@@ -652,12 +634,7 @@ pub fn fluent_calendar_view(
         motion,
         grid_node: element_ref(),
     });
-    let title = computed(move || {
-        SharedString::from(
-            page.get()
-                .title(settings.language.get(), settings.identifier.get().offset()),
-        )
-    });
+    let title = computed(move || SharedString::from(page.get().title(&locale.get().0)));
     let heading = calendar.clone();
     let mut header = view()
         .flex_row()
@@ -711,11 +688,11 @@ pub fn fluent_calendar_view(
                 computed(move || {
                     settings.disabled.get() || {
                         let current = page.get();
-                        let offset = settings.identifier.get().offset();
-                        current.step(n).item(0, offset) == current.item(0, offset)
+                        let cal = locale.get().0;
+                        current.step(n, &cal).item(0, &cal) == current.item(0, &cal)
                     }
                 }),
-                move || c.navigate(page.get_untracked().step(n)),
+                move || c.navigate(page.get_untracked().step(n, &locale.get_untracked().0)),
                 svg(nsh_core::element::ImageSrc::svg_markup(&markup))
                     .size(px(16.))
                     .text_color(p.ink),

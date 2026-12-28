@@ -1,5 +1,14 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 原生全球化（2026-12-28）
+
+基线 `0ceda29`，Windows x86_64、NSH 0.9.0。原实现固定周日开头，手写中英文，泰历仅偏移年份。现用原生格式器和历法边界，样张提供 20 个语言区域选项、System 和 6 种历法。Windows 首次使用完整月份模板时中文标题测试未找到“2026年12月”，切换为系统的 `month year` 模板后，同一断言和分段字重通过。
+
+- `cargo test --workspace --locked` 在后台通过 361 项，忽略 5 项。见 `target/glob-all.log`。原有翻页、反向、中间帧、缩放和减少动效测试通过，未修改动效时长或曲线。
+- Windows 原生测试覆盖系统语言、法德英日月份和周起点、6 种历法的月年边界、希伯来历 5784 年 13 个月、尼散月跨年往返，以及月视图和年份视图间保持公历日期。希伯来历按闰月累计量对齐相邻页的行。
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过。无桌面交互，未核对真实字体、截断或弹层位置。
+- Apple Silicon 目标单独对 `src/globalization/mod.rs`、Foundation 适配及测试执行类型检查，通过。临时检查包用同版 objc2 重导出，未包含控件，故有一条未使用网格方法的警告。见 `target/foundation-only.log`。整库交叉检查缺少 macOS SDK 的 `os/log.h`，见 `target/mac-clang.log`。未在 macOS 运行。
+
 ## ComboBox 字母下伸部（2026-12-28）
 
 基线 `7344b41`，Windows x86_64、NSH 0.9.0。CalendarView 样张的 `Single`、`GregorianCalendar` 和 `English` 复用 `fluent_combo_box`。用户截图中字段里的 `g` 底部被截，标题 `Language` 完整。用 NSH 的 `DWriteTextEngine` 无窗口挂载时，旧代码的 `English` 内容区为 18 DIP，标题为 20 DIP，20 DIP 断言失败。为字段值和共用的占位符设置 20 DIP 行高后，三个值及标题的内容区均为 20 DIP。字段高度仍为 32 DIP，未改弹层行或动画。

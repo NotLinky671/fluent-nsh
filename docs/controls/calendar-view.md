@@ -2,11 +2,19 @@
 
 [Learn](https://learn.microsoft.com/windows/apps/develop/ui/controls/calendar-view) · [Gallery](https://github.com/microsoft/WinUI-Gallery/blob/main/WinUIGallery/Samples/CalendarView/CalendarViewPage.xaml) · [模板](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/controls/dev/CommonStyles/CalendarView_themeresources.xaml) · [翻页](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/dxaml/lib/CalendarView_Partial.cpp)
 
-`fluent_calendar_view` 由调用方持有选中日期，默认 Single，重复激活取消，Multiple 逐个切换，None 只浏览。调用方决定是否写回一次完整提案。控件持有当前页与键盘位置。NSH Calendar 的连续区间不能表达离散多选，因此复用原生按压节点、标题按钮和动画值。默认本地今天、周日起、六周、显示月首标签和邻月弱化。标题逐级上钻，年份和月份逐级返回。
+`fluent_calendar_view` 由调用方持有选中日期，默认 Single，重复激活取消，Multiple 逐个切换，None 只浏览。调用方决定是否写回一次完整提案。控件持有当前页与键盘位置。NSH Calendar 的连续区间不能表达离散多选，因此复用原生按压节点、标题按钮和动画值。默认本地今天、美式英语、公历、六周、显示月首标签和邻月弱化。标题逐级上钻，年份和月份逐级返回。
 
 [独立样张](../../showcase/src/bin/calendar_view.rs) 启动时读取系统本地日期，显示当天所在月份，初始选择为空。今天用直径 38 DIP 的实心圆标记，选中后在同一直径内显示圆环。跨午夜保持打开时不会自动刷新。用 `cargo run --locked -p fluent-nsh-showcase --bin calendar_view` 启动。右栏切换月首标签、邻月弱化、选择模式、纪年和语言。切换到 None 时样张清空选择，切回 Single 保留第一项。
 
-网格是一个 Tab 停点，方向键按格或行移动，PageUp / PageDown 翻页，Ctrl + ↑ / ↓ 切换层级，Enter / 空格激活。日期节点公开按钮角色、ISO 日期和选中状态。未实现完整 UIA Grid / Table 模式、滚动惯性、禁选日、密度条或任意日历系统。日期范围为公历 1 至 9999 年，Thai 采用现代佛历年份偏移 543，语言仅切换英文和中文月份、星期。禁用阻止导航和选择。
+网格是一个 Tab 停点，方向键按格或行移动，PageUp / PageDown 翻页，Ctrl + ↑ / ↓ 切换层级，Enter / 空格激活。日期节点公开按钮角色、ISO 日期和选中状态。未实现完整 UIA Grid / Table 模式、滚动惯性、禁选日、密度条或任意日历系统。禁用阻止导航和选择。
+
+## 语言和历法
+
+`CalendarViewSettings::language` 默认保留 `CalendarLanguage::English`。选择 `System` 读取系统偏好，或传入 `CalendarLanguage::Tag("fr-FR")` 等 BCP 47 标签。样张右栏提供 20 个语言区域选项和 System。切换时重新读取星期名称、一周起点、月份、年份和日期数字。数字字形和缩写取决于平台。切换语言不会自动切换历法。系统偏好在创建格式器时读取，运行中不监听系统设置变化。
+
+`identifier` 可选 Gregorian、Thai、Hebrew、Hijri、Persian、UmAlQura。[共享模块](../../src/globalization/mod.rs) 使用 Windows.Globalization 和 Windows NLS，macOS 使用 Foundation。两端以 UTC 正午转换公历日期，今天仍以本地时区为准。选择、回调和无障碍日期键保持公历。控件按目标历法计算月初和年初，希伯来闰年可显示 13 个月。日期输入范围为公历 1 至 9999 年，系统历法可能有更窄的有效范围。平台无法构造格式器时尝试系统语言，无法表示的日期退回公历或泰历年份偏移。伊斯兰历的具体日期可能随操作系统而异。
+
+当前仍按从左到右排布，年代范围使用西文数字，导航按钮的无障碍名称保留英文。新增枚举成员会影响外部穷举匹配。
 
 ## 网格与状态
 

@@ -9,36 +9,56 @@ fn month(y: i32, m: u32, d: u32) -> Page {
 
 #[test]
 fn gallery_grid_spans_two_years() {
+    let cal = &Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
     let p = month(2026, 12, 26);
-    assert_eq!(p.title(CalendarLanguage::English, 0), "December 2026");
-    assert_eq!(p.item(0, 0), month(2026, 11, 29).date);
-    assert_eq!(p.item(2, 0), date(2026, 12));
-    assert_eq!(p.item(27, 0), p.date);
-    assert_eq!(p.item(41, 0), month(2027, 1, 9).date);
-    assert_eq!(p.step(1), month(2027, 1, 26));
+    assert_eq!(p.title(cal), "December 2026");
+    assert_eq!(p.item(0, cal), month(2026, 11, 29).date);
+    assert_eq!(p.item(2, cal), date(2026, 12));
+    assert_eq!(p.item(27, cal), p.date);
+    assert_eq!(p.item(41, cal), month(2027, 1, 9).date);
+    assert_eq!(p.step(1, cal), month(2027, 1, 26));
 }
 #[test]
 fn zoom_preserves_day_until_shorter_month() {
+    let cal = &Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
     let p = month(2024, 2, 29);
     let decade = p.up().up();
-    assert_eq!(decade.step(1).date.year(), 2034);
-    let year = decade.down(decade.item(7, 0));
+    assert_eq!(decade.step(1, cal).date.year(), 2034);
+    let year = decade.down(decade.item(7, cal), cal);
     assert_eq!(year, month(2025, 2, 28).up());
-    assert_eq!(year.down(year.item(11, 0)), month(2025, 12, 28));
-    assert_eq!(month(2024, 1, 31).step(1), p);
-    assert_eq!(month(1, 1, 1).step(-1), month(1, 1, 1));
-    assert_eq!(month(9999, 12, 31).step(1), month(9999, 12, 31));
+    assert_eq!(year.down(year.item(11, cal), cal), month(2025, 12, 28));
+    assert_eq!(month(2024, 1, 31).step(1, cal), p);
+    assert_eq!(month(1, 1, 1).step(-1, cal), month(1, 1, 1));
+    assert_eq!(month(9999, 12, 31).step(1, cal), month(9999, 12, 31));
 }
 #[test]
 fn thai_decades_align_on_displayed_years() {
     let p = month(2026, 12, 26);
-    let offset = CalendarIdentifier::Thai.offset();
-    assert_eq!(p.title(CalendarLanguage::Chinese, offset), "2569年12月");
-    assert_eq!(p.up().up().item(11, offset).year(), 2026);
-    assert_eq!(
-        p.up().up().step(1).title(CalendarLanguage::English, offset),
-        "2570 - 2579"
+    let cal = &Locale::new(CalendarLanguage::Chinese, CalendarIdentifier::Thai);
+    assert!(p.title(cal).contains("2569"));
+    assert_eq!(p.up().up().item(11, cal).year(), 2026);
+    assert_eq!(p.up().up().step(1, cal).title(cal), "2570 - 2579");
+}
+#[test]
+fn localized_pages_keep_the_civil_date_and_align_week_and_month_rows() {
+    let page = month(2024, 4, 23);
+    let french = Locale::new(
+        CalendarLanguage::Tag("fr-FR"),
+        CalendarIdentifier::Gregorian,
     );
+    assert_eq!(page.item(0, &french), date(2024, 4));
+    let hebrew = Locale::new(CalendarLanguage::English, CalendarIdentifier::Hebrew);
+    let year = page.up();
+    let next = year.step(1, &hebrew);
+    let rows = year.rows_to(next, &hebrew);
+    for i in 0..16 {
+        assert_eq!(year.item(i, &hebrew), next.item(i - rows * 4, &hebrew));
+    }
+    let active = (0..16)
+        .map(|i| year.item(i, &hebrew))
+        .find(|&d| year.matches(d, &hebrew))
+        .unwrap();
+    assert_eq!(year.down(active, &hebrew), page);
 }
 #[test]
 fn proposals_toggle_replace_and_preserve_unrelated_days() {
@@ -53,21 +73,36 @@ fn proposals_toggle_replace_and_preserve_unrelated_days() {
 }
 #[test]
 fn sample_forward_reverse_zoom_and_reduced_motion() {
+    let cal = &Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
     let page = month(2026, 12, 26);
     for (a, b, i, start, end, ms) in [
-        (page, page.step(1), 3, 160., 0., 300.),
-        (page, page.step(-1), 3, -160., 0., 300.),
-        (page.up(), page.up().step(1), 3, 210., 0., 300.),
-        (page.up().up(), page.up().up().step(1), 3, 210., 0., 300.),
-        (page.up().up(), page.up().up().step(-1), 3, -140., 0., 300.),
+        (page, page.step(1, cal), 3, 160., 0., 300.),
+        (page, page.step(-1, cal), 3, -160., 0., 300.),
+        (page.up(), page.up().step(1, cal), 3, 210., 0., 300.),
+        (
+            page.up().up(),
+            page.up().up().step(1, cal),
+            3,
+            210.,
+            0.,
+            300.,
+        ),
+        (
+            page.up().up(),
+            page.up().up().step(-1, cal),
+            3,
+            -140.,
+            0.,
+            300.,
+        ),
         (page, page.up(), 2, 1.29, 1., 350.),
         (page.up(), page, 2, 0.84, 1., 350.),
         (page, page.up(), 0, 0., 1., 167.),
         (page, page.up(), 1, 0., 1., 350.),
     ] {
-        let (from, to, duration_ms) = tracks(a, b, 0, false)[i];
+        let (from, to, duration_ms) = tracks(a, b, cal, false)[i];
         assert_eq!((from, to, duration_ms), (start, end, ms));
-        assert_eq!(tracks(a, b, 0, true)[i], (end, end, 0.));
+        assert_eq!(tracks(a, b, cal, true)[i], (end, end, 0.));
         let values = sample_driver(
             Driver::Timing {
                 to,
@@ -101,22 +136,23 @@ fn sample_forward_reverse_zoom_and_reduced_motion() {
 
 #[test]
 fn gallery_scopes_are_continuous_across_pages() {
+    let cal = &Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
     let dec = month(2026, 12, 26);
     let year = dec.up();
-    assert_eq!(year.item(15, 0), date(2027, 4));
-    assert_eq!(year.down(year.item(12, 0)), month(2027, 1, 26));
-    assert!(!year.matches(date(2027, 12)));
+    assert_eq!(year.item(15, cal), date(2027, 4));
+    assert_eq!(year.down(year.item(12, cal), cal), month(2027, 1, 26));
+    assert!(!year.matches(date(2027, 12), cal));
     let decade = year.up();
-    assert_eq!(decade.item(0, 0), date(2018, 1));
-    assert_eq!(decade.item(15, 0), date(2033, 1));
-    assert!(decade.matches(date(2026, 1)));
+    assert_eq!(decade.item(0, cal), date(2018, 1));
+    assert_eq!(decade.item(15, cal), date(2033, 1));
+    assert!(decade.matches(date(2026, 1), cal));
     for p in [dec, year, decade, month(2026, 8, 1)] {
         for n in [-1, 1] {
-            let target = p.step(n);
-            let rows = p.rows_to(target, 0);
+            let target = p.step(n, cal);
+            let rows = p.rows_to(target, cal);
             let cols = if p.mode == Mode::Month { 7 } else { 4 };
             for i in 0..cols * 4 {
-                assert_eq!(p.item(i, 0), target.item(i - rows * cols, 0));
+                assert_eq!(p.item(i, cal), target.item(i - rows * cols, cal));
             }
         }
     }

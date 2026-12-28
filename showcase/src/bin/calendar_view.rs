@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 
 fn choice(
     header: &'static str,
-    labels: &'static [&'static str],
+    labels: &[&'static str],
     current: Signal<SharedString>,
     change: impl Fn(SharedString) + 'static,
 ) -> impl IntoElement {
@@ -26,6 +26,43 @@ fn choice(
         false,
         change,
     )
+}
+const LANGUAGES: &[(&str, CalendarLanguage)] = &[
+    ("English", CalendarLanguage::English),
+    ("简体中文", CalendarLanguage::Chinese),
+    ("System", CalendarLanguage::System),
+    ("繁體中文", CalendarLanguage::Tag("zh-TW")),
+    ("日本語", CalendarLanguage::Tag("ja-JP")),
+    ("한국어", CalendarLanguage::Tag("ko-KR")),
+    ("Français", CalendarLanguage::Tag("fr-FR")),
+    ("Deutsch", CalendarLanguage::Tag("de-DE")),
+    ("Español", CalendarLanguage::Tag("es-ES")),
+    ("Italiano", CalendarLanguage::Tag("it-IT")),
+    ("Português", CalendarLanguage::Tag("pt-BR")),
+    ("Русский", CalendarLanguage::Tag("ru-RU")),
+    ("ไทย", CalendarLanguage::Tag("th-TH")),
+    ("العربية", CalendarLanguage::Tag("ar-SA")),
+    ("עברית", CalendarLanguage::Tag("he-IL")),
+    ("فارسی", CalendarLanguage::Tag("fa-IR")),
+    ("हिन्दी", CalendarLanguage::Tag("hi-IN")),
+    ("Nederlands", CalendarLanguage::Tag("nl-NL")),
+    ("Polski", CalendarLanguage::Tag("pl-PL")),
+    ("Türkçe", CalendarLanguage::Tag("tr-TR")),
+    ("English (UK)", CalendarLanguage::Tag("en-GB")),
+];
+const CALENDARS: &[(&str, CalendarIdentifier)] = &[
+    ("GregorianCalendar", CalendarIdentifier::Gregorian),
+    ("ThaiCalendar", CalendarIdentifier::Thai),
+    ("HebrewCalendar", CalendarIdentifier::Hebrew),
+    ("HijriCalendar", CalendarIdentifier::Hijri),
+    ("PersianCalendar", CalendarIdentifier::Persian),
+    ("UmAlQuraCalendar", CalendarIdentifier::UmAlQura),
+];
+fn lookup<T: Copy>(list: &[(&str, T)], value: &str) -> T {
+    list.iter()
+        .find(|entry| entry.0 == value)
+        .unwrap_or(&list[0])
+        .1
 }
 fn example() -> impl IntoElement {
     let p = FluentTheme::current().palette();
@@ -43,22 +80,8 @@ fn example() -> impl IntoElement {
             _ => CalendarSelectionMode::Single,
         })
         .into(),
-        identifier: computed(move || {
-            if calendar.get() == "ThaiCalendar" {
-                CalendarIdentifier::Thai
-            } else {
-                CalendarIdentifier::Gregorian
-            }
-        })
-        .into(),
-        language: computed(move || {
-            if language.get() == "English" {
-                CalendarLanguage::English
-            } else {
-                CalendarLanguage::Chinese
-            }
-        })
-        .into(),
+        identifier: computed(move || lookup(CALENDARS, &calendar.get())).into(),
+        language: computed(move || lookup(LANGUAGES, &language.get())).into(),
         ..Default::default()
     };
     let selected = signal(Vec::<CalendarDate>::new());
@@ -100,13 +123,13 @@ fn example() -> impl IntoElement {
         )))
         .child(choice(
             "CalendarIdentifier",
-            &["GregorianCalendar", "ThaiCalendar"],
+            &CALENDARS.iter().map(|v| v.0).collect::<Vec<_>>(),
             calendar,
             move |v| calendar.set(v),
         ))
         .child(choice(
             "Language",
-            &["English", "简体中文"],
+            &LANGUAGES.iter().map(|v| v.0).collect::<Vec<_>>(),
             language,
             move |v| language.set(v),
         ));

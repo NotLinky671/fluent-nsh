@@ -17,7 +17,7 @@
 
 ## 子系统与验证入口
 
-[CalendarView](../controls/calendar-view.md) 的[日期网格](../../src/controls/calendar_view.rs)持有浏览位置，调用方持有选中日期。[样张](../../showcase/src/bin/calendar_view.rs)提供五项设置，[无窗口测试](../../src/controls/calendar_view/tests.rs)覆盖日期、事件及动效采样。
+[CalendarView](../controls/calendar-view.md) 的[日期网格](../../src/controls/calendar_view.rs)持有浏览位置，调用方持有选中日期。[全球化模块](../../src/globalization/mod.rs)负责本地化星期、月年标题、日期数字和历法边界。[样张](../../showcase/src/bin/calendar_view.rs)提供五项设置，[无窗口测试](../../src/controls/calendar_view/tests.rs)覆盖日期、事件及动效采样。
 
 | 职责 | 源码与验证 |
 | --- | --- |
