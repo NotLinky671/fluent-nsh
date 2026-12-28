@@ -53,3 +53,28 @@ fn native_calendars_preserve_civil_days() {
         assert_eq!(cal.shift_months(next, -months), start, "{id:?}");
     }
 }
+#[test]
+fn formats_localized_short_dates_and_winui_templates() {
+    let d = date(2000, 10, 21);
+    let en = Calendar::for_locale(Some("en-US"), CalendarIdentifier::Gregorian);
+    assert_eq!(en.format(d, None), "10/21/2000");
+    assert_eq!(en.format(d, Some("")), "10/21/2000");
+    let long = "{dayofweek.full}, {month.full} {day.integer}, {year.full}";
+    assert_eq!(en.format(d, Some(long)), "Saturday, October 21, 2000");
+    assert_eq!(
+        en.format(date(2001, 1, 1), Some(long)),
+        "Monday, January 1, 2001"
+    );
+    assert_eq!(
+        en.format(d, Some("{year.full}-{month.integer(2)}-{day.integer(2)}")),
+        "2000-10-21"
+    );
+    let zh = Calendar::for_locale(Some("zh-CN"), CalendarIdentifier::Gregorian);
+    assert_eq!(zh.format(d, None), "2000/10/21");
+    assert!(
+        zh.format(d, Some("{year.full}年{month.integer}月{day.integer}日"))
+            .contains("2000年10月21日")
+    );
+    let thai = Calendar::for_locale(Some("en-US"), CalendarIdentifier::Thai);
+    assert!(thai.format(d, Some("{year.full}")).contains("2543"));
+}

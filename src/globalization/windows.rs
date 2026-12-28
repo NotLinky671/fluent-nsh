@@ -1,5 +1,6 @@
 use super::{CalendarIdentifier, Parts};
 use chrono::NaiveDate;
+use std::{cell::RefCell, collections::HashMap};
 use windows::{
     Foundation::DateTime,
     Globalization::{
@@ -10,11 +11,18 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, h},
 };
+use windows_collections::IVectorView;
 
 pub(super) struct Native {
     calendar: Calendar,
+    languages: IVectorView<HSTRING>,
+    region: HSTRING,
+    system: HSTRING,
+    clock: HSTRING,
+    short_date: DateTimeFormatter,
     title: DateTimeFormatter,
     year: DateTimeFormatter,
+    custom: RefCell<HashMap<String, DateTimeFormatter>>,
     first_weekday: u32,
     weekdays: [String; 7],
 }
@@ -53,39 +61,78 @@ impl Native {
                 year = formatter(&HSTRING::from(format!("{pattern} {{era.abbreviated}}")))?;
             }
         }
+        let short_date = formatter(h!("shortdate"))?;
+        let title = formatter(h!("month year"))?;
         let (first_weekday, weekdays) = week_info(tag)?;
         Some(Self {
             calendar,
-            title: formatter(h!("month year"))?,
+            languages,
+            region,
+            system,
+            clock,
+            short_date,
+            title,
             year,
+            custom: RefCell::default(),
             first_weekday,
             weekdays,
         })
     }
 
-    pub(super) fn parts(&self, d: NaiveDate) -> Option<Parts> {
+    fn noon(d: NaiveDate) -> Option<DateTime> {
         // WinRT counts 100 ns ticks from 1601-01-01 UTC, including negative dates.
         let epoch = NaiveDate::from_ymd_opt(1601, 1, 1)?;
-        let noon = DateTime {
+        Some(DateTime {
             UniversalTime: ((d - epoch).num_days() * 86_400 + 43_200).checked_mul(10_000_000)?,
-        };
+        })
+    }
+
+    fn format_with(&self, formatter: &DateTimeFormatter, noon: DateTime) -> Option<String> {
+        // Windows inserts left-to-right marks between fields even in English titles.
+        formatter
+            .FormatUsingTimeZone(noon, h!("UTC"))
+            .ok()
+            .map(|text| text.to_string_lossy().replace('\u{200e}', ""))
+    }
+
+    pub(super) fn parts(&self, d: NaiveDate) -> Option<Parts> {
+        let noon = Self::noon(d)?;
         self.calendar.SetDateTime(noon).ok()?;
-        let format = |formatter: &DateTimeFormatter| {
-            // Windows inserts left-to-right marks between fields even in English titles.
-            formatter
-                .FormatUsingTimeZone(noon, h!("UTC"))
-                .ok()
-                .map(|text| text.to_string_lossy().replace('\u{200e}', ""))
-        };
         Some(Parts {
             year: self.calendar.Year().ok()?,
             month: self.calendar.Month().ok()?.try_into().ok()?,
             day: self.calendar.Day().ok()?.try_into().ok()?,
-            title: format(&self.title)?,
-            year_label: format(&self.year)?,
+            title: self.format_with(&self.title, noon)?,
+            year_label: self.format_with(&self.year, noon)?,
             month_label: self.calendar.MonthAsSoloString(0).ok()?.to_string_lossy(),
             day_label: self.calendar.DayAsString().ok()?.to_string_lossy(),
         })
+    }
+
+    pub(super) fn format(&self, d: NaiveDate, template: Option<&str>) -> Option<String> {
+        let noon = Self::noon(d)?;
+        let template = template.filter(|t| !t.is_empty());
+        let Some(template) = template else {
+            return self.format_with(&self.short_date, noon);
+        };
+        if let Some(formatter) = self.custom.borrow().get(template) {
+            return self.format_with(formatter, noon);
+        }
+        let formatter = DateTimeFormatter::CreateDateTimeFormatterContext(
+            &HSTRING::from(template),
+            &self.languages,
+            &self.region,
+            &self.system,
+            &self.clock,
+        )
+        .ok()?;
+        let text = self.format_with(&formatter, noon)?;
+        let mut cache = self.custom.borrow_mut();
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(template.to_owned(), formatter);
+        Some(text)
     }
 
     pub(super) fn first_weekday(&self) -> u32 {

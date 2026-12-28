@@ -561,6 +561,7 @@ dependencies = [
  "serde_json",
  "skrifa 0.44.0",
  "windows",
+ "windows-collections",
  "zstd",
 ]
 
