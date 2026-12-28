@@ -12,7 +12,7 @@
 
 日期页为 7 × 6，月和年选择页为 4 × 4，保留相邻范围的项目。月份按年份和月份共同匹配今天，年份按年匹配。年代页按参考图的列对齐方式连续排布，2020 - 2029 页从 2018 开始，到 2033 结束。标题左对齐，导航用仓库 Fluent System Icons 的 `caret_up` 和 `caret_down`（12 Filled）替代模板的 EDDB / EDDC。按模板间距和参考图，按钮采用 32 × 34 DIP，间隔 6 DIP、右侧留 7 DIP。12 Filled 图标的路径占画布宽度的一半，用 16 DIP 画布得到约 8 DIP 的可见宽度。
 
-圆形模板设置 `CalendarItemBorderThickness=1`。[CalendarViewBaseItemChrome](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp) 的 `TodaySelectedInnerBorderThickness` 为 2 DIP。今天被选中时画强调色外沿和白色内环，38、36、32 DIP 三个圆共用圆心，悬停和按下只改变最内层的填充。当前月和当前年用无描边圆形。焦点环由网格的 `focus-visible` 控制，指针点击不额外描边。普通项目悬停用次级弱填充，已选日期保留强调色细线。高对比度沿用主题画刷。
+圆形模板设置 `CalendarItemBorderThickness=1`。[CalendarViewBaseItemChrome](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/CalendarViewBaseItemChrome.cpp) 的 `TodaySelectedInnerBorderThickness` 为 2 DIP。今天被选中时画强调色外沿和白色内环，38、36、32 DIP 三个圆在同一张 NSH Canvas 上以 (19, 19) DIP 为圆心绘制，避免嵌套视图在分数缩放下分别对齐像素。外沿厚 1 DIP，在 150% 缩放下为 1.5 物理像素。悬停和按下只改变最内层的填充。当前月和当前年用无描边圆形。焦点环由网格的 `focus-visible` 控制，指针点击不额外描边。普通项目悬停用次级弱填充，已选日期保留强调色细线。高对比度沿用主题画刷。
 
 ## 动效
 

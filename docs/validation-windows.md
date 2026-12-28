@@ -1,5 +1,9 @@
 # Windows 组件库与独立样张验证记录
 
+## CalendarView 同心外圈（2026-12-28）
+
+基线 `448bfc9`。用户的 72 × 69 像素截图中，选中今天的蓝边右上细、右下粗。将三层独立布局改为一张画布。`cargo test --locked --lib calendar_view` 七项通过，挂载测试检查画布命令圆心均为 (19, 19)，半径依次为 19、18、16 DIP。150% 缩放时外沿理论宽度 1.5 像素。两轮悬停和离开只改变中心画刷。见 `target/geometry.log`。未启动桌面窗口，未实测修正后的屏幕像素。未改变翻页或缩放动画。
+
 ## CalendarView 样张本地日期（2026-12-28）
 
 基线 `6933e2c`。样张复用 `CalendarViewSettings` 的本地日期作为初始选择，Windows 探针按当月推导六周范围。`cargo test --locked -p fluent-nsh-showcase --bin calendar_view -- --nocapture` 无窗口挂载样张，读取选中日期为 `2026-12-28`，与 Windows `Get-Date` 一致。样张构建、定向 Clippy、格式和探针语法检查通过。未启动桌面探针，未测试跨午夜自动刷新。

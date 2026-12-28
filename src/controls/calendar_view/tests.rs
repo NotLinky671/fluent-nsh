@@ -210,41 +210,49 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
     assert!(core.component_event(day, EventKind::Press, &EventPayload::None));
     let clicked = core.commit().unwrap();
     assert!(named(&clicked.items, "1 [2026-12-26]").is_some());
-    let disk = |radius: f32| {
-        batch
-            .items
+    // At 150% DPI the 1 DIP rim must be 1.5 physical pixels all around.
+    // Inspect a single drawing, including the brushes after hover and leave.
+    use nsh_core::canvas::{CanvasOp, Num, Paint, PathOp};
+    let disks = |items: &[MountItem]| {
+        items
             .iter()
-            .find_map(|item| match item {
-                MountItem::ViewStyle { id, style }
-                    if style.border_radius.0 == radius && style.borders.widths.top.0 == 0. =>
-                {
-                    Some(*id)
+            .find_map(|item| {
+                let MountItem::Canvas { drawing, .. } = item else {
+                    return None;
+                };
+                let mut radii = vec![];
+                let mut colors = vec![];
+                for op in &drawing.ops {
+                    match op {
+                        CanvasOp::Path(PathOp::Arc {
+                            x: Num::Const(x),
+                            y: Num::Const(y),
+                            radius: Num::Const(r),
+                            ..
+                        }) => radii.push((*x, *y, *r)),
+                        CanvasOp::FillStyle(Paint::Color(c)) => colors.push(*c),
+                        _ => {}
+                    }
                 }
-                _ => None,
+                if radii.is_empty() {
+                    return None;
+                }
+                assert_eq!(radii, [(19., 19., 19.), (19., 19., 18.), (19., 19., 16.)]);
+                assert_eq!(colors.len(), 3);
+                Some(colors)
             })
-            .unwrap()
+            .expect("selected today drawing")
     };
-    let ring = disk(18.);
-    let center = disk(16.);
-    assert!(clicked.items.iter().any(
-        |item| matches!(item,MountItem::ViewStyle{id,style} if *id==ring && style.opacity==1.)
-    ));
+    let initial = disks(&clicked.items);
+    assert_eq!(initial[0], rest.0);
+    assert_ne!(initial[1], initial[0]);
+    assert_eq!(initial[2], initial[0]);
     for _ in 0..2 {
         for state in [nsh_core::tailwind::state::HOVERED, 0] {
             core.set_states(day, state);
-            let update = core.commit().unwrap();
-            let fill = style(&update.items, center);
-            assert_eq!(fill.0 == rest.0, state == 0);
-            for item in &update.items {
-                if let MountItem::ViewStyle { id, style } = item {
-                    if *id == ring {
-                        assert_eq!(style.opacity, 1.);
-                    }
-                    if *id == day {
-                        assert_eq!(style.background_color, rest.0);
-                    }
-                }
-            }
+            let colors = disks(&core.commit().unwrap().items);
+            assert_eq!(colors[..2], initial[..2]);
+            assert_eq!(colors[2] == initial[2], state == 0);
         }
     }
     for key in ["ArrowRight", "Enter"] {

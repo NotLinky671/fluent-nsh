@@ -8,7 +8,7 @@ pub use chrono::NaiveDate as CalendarDate;
 use chrono::{Datelike, Days, Local, Months};
 use nsh_core::{
     KeyCapture,
-    element::ElementRef,
+    element::{ElementRef, Painter, canvas},
     keymap::{Key, Keystroke, Modifiers},
     prelude::*,
 };
@@ -471,7 +471,7 @@ impl Calendar {
                         ..Default::default()
                     })
                     .bg(move || {
-                        if !today {
+                        if !today || on.get() {
                             CLEAR
                         } else if settings.disabled.get() {
                             p.accent_fill_disabled
@@ -484,7 +484,7 @@ impl Calendar {
                             if !today {
                                 p.subtle_fill_hover
                             } else if on.get() {
-                                p.accent_fill
+                                CLEAR
                             } else {
                                 p.accent_fill_hover
                             }
@@ -502,7 +502,7 @@ impl Calendar {
                             if !today {
                                 p.subtle_fill_pressed
                             } else if on.get() {
-                                p.accent_fill
+                                CLEAR
                             } else {
                                 p.accent_fill_pressed
                             }
@@ -513,36 +513,45 @@ impl Calendar {
                         this.grid_node.focus();
                         this.activate(d)
                     })
-                    // Concentric fills share the same center. Only the inner
-                    // disk changes brush when a selected today is hovered.
+                    // Independent layout rounding of nested views shifts their centers
+                    // at fractional DPI. Rasterize all three radii in one coordinate space.
                     .when(today && days, |cell| {
                         cell.child(
-                            view()
-                                .absolute()
-                                .inset(px(1.))
-                                .rounded(px(18.))
-                                .pointer_events(PointerEvents::None)
-                                .opacity(move || f32::from(on.get()))
-                                .bg(p.on_accent)
-                                .child(
-                                    view()
-                                        .absolute()
-                                        .inset(px(2.))
-                                        .rounded(px(16.))
-                                        .bg(move || {
-                                            if settings.disabled.get() {
-                                                p.accent_fill_disabled
-                                            } else {
-                                                p.accent_fill
-                                            }
-                                        })
-                                        .group_hover_named("calendar-cell", move |s| {
-                                            s.bg(p.accent_fill_hover)
-                                        })
-                                        .group_active_named("calendar-cell", move |s| {
-                                            s.bg(p.accent_fill_pressed)
-                                        }),
-                                ),
+                            canvas(move || {
+                                if !on.get() {
+                                    return Painter::new();
+                                }
+                                let accent = if settings.disabled.get() {
+                                    p.accent_fill_disabled
+                                } else {
+                                    p.accent_fill
+                                };
+                                let circle = |p: Painter, r: f32| {
+                                    p.begin_path().arc(19., 19., r, 0., std::f32::consts::TAU)
+                                };
+                                let outer =
+                                    circle(Painter::new(), 19.).fill_color(color(accent)).fill();
+                                let ring = circle(outer, 18.).fill_color(color(p.on_accent)).fill();
+                                circle(ring, 16.)
+                                    .fill_style_from_view(nsh_core::SvgPaint::CurrentColor)
+                                    .fill()
+                            })
+                            .absolute()
+                            .inset_0()
+                            .pointer_events(PointerEvents::None)
+                            .text_color(move || {
+                                if settings.disabled.get() {
+                                    p.accent_fill_disabled
+                                } else {
+                                    p.accent_fill
+                                }
+                            })
+                            .group_hover_named("calendar-cell", move |s| {
+                                s.text_color(p.accent_fill_hover)
+                            })
+                            .group_active_named("calendar-cell", move |s| {
+                                s.text_color(p.accent_fill_pressed)
+                            }),
                         )
                     })
                     .child(
