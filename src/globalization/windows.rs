@@ -1,5 +1,5 @@
-use super::{CalendarIdentifier, Parts};
-use chrono::NaiveDate;
+use super::{CalendarIdentifier, DateField, DateOrder, Parts};
+use chrono::{NaiveDate, NaiveTime, Timelike};
 use std::{cell::RefCell, collections::HashMap};
 use windows::{
     Foundation::DateTime,
@@ -25,6 +25,7 @@ pub(super) struct Native {
     custom: RefCell<HashMap<String, DateTimeFormatter>>,
     first_weekday: u32,
     weekdays: [String; 7],
+    default_twelve_hour: bool,
 }
 
 impl Native {
@@ -64,6 +65,11 @@ impl Native {
         let short_date = formatter(h!("shortdate"))?;
         let title = formatter(h!("month year"))?;
         let (first_weekday, weekdays) = week_info(tag)?;
+        let default_twelve_hour =
+            DateTimeFormatter::CreateDateTimeFormatter(h!("{hour.integer(1)}"))
+                .ok()
+                .and_then(|f| f.Clock().ok())
+                .is_some_and(|clock| clock.to_string_lossy() == "12HourClock");
         Some(Self {
             calendar,
             languages,
@@ -76,6 +82,72 @@ impl Native {
             custom: RefCell::default(),
             first_weekday,
             weekdays,
+            default_twelve_hour,
+        })
+    }
+
+    fn time_date(time: NaiveTime) -> Option<DateTime> {
+        let epoch = NaiveDate::from_ymd_opt(1601, 1, 1)?;
+        let date = NaiveDate::from_ymd_opt(2011, 7, 15)?;
+        let seconds = (date - epoch).num_days() * 86_400
+            + i64::from(time.hour()) * 3_600
+            + i64::from(time.minute()) * 60
+            + i64::from(time.second());
+        Some(DateTime {
+            UniversalTime: seconds.checked_mul(10_000_000)?,
+        })
+    }
+
+    pub(super) fn default_twelve_hour(&self) -> bool {
+        self.default_twelve_hour
+    }
+
+    pub(super) fn format_time(
+        &self,
+        time: NaiveTime,
+        template: &str,
+        twelve: bool,
+    ) -> Option<String> {
+        let clock = if twelve {
+            ClockIdentifiers::TwelveHour().ok()?
+        } else {
+            ClockIdentifiers::TwentyFourHour().ok()?
+        };
+        let formatter = DateTimeFormatter::CreateDateTimeFormatterContext(
+            &HSTRING::from(template),
+            &self.languages,
+            &self.region,
+            &self.system,
+            &clock,
+        )
+        .ok()?;
+        self.format_with(&formatter, Self::time_date(time)?)
+    }
+
+    pub(super) fn date_order(&self) -> Option<DateOrder> {
+        let formatter = DateTimeFormatter::CreateDateTimeFormatterContext(
+            h!("day month.full year"),
+            &self.languages,
+            &self.region,
+            &self.system,
+            &self.clock,
+        )
+        .ok()?;
+        let pattern = formatter.Patterns().ok()?.GetAt(0).ok()?.to_string_lossy();
+        let rtl = pattern.starts_with('\u{200f}');
+        let at = |needle: &str| pattern.find(needle).unwrap_or(usize::MAX);
+        let mut fields = [
+            (at("{day"), DateField::Day),
+            (at("{month"), DateField::Month),
+            (at("{year"), DateField::Year),
+        ];
+        if fields.iter().any(|(position, _)| *position == usize::MAX) {
+            return None;
+        }
+        fields.sort_by_key(|(position, _)| *position);
+        Some(DateOrder {
+            fields: [fields[0].1, fields[1].1, fields[2].1],
+            rtl,
         })
     }
 

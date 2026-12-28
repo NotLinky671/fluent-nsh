@@ -1,5 +1,5 @@
 //! Native date formatting and calendar arithmetic for date controls.
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
 #[cfg(test)]
 mod tests;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -31,6 +31,28 @@ impl CalendarLanguage {
         }
     }
 }
+/// The clock a time picker displays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClockIdentifier {
+    /// Follow the locale's default clock.
+    #[default]
+    System,
+    TwelveHour,
+    TwentyFourHour,
+}
+/// One field of a localized date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateField {
+    Day,
+    Month,
+    Year,
+}
+/// The field order and direction WinUI uses for the date picker's columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateOrder {
+    pub fields: [DateField; 3],
+    pub rtl: bool,
+}
 /// The display calendar. Public date values stay Gregorian.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalendarIdentifier {
@@ -56,9 +78,11 @@ pub struct Parts {
 pub struct Calendar {
     native: Option<Native>,
     language: CalendarLanguage,
+    twelve_hour: bool,
     id: CalendarIdentifier,
     cache: RefCell<HashMap<NaiveDate, (Rc<Parts>, bool)>>,
     formatted: RefCell<HashMap<(NaiveDate, String), String>>,
+    formatted_time: RefCell<HashMap<(NaiveTime, String, bool), String>>,
 }
 impl Calendar {
     pub fn new(language: CalendarLanguage, id: CalendarIdentifier) -> Self {
@@ -71,17 +95,78 @@ impl Calendar {
         } else {
             CalendarLanguage::English
         };
+        let twelve_hour = native.as_ref().map_or(
+            !tag.is_some_and(|s| s.starts_with("zh") || s.starts_with("ja") || s.starts_with("ko")),
+            Native::default_twelve_hour,
+        );
         Self {
             native,
             language,
+            twelve_hour,
             id,
             cache: RefCell::default(),
             formatted: RefCell::default(),
+            formatted_time: RefCell::default(),
         }
     }
     /// Week start indexed from Sunday (0) through Saturday (6).
     pub fn first_weekday(&self) -> u32 {
         self.native.as_ref().map_or(0, Native::first_weekday) % 7
+    }
+    /// Whether a clock identifier resolves to a 12-hour clock in this locale.
+    pub fn clock_is_twelve_hour(&self, clock: ClockIdentifier) -> bool {
+        match clock {
+            ClockIdentifier::TwelveHour => true,
+            ClockIdentifier::TwentyFourHour => false,
+            ClockIdentifier::System => self.twelve_hour,
+        }
+    }
+    /// The localized order of the date picker's day, month and year columns.
+    pub fn date_order(&self) -> DateOrder {
+        self.native
+            .as_ref()
+            .and_then(Native::date_order)
+            .unwrap_or_else(|| {
+                let fields = if self.language == CalendarLanguage::Chinese {
+                    [DateField::Year, DateField::Month, DateField::Day]
+                } else {
+                    [DateField::Month, DateField::Day, DateField::Year]
+                };
+                DateOrder { fields, rtl: false }
+            })
+    }
+    /// Format a time with a WinUI time template such as `"{hour.integer(1)}"`.
+    /// Empty templates use the locale's short time pattern.
+    pub fn format_time(
+        &self,
+        time: NaiveTime,
+        template: Option<&str>,
+        clock: ClockIdentifier,
+    ) -> String {
+        let twelve = self.clock_is_twelve_hour(clock);
+        let template = template.filter(|t| !t.is_empty()).unwrap_or("shorttime");
+        let key = (time, template.to_owned(), twelve);
+        if let Some(text) = self.formatted_time.borrow().get(&key) {
+            return text.clone();
+        }
+        let text = self
+            .native
+            .as_ref()
+            .and_then(|n| n.format_time(time, template, twelve))
+            .unwrap_or_else(|| {
+                fallback_time(
+                    time,
+                    template,
+                    twelve,
+                    self.language == CalendarLanguage::Chinese,
+                )
+            });
+        let mut cache = self.formatted_time.borrow_mut();
+        if cache.len() >= 1024 {
+            cache.clear();
+        }
+        cache.insert(key, text.clone());
+        text
     }
     /// Short weekday headers in display order.
     pub fn weekdays(&self) -> [String; 7] {
@@ -159,10 +244,14 @@ impl Calendar {
         if let Some(text) = self.formatted.borrow().get(&key) {
             return text.clone();
         }
+        let native_template = match template {
+            Some("day") => Some("{day.integer}"),
+            other => other,
+        };
         let text = self
             .native
             .as_ref()
-            .and_then(|n| n.format(d, template))
+            .and_then(|n| n.format(d, native_template))
             .unwrap_or_else(|| self.fallback_format(d, template));
         let mut cache = self.formatted.borrow_mut();
         if cache.len() >= 1024 {
@@ -181,6 +270,9 @@ impl Calendar {
             };
         };
         let parts = self.parts(d);
+        if template == "day" {
+            return parts.day.to_string();
+        }
         let mut out = String::new();
         for part in parse_template(template) {
             match part {
@@ -343,6 +435,64 @@ pub(crate) fn parse_template(template: &str) -> Vec<FormatPart<'_>> {
     parts
 }
 
+fn fallback_time(time: NaiveTime, template: &str, twelve: bool, zh: bool) -> String {
+    let period = if time.hour() < 12 {
+        if zh { "上午" } else { "AM" }
+    } else if zh {
+        "下午"
+    } else {
+        "PM"
+    };
+    let hour12 = match time.hour() % 12 {
+        0 => 12,
+        h => h,
+    };
+    let short = match (twelve, zh) {
+        (true, true) => format!("{period} {hour12}:{:02}", time.minute()),
+        (true, false) => format!("{hour12}:{:02} {period}", time.minute()),
+        (false, _) => format!("{:02}:{:02}", time.hour(), time.minute()),
+    };
+    if template == "shorttime" {
+        return short;
+    }
+    let mut out = String::new();
+    for part in parse_template(template) {
+        match part {
+            FormatPart::Literal(text) => out.push_str(text),
+            FormatPart::Token { name, arg } => {
+                let value = match name {
+                    "hour.integer" | "hour.numeric" => {
+                        let h = if twelve { hour12 } else { time.hour() };
+                        if arg == Some("2") {
+                            format!("{h:02}")
+                        } else {
+                            h.to_string()
+                        }
+                    }
+                    "minute.integer" | "minute.numeric" => {
+                        if arg == Some("2") {
+                            format!("{:02}", time.minute())
+                        } else {
+                            time.minute().to_string()
+                        }
+                    }
+                    "second.integer" | "second.numeric" => {
+                        if arg == Some("2") {
+                            format!("{:02}", time.second())
+                        } else {
+                            time.second().to_string()
+                        }
+                    }
+                    "period.abbreviated" | "period.full" | "period.short" => period.to_owned(),
+                    _ => String::new(),
+                };
+                out.push_str(&value);
+            }
+        }
+    }
+    out
+}
+
 fn fallback_token(
     cal: &Calendar,
     d: NaiveDate,
@@ -377,7 +527,7 @@ fn fallback_token(
             }
         }
         "month.integer" | "month.numeric" => padded(parts.month, 2),
-        "day.integer" | "day.numeric" => padded(parts.day, 2),
+        "day.integer" | "day.numeric" | "day" => padded(parts.day, 2),
         "dayofweek.full" => {
             let index = d.weekday().num_days_from_sunday() as usize;
             if zh {
