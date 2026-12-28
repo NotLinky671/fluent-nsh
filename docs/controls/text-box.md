@@ -50,6 +50,7 @@ view().w(px(300.0)).child(fluent_text_box(
 | `character_spacing` | `impl Into<Prop<f64>>` | `0.0` | `CharacterSpacing`，以 1/1000 em 为单位；1000 等于一个字号宽。 |
 | `foreground` | `Option<impl Into<Prop<AdaptiveColor>>>` | `None` | `Foreground`。只在静止状态生效：悬停与聚焦按模板的 `PointerOver` / `Focused` 状态切到主题墨色，禁用时 `disabled_text`，聚焦全选时 `on_accent`。 |
 | `min_width` | `impl Into<Prop<f32>>` | `64.0` | `MinWidth`。设为 0 时由父布局决定。 |
+| `accessibility_label` | `Option<impl Into<Prop<SharedString>>>` | `None` | 显式可访问名称。`Some` 时覆盖由标题或占位符推导的名称（ColorPicker 的通道字段由相邻标签命名时使用）；`None` 保持原规则。 |
 
 每个 `Prop` 都可以在运行时随信号变化，字号变化会同步改变字段高度。`FontStyle` 复用 `text_block` 的公开枚举。
 

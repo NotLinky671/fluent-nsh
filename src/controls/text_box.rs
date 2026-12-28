@@ -68,6 +68,10 @@ pub struct TextBoxSettings {
     pub foreground: Option<Prop<AdaptiveColor>>,
     /// The field's minimum width; `TextControlThemeMinWidth` by default.
     pub min_width: Prop<f32>,
+    /// An explicit accessible name for a field that has no visible header of
+    /// its own (the ColorPicker channel boxes name themselves by the label
+    /// beside them). `None` keeps the header-or-placeholder default.
+    pub accessibility_label: Option<Prop<SharedString>>,
 }
 
 impl Default for TextBoxSettings {
@@ -86,6 +90,7 @@ impl Default for TextBoxSettings {
             character_spacing: Prop::from(0.0_f64),
             foreground: None,
             min_width: Prop::from(MIN_WIDTH),
+            accessibility_label: None,
         }
     }
 }
@@ -180,6 +185,13 @@ impl TextBoxSettings {
         self.min_width = min_width.into();
         self
     }
+
+    /// An explicit accessible name, for a field labelled by an adjacent text
+    /// block rather than by a `Header`.
+    pub fn accessibility_label(mut self, label: impl Into<Prop<SharedString>>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
 }
 
 /// A WinUI `TextBox` whose text is held by the caller.
@@ -251,7 +263,10 @@ pub fn fluent_text_box(
         .max_length(move || effective_max_length(settings.max_length.get()))
         .readonly(move || settings.readonly.get())
         .auto_correct(move || settings.spell_check.get())
-        .label(move || accessible_label(header.get().as_deref(), &settings.placeholder.get()))
+        .label(move || match settings.accessibility_label {
+            Some(label) => label.get(),
+            None => accessible_label(header.get().as_deref(), &settings.placeholder.get()),
+        })
         .focusable(move || !settings.disabled.get())
         .disabled(move || settings.disabled.get())
         .on_change(move |next: &str| {
