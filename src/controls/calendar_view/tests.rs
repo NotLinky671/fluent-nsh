@@ -7,6 +7,80 @@ fn month(y: i32, m: u32, d: u32) -> Page {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn hebrew_upper_boundary_switches_without_translation() {
+    let cal = Locale::new(CalendarLanguage::English, CalendarIdentifier::Hebrew);
+    let last = month(2239, 9, 29).up();
+    let next = month(2239, 10, 1).up();
+    assert_eq!(cal.parts(last.date).year, 5999);
+    assert_eq!(cal.parts(next.date).year, 2239);
+    assert_eq!(last.rows_to(next, &cal), 0);
+    assert_eq!(
+        transition(last, next, &cal, false, (0, 0)).tracks[3],
+        (0., 0., 0.)
+    );
+}
+
+#[test]
+fn bounded_animation_restarts_and_reverses() {
+    let cal = Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
+    let a = month(2026, 12, 26);
+    let b = a.step(1, &cal);
+    for old in [(0, 0), (12, 0), (0, 12), (6, 6)] {
+        for (from, to) in [(a, b), (b, a), (a, a.up()), (a, month(2030, 1, 1))] {
+            for reduced in [false, true] {
+                let t = transition(from, to, &cal, reduced, old);
+                assert!(t.extra.0 + t.extra.1 <= MAX_EXTRA_ROWS);
+                if reduced || from.mode != to.mode || to.date.year() == 2030 {
+                    assert_eq!(t.extra, (0, 0));
+                    assert!(!t.resume);
+                    assert_eq!(t.tracks[3], (0., 0., 0.));
+                }
+            }
+        }
+    }
+    assert!(transition(b, a, &cal, false, (4, 0)).resume);
+    assert!(!transition(a, b, &cal, false, (12, 0)).resume);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_calendar_limits_skip_translation_both_ways() {
+    use CalendarIdentifier::*;
+    for id in [Gregorian, Thai, Hebrew, Hijri, Persian, UmAlQura] {
+        let cal = Locale::new(CalendarLanguage::English, id);
+        for edge in [date(0, 12), date(10000, 1)] {
+            let mut inside = date(2026, 1);
+            let mut outside = edge;
+            assert!(cal.is_native(inside), "{id:?}");
+            assert!(!cal.is_native(outside), "{id:?} {outside}");
+            while (outside - inside).num_days().abs() > 1 {
+                let mid = inside + chrono::Duration::days((outside - inside).num_days() / 2);
+                if cal.is_native(mid) {
+                    inside = mid
+                } else {
+                    outside = mid
+                }
+            }
+            for mode in [Mode::Month, Mode::Year, Mode::Decade] {
+                for (a, b) in [(inside, outside), (outside, inside)] {
+                    let t = transition(
+                        Page { date: a, mode },
+                        Page { date: b, mode },
+                        &cal,
+                        false,
+                        (4, 3),
+                    );
+                    assert_eq!(t.extra, (0, 0), "{id:?} {a} {b}");
+                    assert!(!t.resume);
+                    assert_eq!(t.tracks[3], (0., 0., 0.));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn gallery_grid_spans_two_years() {
     let cal = &Locale::new(CalendarLanguage::English, CalendarIdentifier::Gregorian);
@@ -100,9 +174,12 @@ fn sample_forward_reverse_zoom_and_reduced_motion() {
         (page, page.up(), 0, 0., 1., 167.),
         (page, page.up(), 1, 0., 1., 350.),
     ] {
-        let (from, to, duration_ms) = tracks(a, b, cal, false)[i];
+        let (from, to, duration_ms) = transition(a, b, cal, false, (0, 0)).tracks[i];
         assert_eq!((from, to, duration_ms), (start, end, ms));
-        assert_eq!(tracks(a, b, cal, true)[i], (end, end, 0.));
+        assert_eq!(
+            transition(a, b, cal, true, (0, 0)).tracks[i],
+            (end, end, 0.)
+        );
         let values = sample_driver(
             Driver::Timing {
                 to,
@@ -230,6 +307,76 @@ fn calendar_text_weights_follow_language() {
     }
 }
 
+fn named(items: &[nsh_core::MountItem], name: &str) -> Option<nsh_core::NodeId> {
+    use nsh_core::MountItem;
+    items.iter().find_map(|item| match item {
+        MountItem::ViewProps { id, props }
+            if props.accessibility.label.as_deref() == Some(name) =>
+        {
+            Some(*id)
+        }
+        MountItem::AccessibilityLabel { id, label: Some(l) } if &**l == name => Some(*id),
+        _ => None,
+    })
+}
+
+#[cfg(windows)]
+#[component]
+fn HebrewBoundaryCalendar() -> impl IntoElement {
+    fluent_calendar_view(
+        Vec::<CalendarDate>::new(),
+        CalendarViewSettings {
+            today: month(2239, 9, 29).date,
+            identifier: CalendarIdentifier::Hebrew.into(),
+            ..Default::default()
+        },
+        |_| panic!("choosing a year must not change selection"),
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn decade_click_opens_the_fallback_year_at_the_cells_civil_date() {
+    use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, Points, Size, element::Root};
+    let cal = Locale::new(CalendarLanguage::English, CalendarIdentifier::Hebrew);
+    let start = month(2239, 9, 29);
+    let decade = start.up().up();
+    let target = (0..16)
+        .map(|i| decade.item(i, &cal))
+        .find(|&d| !cal.is_native(d))
+        .unwrap();
+    assert_eq!(cal.parts(target).year, 2239);
+    let year = decade.down(target, &cal);
+    assert_eq!(
+        year,
+        Page {
+            date: target,
+            mode: Mode::Year
+        }
+    );
+    assert_eq!(year.up().down(start.date, &cal), start.up());
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: Points(360.),
+            height: Points(420.),
+        },
+    );
+    core.mount_root(&Root::new::<HebrewBoundaryCalendar>(|| ()));
+    let initial = core.commit().unwrap();
+    let header = named(&initial.items, &start.title(&cal)).unwrap();
+    assert!(core.component_event(header, EventKind::Press, &EventPayload::None));
+    core.commit().unwrap();
+    assert!(core.component_event(header, EventKind::Press, &EventPayload::None));
+    let batch = core.commit().unwrap();
+    let cell =
+        named(&batch.items, &cal.parts(target).year_label).expect("missing fallback year cell");
+    assert!(core.component_event(cell, EventKind::Press, &EventPayload::None));
+    let opened = core.commit().unwrap();
+    assert_eq!(named(&opened.items, &year.title(&cal)), Some(header));
+}
+
 #[test]
 fn mounted_grid_dispatches_one_proposal_per_activation() {
     use nsh_core::{
@@ -244,17 +391,6 @@ fn mounted_grid_dispatches_one_proposal_per_activation() {
     );
     core.mount_root(&Root::new::<TestCalendar>(|| ()));
     let batch = core.commit().unwrap();
-    let named = |items: &[MountItem], name: &str| {
-        items.iter().find_map(|item| match item {
-            MountItem::ViewProps { id, props }
-                if props.accessibility.label.as_deref() == Some(name) =>
-            {
-                Some(*id)
-            }
-            MountItem::AccessibilityLabel { id, label: Some(l) } if &**l == name => Some(*id),
-            _ => None,
-        })
-    };
     let day = named(&batch.items, "2026-12-26").unwrap();
     let ordinary = named(&batch.items, "2026-12-12").unwrap();
     let style = |items: &[MountItem], node| {
