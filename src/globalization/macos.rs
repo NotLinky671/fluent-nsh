@@ -26,6 +26,7 @@ pub(super) struct Native {
     default_twelve_hour: bool,
     rtl: bool,
     ymd_order: bool,
+    chinese: bool,
 }
 
 fn utc_noon(days_since_epoch: i32) -> Retained<NSDate> {
@@ -86,9 +87,8 @@ impl Native {
         let clock_pattern = clock_formatter.dateFormat().to_string();
         let default_twelve_hour = !clock_pattern.contains('H') && clock_pattern.contains('h');
         let identifier = locale.localeIdentifier().to_string();
-        let ymd_order = identifier.starts_with("zh")
-            || identifier.starts_with("ja")
-            || identifier.starts_with("ko");
+        let chinese = identifier.starts_with("zh");
+        let ymd_order = chinese || identifier.starts_with("ja") || identifier.starts_with("ko");
         let rtl = identifier.starts_with("ar")
             || identifier.starts_with("he")
             || identifier.starts_with("fa")
@@ -107,6 +107,7 @@ impl Native {
             default_twelve_hour,
             rtl,
             ymd_order,
+            chinese,
         })
     }
 
@@ -201,7 +202,7 @@ impl Native {
         if let Some(formatter) = self.custom.borrow().get(template) {
             return Some(formatter.stringFromDate(&date).to_string());
         }
-        let pattern = winui_pattern(template);
+        let pattern = winui_pattern(template, self.chinese);
         let formatter = NSDateFormatter::new();
         formatter.setLocale(Some(&self.locale));
         formatter.setCalendar(Some(&self.calendar));
@@ -269,7 +270,7 @@ fn time_pattern(template: &str, twelve: bool) -> String {
     pattern
 }
 
-fn winui_pattern(template: &str) -> String {
+fn winui_pattern(template: &str, chinese: bool) -> String {
     let mut pattern = String::new();
     for part in parse_template(template) {
         match part {
@@ -286,6 +287,10 @@ fn winui_pattern(template: &str) -> String {
                 let token = match (name, arg) {
                     ("year.full", _) => "y",
                     ("year.abbreviated", _) => "yy",
+                    // Windows/WinUI formats the Chinese full month numerically
+                    // ("12月"), matching the fallback; Apple's wide standalone
+                    // Chinese month would otherwise be "十二月".
+                    ("month.full", _) if chinese => "LLL",
                     ("month.full", _) => "LLLL",
                     ("month.abbreviated", _) => "LLL",
                     ("month.integer" | "month.numeric", Some("2")) => "MM",

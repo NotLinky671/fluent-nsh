@@ -71,6 +71,8 @@ fn formats_localized_short_dates_and_winui_templates() {
     );
     let zh = Calendar::for_locale(Some("zh-CN"), CalendarIdentifier::Gregorian);
     assert_eq!(zh.format(d, None), "2000/10/21");
+    assert_eq!(zh.format(d, Some("{month.full}")), "10月");
+    assert_eq!(zh.format(d, Some("{month.abbreviated}")), "10月");
     assert!(
         zh.format(d, Some("{year.full}年{month.integer}月{day.integer}日"))
             .contains("2000年10月21日")
