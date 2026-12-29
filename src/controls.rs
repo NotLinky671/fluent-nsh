@@ -19,6 +19,7 @@ mod combo_box;
 mod date_picker;
 mod drop_down_button;
 mod drop_down_chevron;
+mod flyout;
 mod hyperlink;
 mod interaction;
 mod math_block;
@@ -57,6 +58,9 @@ pub use self::color_picker::{ColorPickerSettings, ColorSpectrumShape, fluent_col
 pub use self::combo_box::fluent_combo_box;
 pub use self::date_picker::{DatePickerSettings, fluent_date_picker, fluent_date_picker_with_open};
 pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_button};
+pub use self::flyout::{
+    FlyoutHandle, FlyoutPlacementMode, FlyoutSettings, fluent_flyout, fluent_flyout_with_open,
+};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
 pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
