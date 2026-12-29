@@ -70,6 +70,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | MathBlock | `fluent_math_block`, `MathBlockSettings`, `MathAlignment`, `MathExpression`, `MathSyntax`, `MathDisplayMode`, `MathError`, `MathInput`, `MathInputSyntax`, `read_math_input`, `write_math_input`, `ast_from_latex`, `latex_from_ast`, `ast_from_mathml`, `mathml_from_ast`, `ast_from_unicode_math`, `unicode_math_from_ast`, `math_size`, `typeset`, `draw` | [math-block.md](docs/controls/math-block.md) | `math_block`, `rich_edit_math` |
 | TextBox | `fluent_text_box`, `TextBoxSettings` | [text-box.md](docs/controls/text-box.md) | `text_box` |
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
+| TeachingTip | `fluent_teaching_tip`, `fluent_teaching_tip_with_open`, `TeachingTipSettings`, `TeachingTipEvents`, `TeachingTipPlacementMode`, `TeachingTipHeroContentPlacementMode`, `TeachingTipTailVisibility`, `TeachingTipCloseReason` | [teaching-tip.md](docs/controls/teaching-tip.md) | `teaching_tip` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 
@@ -80,6 +81,8 @@ CalendarDatePicker 是调用方持有日期的日期字段，占位默认 `selec
 DatePicker 是 WinUI 的日/月/年字段，带本地化占位与格式、默认前后 100 年范围和循环选择器浮层；Accept 提交预览，Dismiss、Escape 与外部点击丢弃预览。共享 picker 模块实现 398 DIP 浮层、32 DIP 字段和 WinUI PickerFlyoutThemeTransition 打开动画（250 ms 裁剪扩展，裁剪中心按实际放置后的字段中心偏移计算），关闭按项目要求无动画直接卸载，包含近边缘夹取、打开中断与减少动效。上下箭头复用 CalendarView 的本地 caret SVG，按钮底色不透明并叠加悬停/按下填充，仅在指针离开所在列时隐藏；步进与导航区期间抑制行悬停样式。详见 [date-picker.md](docs/controls/date-picker.md)。
 
 TimePicker 是 WinUI 的小时/分钟/（上午下午）字段，复用同一共享 picker 模块：本地化占位、12/24 小时制、`MinuteIncrement` 夹取、按语言决定列顺序、循环选择器预览以及 Accept/Dismiss 语义。Accept 提交预览，Dismiss、Escape 与外部点击丢弃预览并立即关闭（无关闭动画），卸载前保留最后预览以避免选择器回跳。浮层、字段、按钮与 PickerFlyoutThemeTransition（仅打开裁剪扩展、近边缘夹取偏移、中断与减少动效）均与 DatePicker 共享，包括 CalendarView 的 caret SVG、不透明导航按钮与步进期间悬停抑制。详见 [time-picker.md](docs/controls/time-picker.md)。
+
+TeachingTip 是渲染在宿主窗口 overlay 内的 WinUI 临时提示：带目标时按 14 种放置模式与回退让尾巴指向目标，无目标时贴窗口边缘；支持标题/副标题/图标、任意内容、贴边 Hero 内容、Action/Close 页脚按钮以及可选的轻关闭（全窗口挡板、Escape、窗口内 Acrylic、打开后聚焦页脚第一个按钮）。打开时围绕放置模式轴心在 300 ms 内从 1% 缩放到 100%（`cubic-bezier(0.1,0.9,0.2,1)`），关闭时在 200 ms 内收缩到 `20/w, 20/h`（`cubic-bezier(0.7,0,1,0.5)`），两者都不做透明度淡出，减少动效时即时到终态。阴影用静态 32 DIP 近似（官方还插值高度），提示不是独立原生弹窗。详见 [teaching-tip.md](docs/controls/teaching-tip.md)。
 
 NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 

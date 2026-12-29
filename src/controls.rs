@@ -37,6 +37,7 @@ mod selection_pill;
 mod slider;
 mod split_button;
 mod switch;
+mod teaching_tip;
 mod text_block;
 mod text_box;
 mod text_field;
@@ -96,6 +97,11 @@ pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
 };
 pub use self::switch::fluent_switch;
+pub use self::teaching_tip::{
+    TeachingTipCloseReason, TeachingTipEvents, TeachingTipHeroContentPlacementMode,
+    TeachingTipPlacementMode, TeachingTipSettings, TeachingTipTailVisibility, fluent_teaching_tip,
+    fluent_teaching_tip_with_open,
+};
 pub use self::text_block::{
     FontStyle, TextAlignment, TextBlockSettings, TextBlockStyle, TextTrimming, TextWrapping,
     fluent_text_block,
