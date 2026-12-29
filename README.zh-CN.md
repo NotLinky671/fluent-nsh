@@ -56,6 +56,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | CalendarView | `fluent_calendar_view`, `CalendarViewSettings`, `CalendarDate`, `CalendarSelectionMode`, `CalendarIdentifier`, `CalendarLanguage`, [`globalization::Calendar`](src/globalization/mod.rs) | [calendar-view.md](docs/controls/calendar-view.md) | `calendar_view` |
 | CalendarDatePicker | `fluent_calendar_date_picker`, `fluent_calendar_date_picker_with_open`, `CalendarDatePickerSettings` | [calendar-date-picker.md](docs/controls/calendar-date-picker.md) | `calendar_date_picker` |
 | DatePicker | `fluent_date_picker`, `fluent_date_picker_with_open`, `DatePickerSettings` | [date-picker.md](docs/controls/date-picker.md) | `date_picker` |
+| TimePicker | `fluent_time_picker`, `fluent_time_picker_with_open`, `TimePickerSettings`, `TimeOfDay` | [time-picker.md](docs/controls/time-picker.md) | `time_picker` |
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
@@ -77,6 +78,8 @@ RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontIn
 CalendarDatePicker 是调用方持有日期的日期字段，占位默认 `select a date`、日期约束默认前后 100 年，`change` 是提案；浮层直接复用现有 CalendarView，带 WinUI PopupThemeTransition（367 ms 位移、延迟 83 ms 后线性 83 ms 淡入、线性 83 ms 淡出）、减少动效、范围限制与上下翻转，字段引用 `Calendar::format` 格式化日期。字段状态、浮层外观、无障碍与未实现属性的差异见 [calendar-date-picker.md](docs/controls/calendar-date-picker.md)。
 
 DatePicker 是 WinUI 的日/月/年字段，带本地化占位与格式、默认前后 100 年范围和循环选择器浮层；Accept 提交预览，Dismiss、Escape 与外部点击丢弃预览。共享 picker 模块实现 398 DIP 浮层、32 DIP 字段和 WinUI PickerFlyoutThemeTransition 打开动画（250 ms 裁剪扩展，裁剪中心按实际放置后的字段中心偏移计算），关闭按项目要求无动画直接卸载，包含近边缘夹取、打开中断与减少动效。上下箭头复用 CalendarView 的本地 caret SVG，按钮底色不透明并叠加悬停/按下填充，仅在指针离开所在列时隐藏；步进与导航区期间抑制行悬停样式。详见 [date-picker.md](docs/controls/date-picker.md)。
+
+TimePicker 是 WinUI 的小时/分钟/（上午下午）字段，复用同一共享 picker 模块：本地化占位、12/24 小时制、`MinuteIncrement` 夹取、按语言决定列顺序、循环选择器预览以及 Accept/Dismiss 语义。Accept 提交预览，Dismiss、Escape 与外部点击丢弃预览并立即关闭（无关闭动画），卸载前保留最后预览以避免选择器回跳。浮层、字段、按钮与 PickerFlyoutThemeTransition（仅打开裁剪扩展、近边缘夹取偏移、中断与减少动效）均与 DatePicker 共享，包括 CalendarView 的 caret SVG、不透明导航按钮与步进期间悬停抑制。详见 [time-picker.md](docs/controls/time-picker.md)。
 
 NumberBox 用 `f64::NAN` 表示「没有值」；`change` 是提案，只有写回 `value` 才会保留。内联 / Compact 步进按钮、表达式求值、两种校验模式与已知偏差见 [number-box.md](docs/controls/number-box.md)。
 

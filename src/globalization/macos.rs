@@ -1,4 +1,7 @@
-use super::{CalendarIdentifier, DateField, DateOrder, FormatPart, Parts, parse_template};
+use super::{
+    CalendarIdentifier, DateField, DateOrder, FormatPart, Parts, TimeField, TimeOrder,
+    parse_template,
+};
 use chrono::{NaiveDate, NaiveTime};
 use nsh_platform_macos::objc2::rc::Retained;
 use objc2_foundation::{
@@ -145,6 +148,34 @@ impl Native {
         };
         Some(DateOrder {
             fields,
+            rtl: self.rtl,
+        })
+    }
+
+    pub(super) fn time_order(&self, twelve: bool) -> Option<TimeOrder> {
+        let formatter = NSDateFormatter::new();
+        formatter.setLocale(Some(&self.locale));
+        formatter.setCalendar(Some(&self.calendar));
+        formatter.setTimeZone(Some(&self.utc));
+        formatter.setLocalizedDateFormatFromTemplate(if twelve {
+            ns_string!("hmm")
+        } else {
+            ns_string!("Hmm")
+        });
+        let pattern = formatter.dateFormat().to_string();
+        let hour = pattern.find(|c| matches!(c, 'h' | 'H' | 'k' | 'K'))?;
+        let minute = pattern.find('m')?;
+        let period = pattern
+            .find(|c| matches!(c, 'a' | 'b' | 'B'))
+            .unwrap_or(usize::MAX);
+        let mut fields = [
+            (hour, TimeField::Hour),
+            (minute, TimeField::Minute),
+            (period, TimeField::Period),
+        ];
+        fields.sort_by_key(|(position, _)| *position);
+        Some(TimeOrder {
+            fields: [fields[0].1, fields[1].1, fields[2].1],
             rtl: self.rtl,
         })
     }

@@ -24,7 +24,7 @@ def read_tree(probe):
         return None
 
 
-def run(name, check, *, cases=()):
+def run(name, check, *, cases=(), extra_flags=None):
     parser = argparse.ArgumentParser(description=check.__doc__)
     parser.add_argument('--exe', type=Path, help='Use this prebuilt executable instead of Cargo')
     parser.add_argument('--out', type=Path, default=ROOT / 'target' / f'{name}-smoke')
@@ -64,6 +64,8 @@ def run(name, check, *, cases=()):
         directory = out / case if case else out
         directory.mkdir(parents=True, exist_ok=True)
         options = flags + (['--' + case] if case else [])
+        if extra_flags:
+            options += list(extra_flags.get(case, ()))
         metadata['flags'] = options
         (directory / 'artifact.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
         with (directory / 'app.log').open('w', encoding='utf-8') as log:

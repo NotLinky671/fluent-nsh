@@ -53,6 +53,19 @@ pub struct DateOrder {
     pub fields: [DateField; 3],
     pub rtl: bool,
 }
+/// One field of a localized time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeField {
+    Hour,
+    Minute,
+    Period,
+}
+/// The field order and direction WinUI uses for the time picker's columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeOrder {
+    pub fields: [TimeField; 3],
+    pub rtl: bool,
+}
 /// The display calendar. Public date values stay Gregorian.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalendarIdentifier {
@@ -133,6 +146,16 @@ impl Calendar {
                     [DateField::Month, DateField::Day, DateField::Year]
                 };
                 DateOrder { fields, rtl: false }
+            })
+    }
+    /// The localized order of the time picker's hour, minute and period columns.
+    pub fn time_order(&self, clock: ClockIdentifier) -> TimeOrder {
+        let twelve = self.clock_is_twelve_hour(clock);
+        self.native
+            .as_ref()
+            .and_then(|n| n.time_order(twelve))
+            .unwrap_or_else(|| {
+                fallback_time_order(self.language == CalendarLanguage::Chinese, twelve)
             })
     }
     /// Format a time with a WinUI time template such as `"{hour.integer(1)}"`.
@@ -433,6 +456,15 @@ pub(crate) fn parse_template(template: &str) -> Vec<FormatPart<'_>> {
         parts.push(FormatPart::Literal(rest));
     }
     parts
+}
+
+fn fallback_time_order(zh: bool, twelve: bool) -> TimeOrder {
+    let fields = if twelve && zh {
+        [TimeField::Period, TimeField::Hour, TimeField::Minute]
+    } else {
+        [TimeField::Hour, TimeField::Minute, TimeField::Period]
+    };
+    TimeOrder { fields, rtl: false }
 }
 
 fn fallback_time(time: NaiveTime, template: &str, twelve: bool, zh: bool) -> String {

@@ -1,4 +1,4 @@
-use super::{CalendarIdentifier, DateField, DateOrder, Parts};
+use super::{CalendarIdentifier, DateField, DateOrder, Parts, TimeField, TimeOrder};
 use chrono::{NaiveDate, NaiveTime, Timelike};
 use std::{cell::RefCell, collections::HashMap};
 use windows::{
@@ -146,6 +146,52 @@ impl Native {
         }
         fields.sort_by_key(|(position, _)| *position);
         Some(DateOrder {
+            fields: [fields[0].1, fields[1].1, fields[2].1],
+            rtl,
+        })
+    }
+
+    pub(super) fn time_order(&self, twelve: bool) -> Option<TimeOrder> {
+        let clock = if twelve {
+            ClockIdentifiers::TwelveHour().ok()?
+        } else {
+            ClockIdentifiers::TwentyFourHour().ok()?
+        };
+        let formatter = DateTimeFormatter::CreateDateTimeFormatterContext(
+            h!("hour minute"),
+            &self.languages,
+            &self.region,
+            &self.system,
+            &clock,
+        )
+        .ok()?;
+        let pattern = formatter.Patterns().ok()?.GetAt(0).ok()?.to_string_lossy();
+        let month = DateTimeFormatter::CreateDateTimeFormatterContext(
+            h!("month.full"),
+            &self.languages,
+            &self.region,
+            &self.system,
+            &clock,
+        )
+        .ok()?;
+        let rtl = month
+            .Patterns()
+            .ok()?
+            .GetAt(0)
+            .ok()?
+            .to_string_lossy()
+            .starts_with('\u{200f}');
+        let at = |needle: &str| pattern.find(needle).unwrap_or(usize::MAX);
+        let mut fields = [
+            (at("{hour"), TimeField::Hour),
+            (at("{minute"), TimeField::Minute),
+            (at("{period"), TimeField::Period),
+        ];
+        if fields[0].0 == usize::MAX || fields[1].0 == usize::MAX {
+            return None;
+        }
+        fields.sort_by_key(|(position, _)| *position);
+        Some(TimeOrder {
             fields: [fields[0].1, fields[1].1, fields[2].1],
             rtl,
         })
