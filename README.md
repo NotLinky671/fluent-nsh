@@ -70,6 +70,7 @@ See the component table below for all available `--bin` targets.
 | MathBlock | `fluent_math_block`, `MathBlockSettings`, `MathAlignment`, `MathExpression`, `MathSyntax`, `MathDisplayMode`, `MathError`, `MathInput`, `MathInputSyntax`, `read_math_input`, `write_math_input`, `ast_from_latex`, `latex_from_ast`, `ast_from_mathml`, `mathml_from_ast`, `ast_from_unicode_math`, `unicode_math_from_ast`, `math_size`, `typeset`, `draw` | [math-block.md](docs/controls/math-block.md) | `math_block`, `rich_edit_math` |
 | TextBox | `fluent_text_box`, `TextBoxSettings` | [text-box.md](docs/controls/text-box.md) | `text_box` |
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
+| Popup | `fluent_popup`, `fluent_popup_with_open`, `fluent_popup_with_events`, `PopupSettings`, `PopupEvents`, `PopupPlacementMode`, `LightDismissOverlayMode`, `PopupThemeTransition` | [popup.md](docs/controls/popup.md) | `popup` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
 
@@ -94,6 +95,8 @@ RichEditBox is an editable rich-text field backed by a shared NSH `EditorSession
 TextBox is a caller-controlled single- or multi-line field with an optional header, placeholder, clear button and the template's text properties (font size / family / italic / character spacing / foreground / selection highlight). The clear button appears on an enabled, focused, non-empty field; the field grows with its font size and, in multi-line mode, with its content instead of keeping a fixed height. `change` is a proposal, and the deviations are listed in [text-box.md](docs/controls/text-box.md).
 
 ColorPicker is WinUI's hue/saturation spectrum (a box or a ring), value and optional alpha sliders, preview and RGB/HSV/hex text fields, with the visibility switches, alpha toggle, `PreviousColor` split preview and the gallery-style showcase. The spectrum is always drawn at full value and hue is kept separately, so dragging through grey keeps it. `change` is a proposal; the deviations (no horizontal orientation or other spectrum components) are in [color-picker.md](docs/controls/color-picker.md).
+
+Popup is the WinUI primitive for one child shown above window content with no default template or transition: `PlacementTarget`/`DesiredPlacement` placement with RTL-aware modes and two-pass out-of-bounds flipping, offsets added after the flip, light dismiss (outside presses consumed, Escape closes, focus moved into the popup and returned), the `#4D000000` smoke overlay with `Auto`/`On`/`Off` modes, and opt-in `PopupThemeTransition` (367 ms slide along `cubic-bezier(0.1,0.9,0.2,1.0)`, linear 83 ms fade after an 83 ms hold, linear 83 ms fade out without translation, reduced motion). The popup is hosted by an in-window overlay and stays inside the window; see [popup.md](docs/controls/popup.md) for API, state matrix, deviations and animation evidence.
 
 DropDownButton, SplitButton and ToggleSplitButton share a [menu backdrop](docs/controls/drop-down-button.md#落地方式). It blurs the page inside the host window. The whole menu uses a solid fill if it crosses the window edge, transparency is off, or high contrast is active.
 

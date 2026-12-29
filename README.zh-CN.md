@@ -70,6 +70,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | MathBlock | `fluent_math_block`, `MathBlockSettings`, `MathAlignment`, `MathExpression`, `MathSyntax`, `MathDisplayMode`, `MathError`, `MathInput`, `MathInputSyntax`, `read_math_input`, `write_math_input`, `ast_from_latex`, `latex_from_ast`, `ast_from_mathml`, `mathml_from_ast`, `ast_from_unicode_math`, `unicode_math_from_ast`, `math_size`, `typeset`, `draw` | [math-block.md](docs/controls/math-block.md) | `math_block`, `rich_edit_math` |
 | TextBox | `fluent_text_box`, `TextBoxSettings` | [text-box.md](docs/controls/text-box.md) | `text_box` |
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
+| Popup | `fluent_popup`, `fluent_popup_with_open`, `fluent_popup_with_events`, `PopupSettings`, `PopupEvents`, `PopupPlacementMode`, `LightDismissOverlayMode`, `PopupThemeTransition` | [popup.md](docs/controls/popup.md) | `popup` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 
@@ -94,6 +95,8 @@ RichEditBox 是以共享 NSH `EditorSession` 为权威状态的可编辑富文�
 TextBox 是调用方持有值的单行 / 多行输入框，带可选标题、占位符、清空按钮，以及模板的字号、字体、斜体、字距、前景色与选中高亮属性。清空按钮在可用、非空且（已聚焦或指针悬停）时出现，悬停与聚焦时文字按模板切到主题墨色、`foreground` 只在静止生效；字段高度随字号增长，多行时随内容增长而不是固定高度。`change` 是提案，偏差与状态矩阵见 [text-box.md](docs/controls/text-box.md)。
 
 ColorPicker 对应 WinUI 的色相 / 饱和度取色面（方盒或圆环）、明度与可选的 Alpha 滑块、预览以及 RGB / HSV / Hex 文本输入，带可见性开关、Alpha 开关、`PreviousColor` 分半预览和 Gallery 式样张。取色面始终按满明度绘制，色相单独保存，拖过灰色不会丢失色相。`change` 是提案；不提供水平方向与其它 spectrum components，偏差见 [color-picker.md](docs/controls/color-picker.md)。
+
+Popup 是 WinUI 的浮层基础控件：单个 `child` 叠在窗口内容之上，没有默认模板与默认过渡；按 `PlacementTarget` / `DesiredPlacement` 放置（支持 RTL 镜像与两轮越界翻转，偏移在翻转后加入），支持轻关闭（消费外部按压、Escape 关闭、焦点移入并在关闭时返回）、`#4D000000` 遮罩与 `Auto` / `On` / `Off` 模式，以及可选的 `PopupThemeTransition`（367 ms `cubic-bezier(0.1,0.9,0.2,1.0)` 位移、延迟 83 ms 后线性 83 ms 淡入、关闭保持位移 0 并线性 83 ms 淡出、减少动效）。弹层由窗口内 overlay 承载并限制在窗口内；API、状态矩阵、偏差与动画证据见 [popup.md](docs/controls/popup.md)。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
