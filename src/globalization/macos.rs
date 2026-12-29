@@ -1,5 +1,5 @@
-use super::{CalendarIdentifier, FormatPart, Parts, parse_template};
-use chrono::NaiveDate;
+use super::{CalendarIdentifier, DateField, DateOrder, FormatPart, Parts, parse_template};
+use chrono::{NaiveDate, NaiveTime};
 use nsh_platform_macos::objc2::rc::Retained;
 use objc2_foundation::{
     NSCalendar, NSCalendarIdentifierBuddhist, NSCalendarIdentifierGregorian,
@@ -20,6 +20,9 @@ pub(super) struct Native {
     day: Retained<NSDateFormatter>,
     custom: RefCell<HashMap<String, Retained<NSDateFormatter>>>,
     weekdays: [String; 7],
+    default_twelve_hour: bool,
+    rtl: bool,
+    ymd_order: bool,
 }
 
 fn utc_noon(days_since_epoch: i32) -> Retained<NSDate> {
@@ -75,6 +78,18 @@ impl Native {
         weekday.setDateFormat(Some(ns_string!("cccccc")));
         let weekdays =
             std::array::from_fn(|i| weekday.stringFromDate(&utc_noon(3 + i as i32)).to_string());
+        let clock_formatter = formatter();
+        clock_formatter.setLocalizedDateFormatFromTemplate(ns_string!("j"));
+        let clock_pattern = clock_formatter.dateFormat().to_string();
+        let default_twelve_hour = !clock_pattern.contains('H') && clock_pattern.contains('h');
+        let identifier = locale.localeIdentifier().to_string();
+        let ymd_order = identifier.starts_with("zh")
+            || identifier.starts_with("ja")
+            || identifier.starts_with("ko");
+        let rtl = identifier.starts_with("ar")
+            || identifier.starts_with("he")
+            || identifier.starts_with("fa")
+            || identifier.starts_with("ur");
         Some(Self {
             calendar,
             locale,
@@ -86,6 +101,51 @@ impl Native {
             day,
             custom: RefCell::default(),
             weekdays,
+            default_twelve_hour,
+            rtl,
+            ymd_order,
+        })
+    }
+
+    pub(super) fn default_twelve_hour(&self) -> bool {
+        self.default_twelve_hour
+    }
+
+    pub(super) fn format_time(
+        &self,
+        time: NaiveTime,
+        template: &str,
+        twelve: bool,
+    ) -> Option<String> {
+        let pattern = if template == "shorttime" {
+            if twelve {
+                "h:mm a".to_owned()
+            } else {
+                "HH:mm".to_owned()
+            }
+        } else {
+            time_pattern(template, twelve)
+        };
+        let formatter = NSDateFormatter::new();
+        formatter.setLocale(Some(&self.locale));
+        formatter.setCalendar(Some(&self.calendar));
+        formatter.setTimeZone(Some(&self.utc));
+        formatter.setDateFormat(Some(&NSString::from_str(&pattern)));
+        let date = NaiveDate::from_ymd_opt(2011, 7, 15)?.and_time(time);
+        let seconds = date.and_utc().timestamp() as f64;
+        let date = NSDate::dateWithTimeIntervalSince1970(seconds);
+        Some(formatter.stringFromDate(&date).to_string())
+    }
+
+    pub(super) fn date_order(&self) -> Option<DateOrder> {
+        let fields = if self.ymd_order {
+            [DateField::Year, DateField::Month, DateField::Day]
+        } else {
+            [DateField::Month, DateField::Day, DateField::Year]
+        };
+        Some(DateOrder {
+            fields,
+            rtl: self.rtl,
         })
     }
 
@@ -135,6 +195,49 @@ impl Native {
     pub(super) fn weekdays(&self) -> [String; 7] {
         self.weekdays.clone()
     }
+}
+
+fn time_pattern(template: &str, twelve: bool) -> String {
+    let mut pattern = String::new();
+    for part in parse_template(template) {
+        match part {
+            FormatPart::Literal(text) => {
+                if text.bytes().any(|b| b.is_ascii_alphabetic() || b == b'\'') {
+                    pattern.push('\'');
+                    pattern.push_str(&text.replace('\'', "''"));
+                    pattern.push('\'');
+                } else {
+                    pattern.push_str(text);
+                }
+            }
+            FormatPart::Token { name, arg } => {
+                let token = match (name, arg) {
+                    ("hour.integer" | "hour.numeric", Some("2")) => {
+                        if twelve {
+                            "hh"
+                        } else {
+                            "HH"
+                        }
+                    }
+                    ("hour.integer" | "hour.numeric", _) => {
+                        if twelve {
+                            "h"
+                        } else {
+                            "H"
+                        }
+                    }
+                    ("minute.integer" | "minute.numeric", Some("2")) => "mm",
+                    ("minute.integer" | "minute.numeric", _) => "m",
+                    ("second.integer" | "second.numeric", Some("2")) => "ss",
+                    ("second.integer" | "second.numeric", _) => "s",
+                    ("period.abbreviated" | "period.full" | "period.short", _) => "a",
+                    _ => "",
+                };
+                pattern.push_str(token);
+            }
+        }
+    }
+    pattern
 }
 
 fn winui_pattern(template: &str) -> String {

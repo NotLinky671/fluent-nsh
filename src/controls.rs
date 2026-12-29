@@ -16,6 +16,7 @@ pub use self::calendar_view::{
 mod checkbox;
 mod color_picker;
 mod combo_box;
+mod date_picker;
 mod drop_down_button;
 mod drop_down_chevron;
 mod hyperlink;
@@ -25,6 +26,7 @@ mod menu;
 mod menu_state;
 mod number_box;
 mod password_box;
+mod picker;
 mod radio;
 mod rating_control;
 mod rich_edit_box;
@@ -52,6 +54,7 @@ pub use self::button::{
 pub use self::checkbox::{CheckboxState, fluent_checkbox};
 pub use self::color_picker::{ColorPickerSettings, ColorSpectrumShape, fluent_color_picker};
 pub use self::combo_box::fluent_combo_box;
+pub use self::date_picker::{DatePickerSettings, fluent_date_picker, fluent_date_picker_with_open};
 pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_button};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
 pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};

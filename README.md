@@ -55,6 +55,7 @@ See the component table below for all available `--bin` targets.
 | RadioButton | `fluent_radio`, `fluent_radio_buttons`, `fluent_radio_buttons_row` | [radio-button.md](docs/controls/radio-button.md) | `radio_button` |
 | CalendarView | `fluent_calendar_view`, `CalendarViewSettings`, `CalendarDate`, `CalendarSelectionMode`, `CalendarIdentifier`, `CalendarLanguage`, [`globalization::Calendar`](src/globalization/mod.rs) | [calendar-view.md](docs/controls/calendar-view.md) | `calendar_view` |
 | CalendarDatePicker | `fluent_calendar_date_picker`, `fluent_calendar_date_picker_with_open`, `CalendarDatePickerSettings` | [calendar-date-picker.md](docs/controls/calendar-date-picker.md) | `calendar_date_picker` |
+| DatePicker | `fluent_date_picker`, `fluent_date_picker_with_open`, `DatePickerSettings` | [date-picker.md](docs/controls/date-picker.md) | `date_picker` |
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
@@ -74,6 +75,8 @@ Slider `Ticks` start at the lower bound and keep the maximum reachable even with
 RatingControl draws its stars as Fluent System Icons rather than the `RatingItemFontInfo` glyphs, and `RatingItemImageInfo` is not implemented. Values are `-1` for "not rated"; `is_read_only` and `is_clear_enabled` keep WinUI's semantics. See [rating-control.md](docs/controls/rating-control.md).
 
 CalendarDatePicker is a caller-owned date field with the `select a date` placeholder, a default ±100-year range and a proposal-based `change` callback. Its flyout reuses the existing CalendarView and follows WinUI's PopupThemeTransition (367 ms slide, linear 83 ms fade after an 83 ms hold, linear 83 ms fade out), reduced motion, range clamping and flipping. `Calendar::format` formats dates; field states, flyout styling, accessibility gaps and unsupported properties are in [calendar-date-picker.md](docs/controls/calendar-date-picker.md).
+
+DatePicker is a WinUI day/month/year field with localized placeholders and formats, a ±100-year default range and a flyout of looping selectors. Accept commits the preview; Dismiss, Escape and outside presses discard it. The shared picker module implements the 398 DIP presenter, the 32 DIP field and WinUI's PickerFlyoutThemeTransition open animation (250 ms clip expansion computed from the placed flyout's field-centre offset), with immediate close/unmount without the upstream close transition, clamped near-edge placement, interruption handling and reduced motion. Selector arrows reuse the local caret SVGs from CalendarView, sit on an opaque surface with a subtle fill overlay, and hide only when the pointer leaves the column; row hover styling is suppressed while stepping or over the nav zone. See [date-picker.md](docs/controls/date-picker.md).
 
 NumberBox uses `f64::NAN` for "no value". `change` is a proposal; only writing it back to `value` keeps it. Inline / Compact spin buttons, expression evaluation, both validation modes and the known deviations are covered in [number-box.md](docs/controls/number-box.md).
 
