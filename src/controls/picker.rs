@@ -44,7 +44,7 @@ pub(super) const FIELD_RADIUS: f32 = 4.0;
 /// WinUI `PickerFlyoutThemeTransition` opening duration and closed ratio.
 pub(super) const OPEN_MS: f32 = 250.0;
 const OPEN_CLOSED_RATIO: f32 = 0.50;
-const SELECT_MS: f32 = 250.0;
+const SELECT_MS: f32 = 180.0;
 const SELECT_EASE: Easing = Easing::Bezier(0.0, 0.0, 0.0, 1.0);
 /// A looping selector repeats its items in three copies so the selected item
 /// can wrap through the seam while staying in the middle copy.
@@ -757,7 +757,8 @@ fn nav_button(
 /// One WinUI LoopingSelector column: a 40 DIP pitch list, selected row
 /// centred in the 355 DIP host, up/down RepeatButtons on pointer-over,
 /// wheel, tap, drag and keyboard navigation. Selection changes scroll with
-/// WinUI's animated snap (250 ms, `cubic-bezier(0,0,0,1)`) and honour reduced
+/// WinUI's animated snap (180 ms, `cubic-bezier(0,0,0,1)`, matching the
+/// measured DManip one-item scroll) and honour reduced
 /// motion. Tapping/keys commit through the parent; Enter/Space/Alt+Up/Down
 /// accept the flyout.
 #[allow(clippy::too_many_arguments)]
@@ -869,7 +870,7 @@ pub(super) fn looping_selector(
         } else {
             // Wrap steps animate into the adjacent copy; recentering to the
             // identical centre copy happens after the motion so the wrap does
-            // not skip its 250 ms scroll.
+            // not skip its 180 ms scroll.
             visual.set(v);
             // Suppress row hover while the column scrolls under a stationary
             // pointer so no transient hover highlight flashes during a step.

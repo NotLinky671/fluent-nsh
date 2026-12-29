@@ -675,17 +675,17 @@ fn month_wrap_steps_animate_in_both_directions() {
     };
     step(&mut core, &mut tree, next);
     assert!(tree.selected_names().iter().any(|name| name == "January"));
-    assert_eq!(tree.timings, vec![(-802.5, 250.0)]);
+    assert_eq!(tree.timings, vec![(-802.5, 180.0)]);
 
     // January -> December wraps backwards through the first copy and animates.
     step(&mut core, &mut tree, previous);
     assert!(tree.selected_names().iter().any(|name| name == "December"));
-    assert_eq!(tree.timings, vec![(-762.5, 250.0)]);
+    assert_eq!(tree.timings, vec![(-762.5, 180.0)]);
 
     // December -> January -> February: the ordinary step still animates.
     step(&mut core, &mut tree, next);
-    assert_eq!(tree.timings, vec![(-802.5, 250.0)]);
+    assert_eq!(tree.timings, vec![(-802.5, 180.0)]);
     step(&mut core, &mut tree, next);
     assert!(tree.selected_names().iter().any(|name| name == "February"));
-    assert_eq!(tree.timings, vec![(-842.5, 250.0)]);
+    assert_eq!(tree.timings, vec![(-842.5, 180.0)]);
 }
