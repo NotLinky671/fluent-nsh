@@ -1,17 +1,46 @@
 use nsh_base::dialog;
+use nsh_core::element::after_render;
 use nsh_core::prelude::*;
 
 use crate::{
     FluentTheme,
-    controls::{ButtonAppearance, fluent_button},
+    controls::{
+        ButtonAppearance, TextBlockSettings, TextTrimming, TextWrapping, fluent_button,
+        fluent_text_block,
+    },
 };
 
-const DURATION_MS: f32 = 250.0;
-const ENTER: Easing = Easing::Bezier(0.0, 0.0, 0.0, 1.0);
-const EXIT: Easing = Easing::Bezier(0.8, 0.0, 0.78, 1.0);
-const SCRIM: Easing = Easing::Bezier(0.33, 0.0, 0.67, 1.0);
+// WinUI `ContentDialogOpenCloseThemeTransition` and the in-place
+// `DialogShowingStates` transitions: the card scales about its centre from
+// 105 % to 100 % on open (250 ms) and back on close (167 ms), while the card
+// and the smoke layer fade together linearly in 83 ms.
+const OPEN_SCALE_MS: f32 = 250.0;
+const CLOSE_SCALE_MS: f32 = 167.0;
+const OPACITY_MS: f32 = 83.0;
+const SCALE_EASE: Easing = Easing::Bezier(0.0, 0.0, 0.0, 1.0);
+const SCALE_POP: f32 = 1.05;
+const SCALE_REST: f32 = 1.0;
 
-/// A centered Fluent dialog with native modality and animated presence.
+// `ContentDialog_themeresources.xaml` sizes and spacing.
+const MIN_WIDTH: f32 = 320.0;
+const MAX_WIDTH: f32 = 548.0;
+const MIN_HEIGHT: f32 = 184.0;
+const MAX_HEIGHT: f32 = 756.0;
+const PADDING: f32 = 24.0;
+const TITLE_MARGIN_BOTTOM: f32 = 12.0;
+const BUTTON_SPACING: f32 = 8.0;
+const CORNER_RADIUS: f32 = 8.0;
+const BORDER_WIDTH: f32 = 1.0;
+const HIGH_CONTRAST_BORDER_WIDTH: f32 = 2.0;
+const SHADOW_DEPTH: f32 = 32.0;
+
+/// A centered Fluent ContentDialog with native modality and animated presence.
+///
+/// The primary action is the dialog's default button: it uses the accent style,
+/// takes initial focus on every opening, and is leftmost; the default-style
+/// Cancel button sits to its right and closes the dialog, as do Escape and the
+/// Android back action. Clicking the smoke layer does not dismiss the dialog.
+/// Focus returns to `trigger` after the exit motion unmounts the dialog.
 pub fn fluent_dialog(
     open: Signal<bool>,
     title: &'static str,
@@ -43,56 +72,114 @@ pub fn fluent_dialog_with_focus_return(
     let accessibility = FluentTheme::current();
     let palette = accessibility.palette;
     let mounted = signal(false);
-    let cancel_button = element_ref();
-    // Reopening during exit reuses the mounted dialog. Reset focus on each
-    // opening, not just on mount or when the motion preference changes.
-    effect(move || {
-        if open.get() {
+    let closing = signal(false);
+    let was_open = signal(false);
+    let generation = signal(0u64);
+    let primary_button = element_ref();
+    let unmount = {
+        let on_focus_return = on_focus_return.clone();
+        move || {
+            closing.set(false);
+            mounted.set(false);
+            let on_focus_return = on_focus_return.clone();
             after_answer(move || {
+                if !untracked(|| open.get()) {
+                    trigger.focus();
+                    on_focus_return();
+                }
+            });
+        }
+    };
+    // Reopening during exit reuses the mounted dialog. Focus the default
+    // button after the render that mounts it, so its element ref is attached.
+    effect(move || {
+        if open.get() && mounted.get() {
+            after_render(move || {
                 if open.get() {
-                    cancel_button.focus();
+                    primary_button.focus();
                 }
             });
         }
     });
-    let surface = animated_value(0.0);
-    let scrim = animated_value(0.0);
-    let scale = surface.interpolate(&[0.0, 1.0], &[0.85, 1.0]);
-    let unmount = move || {
-        mounted.set(false);
-        let on_focus_return = on_focus_return.clone();
-        after_answer(move || {
-            if !untracked(|| open.get()) {
-                trigger.focus();
-                on_focus_return();
+    let scale = animated_value(SCALE_POP);
+    let opacity = animated_value(0.0);
+    {
+        let unmount = unmount.clone();
+        effect(move || {
+            let show = open.get();
+            let was = was_open.get_untracked();
+            if show == was {
+                return;
+            }
+            was_open.set(show);
+            let reduced = untracked(|| accessibility.reduced_motion());
+            let id = generation.get_untracked().wrapping_add(1);
+            generation.set(id);
+            if show {
+                let was_closing = closing.get_untracked();
+                mounted.set(true);
+                closing.set(false);
+                if reduced {
+                    scale.stop();
+                    opacity.stop();
+                    scale.set(SCALE_REST);
+                    opacity.set(1.0);
+                } else if was_closing {
+                    // Interrupted exit: WinUI's transition continues from the
+                    // live scale and opacity toward the shown state.
+                    scale.timing(SCALE_REST, OPEN_SCALE_MS, SCALE_EASE);
+                    opacity.timing(1.0, OPACITY_MS, Easing::Linear);
+                } else {
+                    scale.set(SCALE_POP);
+                    opacity.set(0.0);
+                    scale.timing(SCALE_REST, OPEN_SCALE_MS, SCALE_EASE);
+                    opacity.timing(1.0, OPACITY_MS, Easing::Linear);
+                }
+            } else if untracked(|| mounted.get()) {
+                if reduced {
+                    scale.stop();
+                    opacity.stop();
+                    unmount();
+                } else {
+                    closing.set(true);
+                    let end = scale.timing(SCALE_POP, CLOSE_SCALE_MS, SCALE_EASE);
+                    opacity.timing(0.0, OPACITY_MS, Easing::Linear);
+                    let unmount = unmount.clone();
+                    spawn(async move {
+                        if end.await && generation.get_untracked() == id && closing.get_untracked()
+                        {
+                            unmount();
+                        }
+                    });
+                }
             }
         });
-    };
-    effect(move || {
-        let show = open.get();
-        if accessibility.reduced_motion() {
-            surface.set(f32::from(show));
-            scrim.set(f32::from(show));
-            if show {
-                mounted.set(true);
-            } else if untracked(|| mounted.get()) {
+    }
+    // Turning reduced motion on while open or closing snaps to the logical
+    // end state instead of waiting for the animation to finish.
+    {
+        let unmount = unmount.clone();
+        effect(move || {
+            if !accessibility.reduced_motion() {
+                return;
+            }
+            let id = generation.get_untracked().wrapping_add(1);
+            if untracked(|| open.get()) {
+                if untracked(|| mounted.get()) {
+                    generation.set(id);
+                    scale.stop();
+                    opacity.stop();
+                    scale.set(SCALE_REST);
+                    opacity.set(1.0);
+                }
+            } else if untracked(|| closing.get()) {
+                generation.set(id);
+                scale.stop();
+                opacity.stop();
                 unmount();
             }
-        } else if show {
-            mounted.set(true);
-            surface.timing(1.0, DURATION_MS, ENTER);
-            scrim.timing(1.0, DURATION_MS, SCRIM);
-        } else if untracked(|| mounted.get()) {
-            let end = surface.timing(0.0, DURATION_MS, EXIT);
-            scrim.timing(0.0, DURATION_MS, SCRIM);
-            let unmount = unmount.clone();
-            spawn(async move {
-                if end.await && !open.get() {
-                    unmount();
-                }
-            });
-        }
-    });
+        });
+    }
 
     let close = move || open.set(false);
     let confirm = move || {
@@ -101,9 +188,20 @@ pub fn fluent_dialog_with_focus_return(
             close();
         }
     };
+    let border_width = if palette.high_contrast {
+        HIGH_CONTRAST_BORDER_WIDTH
+    } else {
+        BORDER_WIDTH
+    };
     view().child(when(mounted, move || {
         let confirm = confirm.clone();
-        let disabled = Prop::bind(move || !open.get());
+        let interactive = move || {
+            if open.get() {
+                PointerEvents::Auto
+            } else {
+                PointerEvents::None
+            }
+        };
         dialog()
             .label(title)
             .accessibility_elements_hidden(move || !open.get())
@@ -112,21 +210,16 @@ pub fn fluent_dialog_with_focus_return(
             .close_on_backdrop_press(false)
             .on_cancel(close)
             .child(
+                // `SmokeLayerBackground`: `ContentDialogSmokeFill`, fading with
+                // the card. A press on it is swallowed, never a light dismiss.
                 view()
                     .absolute()
                     .inset_0()
                     .bg(palette.scrim())
-                    .when(!palette.high_contrast, |view| view.bind_opacity(&scrim))
+                    .bind_opacity(&opacity)
                     .focusable(false)
-                    .pointer_events(move || {
-                        if open.get() {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        }
-                    })
-                    .accessibility_elements_hidden(true)
-                    .on_press(close),
+                    .pointer_events(interactive)
+                    .accessibility_elements_hidden(true),
             )
             .child(
                 view()
@@ -134,53 +227,85 @@ pub fn fluent_dialog_with_focus_return(
                     .inset_0()
                     .items_center()
                     .justify_center()
-                    .p_4()
                     .pointer_events(PointerEvents::BoxNone)
                     .child(
                         view()
                             .w_full()
-                            // `ContentDialogMinWidth` / `ContentDialogMaxWidth`.
-                            .min_w(px(320.0))
-                            .max_w(px(548.0))
-                            .gap_2()
-                            .p_6()
-                            .rounded(px(8.0))
+                            .min_w(px(MIN_WIDTH))
+                            .max_w(px(MAX_WIDTH))
+                            .min_h(px(MIN_HEIGHT))
+                            .max_h(px(MAX_HEIGHT))
+                            .flex_col()
+                            .overflow_hidden()
+                            .rounded(px(CORNER_RADIUS))
                             .bg(palette.canvas)
-                            .border_1()
+                            .border(px(border_width))
                             .border_color(palette.overlay_edge())
-                            .when(!palette.high_contrast, |view| view.shadow_lg())
+                            .style_with(move |style| palette.theme_shadow(style, SHADOW_DEPTH))
                             .bind_scale(&scale)
-                            .bind_opacity(&surface)
+                            .bind_opacity(&opacity)
+                            .pointer_events(interactive)
                             .child(
-                                text(title)
-                                    .text_size(px(20.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(palette.ink),
-                            )
-                            .child(text(body).text_size(px(14.0)).text_color(palette.ink))
-                            .child(
+                                // Content area: `ContentDialogTopOverlay`, 24 DIP
+                                // padding and the bottom separator.
                                 view()
+                                    .w_full()
+                                    .p(px(PADDING))
+                                    .bg(palette.content_dialog_top())
+                                    .border_b(px(1.0))
+                                    .border_b_color(palette.content_dialog_separator())
+                                    .child(
+                                        fluent_text_block(
+                                            title,
+                                            TextBlockSettings::new()
+                                                .font_size(20.0)
+                                                .semibold()
+                                                .wrapping(TextWrapping::Wrap)
+                                                .trimming(TextTrimming::None)
+                                                .max_lines(2_u32),
+                                        )
+                                        .mb(px(TITLE_MARGIN_BOTTOM)),
+                                    )
+                                    .child(fluent_text_block(
+                                        body,
+                                        TextBlockSettings::new()
+                                            .font_size(14.0)
+                                            .wrapping(TextWrapping::Wrap)
+                                            .trimming(TextTrimming::None),
+                                    )),
+                            )
+                            .child(
+                                // Command area: equal-width stretched buttons,
+                                // primary (default) on the left, close on the right.
+                                view()
+                                    .w_full()
                                     .flex_row()
-                                    .justify_end()
-                                    .gap_2()
-                                    .pt_2()
+                                    .gap(px(BUTTON_SPACING))
+                                    .p(px(PADDING))
+                                    .child(
+                                        fluent_button(
+                                            primary,
+                                            ButtonAppearance::Accent,
+                                            false,
+                                            confirm,
+                                        )
+                                        .flex_1()
+                                        .element_ref(&primary_button),
+                                    )
                                     .child(
                                         fluent_button(
                                             "Cancel",
                                             ButtonAppearance::Default,
-                                            disabled,
+                                            false,
                                             close,
                                         )
-                                        .element_ref(&cancel_button),
-                                    )
-                                    .child(fluent_button(
-                                        primary,
-                                        ButtonAppearance::Accent,
-                                        disabled,
-                                        confirm,
-                                    )),
+                                        .flex_1(),
+                                    ),
                             ),
                     ),
             )
     }))
 }
+
+#[cfg(test)]
+mod tests;

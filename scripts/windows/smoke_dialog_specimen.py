@@ -36,6 +36,10 @@ def check(probe, case, args):
             and matches[0]['bounds'][3] == round(32 * probe.scale)
             for name in ('Cancel', 'Publish')), f'{case}: expected enabled buttons, focus on {label}')
         assert not named(tree, 'Edit draft') and not named(tree, 'Open dialog'), 'Background exposed'
+        publish = named(tree, 'Publish', 'Button')[0]['bounds']
+        cancel = named(tree, 'Cancel', 'Button')[0]['bounds']
+        assert publish[0] < cancel[0], 'Primary must sit left of Close'
+        assert publish[2] == cancel[2], 'Command buttons must be equal width'
         return tree
 
     wait(lambda t: named(t, 'Edit draft', 'Button'), 'Missing background button before opening')
@@ -57,46 +61,38 @@ def check(probe, case, args):
         request('focus Open dialog')
         wait(lambda t: focused(t, 'Open dialog'), 'Trigger not focused')
         request('invoke Open dialog')
-        in_dialog('Cancel')
+        # The primary action is the default button and takes initial focus.
+        in_dialog('Publish')
         probe.snapshot(mode + '-open')
+        probe.key(0x09)
+        in_dialog('Cancel')
+        save_frame(probe, mode + '-cancel')
         probe.key(0x09)
         tree = in_dialog('Publish')
         save_frame(probe, mode + '-primary')
-        if case == 'standard':
-            probe.key(0x09)
-            in_dialog('Cancel')
-            save_frame(probe, mode + '-open')
         if mode == 'escape':
             probe.key(0x1B)
         elif mode == 'cancel':
             request('invoke Cancel')
         elif mode == 'scrim':
             click(probe.hwnd, *center(before, 'Edit draft'))
+            # WinUI's smoke layer is not a light-dismiss surface.
+            in_dialog('Publish')
+            probe.key(0x1B)
         elif mode == 'invoke':
             request('invoke Publish')
             published += 1
         elif mode == 'pointer':
             point = center(tree, 'Publish')
             click(probe.hwnd, *point)
-            click(probe.hwnd, *point)  # The exiting surface must not confirm again.
+            click(probe.hwnd, *point)  # Hit testing is off while exiting.
             published += 1
-            if not (reduced or args.high_contrast_preview or args.dark):
-                def disabled_frame():
-                    frame = capture(probe.hwnd, output_size=None)
-                    # The accent loses its blue fill while the panel is still visible.
-                    x, y = point
-                    fill = frame.getpixel((x - round(26 * probe.scale), y))
-                    panel = frame.getpixel((x, y - round(24 * probe.scale)))
-                    return frame if max(fill) - min(fill) < 5 and panel[0] - fill[0] > 25 else None
-                eventually(disabled_frame, 'Missing disabled primary during exit').save(probe.out / 'exit.png')
         else:
-            if case == 'standard':
-                probe.key(0x09)
-                in_dialog('Publish')
             probe.key(0x0D)
             published += 1
             if case == 'reopen':
-                in_dialog('Cancel')
+                # Reopening reuses the mounted dialog and focuses its default button.
+                in_dialog('Publish')
                 probe.snapshot('reopened')
                 probe.key(0x1B)
 
