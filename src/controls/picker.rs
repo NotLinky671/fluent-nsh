@@ -1,19 +1,22 @@
 //! Shared WinUI DatePicker / TimePicker parts: the 32 DIP field button, the
 //! 398 DIP flyout presenter, the looping selector columns, and WinUI's
-//! `PickerFlyoutThemeTransition` clip/opacity motion.
+//! `PickerFlyoutThemeTransition` open clip motion.
 
 use std::rc::Rc;
 
 use nsh_core::{
     AccessibilityState, AccessibilityValue, ClipInset, KeyCapture, KeyEvent, MouseEvent,
     WheelEvent,
-    element::{AnyElement, svg, text as text_label},
+    element::{AnyElement, ImageSrc, svg, text as text_label},
     keymap::{Key, Keystroke, Modifiers},
     prelude::*,
 };
 
 use super::text_field::fluent_glyph;
-use crate::theme::{FluentTheme, Palette};
+use crate::{
+    icons::{IconStyle, icon_variant},
+    theme::{FluentTheme, Palette},
+};
 
 /// `DatePickerFlyoutPresenter` / `TimePickerFlyoutPresenter` height.
 pub(super) const FLYOUT_HEIGHT: f32 = 398.0;
@@ -38,13 +41,9 @@ pub(super) const HIGHLIGHT_TOP: f32 = (HOST_HEIGHT - HIGHLIGHT_HEIGHT) / 2.0;
 pub(super) const ITEM_HEIGHT: f32 = 40.0;
 pub(super) const FIELD_HEIGHT: f32 = 32.0;
 pub(super) const FIELD_RADIUS: f32 = 4.0;
-/// WinUI `PickerFlyoutThemeTransition` timings and closed scales.
+/// WinUI `PickerFlyoutThemeTransition` opening duration and closed ratio.
 pub(super) const OPEN_MS: f32 = 250.0;
-pub(super) const CLOSE_MS: f32 = 167.0;
-pub(super) const OPACITY_MS: f32 = 83.0;
-pub(super) const OPACITY_BEGIN_MS: f32 = CLOSE_MS - OPACITY_MS;
 const OPEN_CLOSED_RATIO: f32 = 0.50;
-const CLOSE_CLOSED_RATIO: f32 = 0.15;
 const SELECT_MS: f32 = 250.0;
 const SELECT_EASE: Easing = Easing::Bezier(0.0, 0.0, 0.0, 1.0);
 /// A looping selector repeats its items in three copies so the selected item
@@ -75,10 +74,6 @@ pub(super) const OPEN_INITIAL_SCALE: f32 =
     closed_clip_scale(OFFSET_FROM_CENTER, FLYOUT_HEIGHT, OPEN_CLOSED_RATIO);
 #[cfg(test)]
 pub(super) const OPEN_FINAL_SCALE: f32 = opened_clip_scale(OFFSET_FROM_CENTER, FLYOUT_HEIGHT);
-#[cfg(test)]
-pub(super) const CLOSE_FINAL_SCALE: f32 =
-    closed_clip_scale(OFFSET_FROM_CENTER, FLYOUT_HEIGHT, CLOSE_CLOSED_RATIO);
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PickerFrame {
     pub scale: f32,
@@ -95,8 +90,6 @@ impl PickerFrame {
     #[cfg(test)]
     pub const OPEN_START: Self = Self::open_start(OFFSET_FROM_CENTER);
     pub const OPEN_END: Self = Self::open_end(OFFSET_FROM_CENTER);
-    #[cfg(test)]
-    pub const CLOSE_END: Self = Self::close_end(OFFSET_FROM_CENTER);
 
     pub(super) const fn open_start(offset: f32) -> Self {
         Self {
@@ -111,14 +104,6 @@ impl PickerFrame {
             scale: opened_clip_scale(offset, FLYOUT_HEIGHT),
             opacity: 1.0,
             clipped: false,
-            offset,
-        }
-    }
-    pub(super) const fn close_end(offset: f32) -> Self {
-        Self {
-            scale: closed_clip_scale(offset, FLYOUT_HEIGHT, CLOSE_CLOSED_RATIO),
-            opacity: 0.0,
-            clipped: true,
             offset,
         }
     }
@@ -159,31 +144,6 @@ pub(super) fn frame_at_open(from_scale: f32, elapsed_ms: f32, offset: f32) -> Pi
     }
 }
 
-pub(super) fn frame_at_close(
-    from_scale: f32,
-    from_opacity: f32,
-    elapsed_ms: f32,
-    offset: f32,
-) -> PickerFrame {
-    let final_scale = closed_clip_scale(offset, FLYOUT_HEIGHT, CLOSE_CLOSED_RATIO);
-    if elapsed_ms >= CLOSE_MS {
-        return PickerFrame::close_end(offset);
-    }
-    let progress = ease_split(elapsed_ms / CLOSE_MS);
-    let opacity = if elapsed_ms < OPACITY_BEGIN_MS {
-        from_opacity
-    } else {
-        let fade = ((elapsed_ms - OPACITY_BEGIN_MS) / OPACITY_MS).clamp(0.0, 1.0);
-        from_opacity * (1.0 - fade)
-    };
-    PickerFrame {
-        scale: from_scale + (final_scale - from_scale) * progress,
-        opacity,
-        clipped: true,
-        offset,
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct PickerMotion {
     frame: Signal<PickerFrame>,
@@ -206,10 +166,6 @@ impl PickerMotion {
 
     pub(super) fn frame(&self) -> Signal<PickerFrame> {
         self.frame
-    }
-
-    pub(super) fn value(&self) -> PickerFrame {
-        self.frame.get_untracked()
     }
 
     pub(super) fn offset(&self) -> f32 {
@@ -250,7 +206,7 @@ impl PickerMotion {
         self.set_offset(offset);
         let id = self.bump();
         let final_scale = opened_clip_scale(offset, FLYOUT_HEIGHT);
-        let minimum = closed_clip_scale(offset, FLYOUT_HEIGHT, CLOSE_CLOSED_RATIO);
+        let minimum = closed_clip_scale(offset, FLYOUT_HEIGHT, OPEN_CLOSED_RATIO);
         let from_scale = from.scale.clamp(minimum, final_scale);
         if from_scale >= final_scale {
             self.frame.set(PickerFrame::open_end(offset));
@@ -275,44 +231,6 @@ impl PickerMotion {
                     let offset = motion.offset.get();
                     motion.frame.set(frame_at_open(from_scale, elapsed, offset));
                     if elapsed >= OPEN_MS {
-                        break;
-                    }
-                }
-            })
-        });
-        self.task.replace(Some(task));
-    }
-
-    pub(super) fn close(&self, from: PickerFrame, offset: f32, on_done: impl FnOnce() + 'static) {
-        self.cancel();
-        self.set_offset(offset);
-        let id = self.bump();
-        let final_scale = opened_clip_scale(offset, FLYOUT_HEIGHT);
-        let minimum = closed_clip_scale(offset, FLYOUT_HEIGHT, CLOSE_CLOSED_RATIO);
-        let from_scale = from.scale.clamp(minimum, final_scale);
-        let from_opacity = from.opacity;
-        self.frame.set(PickerFrame {
-            scale: from_scale,
-            opacity: from_opacity,
-            clipped: true,
-            offset,
-        });
-        let motion = *self;
-        let task = self.owner.run(|| {
-            spawn(async move {
-                let start = next_frame().await;
-                loop {
-                    let now = next_frame().await;
-                    if motion.generation.get_untracked() != id {
-                        break;
-                    }
-                    let elapsed = (now - start).as_secs_f32() * 1_000.0;
-                    let offset = motion.offset.get();
-                    motion
-                        .frame
-                        .set(frame_at_close(from_scale, from_opacity, elapsed, offset));
-                    if elapsed >= CLOSE_MS {
-                        on_done();
                         break;
                     }
                 }
@@ -735,29 +653,36 @@ pub(super) fn picker_presenter(
         )
 }
 
+/// The bundled Fluent caret SVGs CalendarView uses for its previous/next
+/// arrows: 12 px Filled on a 16 DIP canvas.
+fn selector_caret_markup(glyph: &str) -> String {
+    icon_variant(glyph, 12, IconStyle::Filled, None)
+        .expect("bundled picker caret")
+        .svg_markup()
+        .expect("valid caret SVG")
+}
+
 fn selector_glyph(
     p: Palette,
     glyph: &'static str,
     hovered: Signal<bool>,
     pressed: Signal<bool>,
 ) -> AnyElement {
-    icon_svg(glyph, 8.0, move || {
-        let hovered = hovered.get();
-        let pressed = pressed.get();
-        if p.high_contrast {
-            if pressed {
-                p.action
-            } else if hovered {
-                p.action_text
-            } else {
+    let markup = selector_caret_markup(glyph);
+    svg(ImageSrc::svg_markup(&markup))
+        .size(px(16.0))
+        .text_color(move || {
+            let hovered = hovered.get();
+            let pressed = pressed.get();
+            if p.high_contrast {
+                if hovered || pressed { p.action } else { p.ink }
+            } else if hovered || pressed {
                 p.ink
+            } else {
+                p.muted
             }
-        } else if hovered || pressed {
-            p.ink
-        } else {
-            p.muted
-        }
-    })
+        })
+        .into_element()
 }
 
 fn nav_button(
@@ -766,15 +691,20 @@ fn nav_button(
     on_step: Rc<dyn Fn(i32)>,
     delta: i32,
     top: bool,
+    nav_over: Signal<bool>,
 ) -> AnyElement {
     let hovered = signal(false);
     let pressed = signal(false);
     let mut button = nsh_base::button()
         .accessibility_label(if delta < 0 { "Previous" } else { "Next" })
-        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_enter(move |_: &MouseEvent| {
+            hovered.set(true);
+            nav_over.set(true);
+        })
         .on_mouse_leave(move |_: &MouseEvent| {
             hovered.set(false);
             pressed.set(false);
+            nav_over.set(false);
         })
         .on_press_down(move || pressed.set(true))
         .on_press_up(move || pressed.set(false))
@@ -787,23 +717,34 @@ fn nav_button(
         .justify_center()
         .w_full()
         .h(px(34.0))
-        .bg(move || {
-            if p.high_contrast {
-                if pressed.get() {
-                    p.surface
-                } else if hovered.get() {
-                    p.action_text
-                } else {
-                    p.surface
-                }
-            } else if hovered.get() || pressed.get() {
-                AdaptiveColor::TRANSPARENT
-            } else {
-                p.surface
-            }
-        })
+        // The button surface is always opaque so the rows behind it never
+        // show through. WinUI layers the subtle hover/pressed fill over an
+        // opaque acrylic background instead of making the button transparent.
+        .bg(p.surface)
         .scale(move || if pressed.get() { 0.875_f32 } else { 1.0_f32 })
         .origin_center()
+        .child(
+            view()
+                .absolute()
+                .inset(px(0.0))
+                .bg(move || {
+                    if p.high_contrast {
+                        if hovered.get() && !pressed.get() {
+                            p.action_text
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        }
+                    } else if pressed.get() {
+                        p.subtle_fill_pressed
+                    } else if hovered.get() {
+                        p.subtle_fill_hover
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                })
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true),
+        )
         .child(selector_glyph(p, glyph, hovered, pressed));
     button = if top {
         button.top(px(0.0))
@@ -847,6 +788,9 @@ pub(super) fn looping_selector(
     let visual = signal(initial_visual);
     let last_len = signal(initial_len);
     let last_selected = signal(initial_sel);
+    let stepping = signal(false);
+    let step_generation = signal(0_u64);
+    let nav_over = signal(false);
     offset.set(HIGHLIGHT_TOP - initial_visual as f32 * ITEM_HEIGHT);
 
     effect(move || {
@@ -860,6 +804,8 @@ pub(super) fn looping_selector(
             last_selected.set(0);
             offset.stop();
             offset.set(HIGHLIGHT_TOP);
+            stepping.set(false);
+            step_generation.set(step_generation.get_untracked().wrapping_add(1));
             return;
         }
         let sel = selected.get().min(len - 1);
@@ -870,6 +816,8 @@ pub(super) fn looping_selector(
             offset.set(HIGHLIGHT_TOP - v as f32 * ITEM_HEIGHT);
             last_len.set(len);
             last_selected.set(sel);
+            stepping.set(false);
+            step_generation.set(step_generation.get_untracked().wrapping_add(1));
             return;
         }
         if sel == prev_sel {
@@ -901,10 +849,21 @@ pub(super) fn looping_selector(
         visual.set(v);
         let target = HIGHLIGHT_TOP - v as f32 * ITEM_HEIGHT;
         offset.stop();
+        let generation = step_generation.get_untracked().wrapping_add(1);
+        step_generation.set(generation);
         if recentered || delta.abs() > 6 || untracked(|| theme.reduced_motion()) {
             offset.set(target);
+            stepping.set(false);
         } else {
-            offset.timing(target, SELECT_MS, SELECT_EASE);
+            // Suppress row hover while the column scrolls under a stationary
+            // pointer so no transient hover highlight flashes during a step.
+            stepping.set(true);
+            let end = offset.timing(target, SELECT_MS, SELECT_EASE);
+            spawn(async move {
+                if end.await && step_generation.get_untracked() == generation {
+                    stepping.set(false);
+                }
+            });
         }
         last_len.set(len);
         last_selected.set(sel);
@@ -1018,7 +977,17 @@ pub(super) fn looping_selector(
                 }
             })
             .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
-            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+            .on_mouse_leave(move |_: &MouseEvent| {
+                hovered.set(false);
+                nav_over.set(false);
+            })
+            .on_mouse_move(move |event: &MouseEvent| {
+                let y = event.position.y.0;
+                let over = y < 34.0 || y > HOST_HEIGHT - 34.0;
+                if nav_over.get_untracked() != over {
+                    nav_over.set(over);
+                }
+            })
             .on_wheel(move |event: &WheelEvent| {
                 let y = event.delta.points(Points(1.0)).y.0;
                 if y < 0.0 {
@@ -1079,7 +1048,13 @@ pub(super) fn looping_selector(
                                     .h(px(36.0))
                                     .w_full()
                                     .rounded(px(4.0))
-                                    .app_class(move || Some(hover_class.clone()))
+                                    .app_class(move || {
+                                        if stepping.get() || nav_over.get() {
+                                            None
+                                        } else {
+                                            Some(hover_class.clone())
+                                        }
+                                    })
                                     .style_with(move |s| {
                                         if visual.get() == vi {
                                             if p.high_contrast {
@@ -1141,17 +1116,19 @@ pub(super) fn looping_selector(
                         .pointer_events(PointerEvents::BoxNone)
                         .child(nav_button(
                             p,
-                            "chevron_up",
+                            "caret_up",
                             step_up,
                             -1,
                             true,
+                            nav_over,
                         ))
                         .child(nav_button(
                             p,
-                            "chevron_down",
+                            "caret_down",
                             step_down,
                             1,
                             false,
+                            nav_over,
                         ))
                 },
             ))

@@ -6,8 +6,8 @@ moves the real cursor, activates or moves the window, or grabs the screen. UIA
 is used only for labels, bounds and states between interactions; animation
 frames are captured without UIA in the loop.
 
-Cases: light (interaction, geometry, open/close trajectories and interrupted
-directions), dark, high-contrast preview, reduced motion, disabled/enabled,
+Cases: light (interaction, geometry, opening clip, immediate close and
+reopen), dark, high-contrast preview, reduced motion, disabled/enabled,
 and near-bottom.
 """
 from datetime import date
@@ -40,9 +40,8 @@ FLYOUT_BORDER = 1.0
 FLYOUT_CENTER_FROM_FIELD_CENTER = 20.5
 FLYOUT_TOP_FROM_FIELD_TOP = -(FLYOUT_HEIGHT / 2.0 - 16.0 - FLYOUT_CENTER_FROM_FIELD_CENTER)
 # Inside the 398 DIP presenter, the highlight row spans 158.5..198.5 DIP
-# (1 DIP border + 157.5 DIP host offset); 153 DIP is inside the closing 15%
-# band (148.65..208.35 DIP) and above the highlight row, so the sample point
-# stays on the plain surface through the whole transition.
+# (1 DIP border + 157.5 DIP host offset); 153 DIP is above the highlight row,
+# so the sample point stays on the plain surface through the opening clip.
 SAMPLE_X = 12.0
 SAMPLE_Y = 153.0
 
@@ -429,94 +428,37 @@ def check_show(records, full_height, *, label):
 
 
 def check_hide(records, full, full_height, *, label):
+    """Closing is immediate: no clip contraction, no fade, quick unmount."""
     visible = [(i, record) for i, record in enumerate(records) if record['top'] is not None]
     assert visible, f'{label}: popup never painted before closing'
-    first_index = visible[0][0]
     last_index, last = visible[-1]
-    assert all(records[i]['top'] is not None for i in range(first_index, last_index + 1)), (
-        f'{label}: popup window vanished while closing'
-    )
     assert last_index + 1 < len(records) and records[last_index + 1]['top'] is None, (
-        f'{label}: popup did not unmount after fading'
+        f'{label}: popup did not unmount after closing'
     )
     heights = [record['height'] for _, record in visible]
-    assert all(b <= a + 1 for a, b in zip(heights, heights[1:])), (
-        f'{label}: clip height rose during hide: {heights}'
-    )
-    assert len(set(heights)) >= 3, f'{label}: too few intermediate clip heights: {heights}'
-    assert abs(heights[0] - full_height) <= 2, (
-        f'{label}: close started at height {heights[0]}, not {full_height}'
-    )
-    assert last['height'] <= full_height * 0.22, (
-        f'{label}: closing clip did not contract to 15%: {last["height"]} of {full_height}'
-    )
-    tops = [record['top'] for _, record in visible]
-    bottoms = [record['bottom'] for _, record in visible]
-    assert all(b >= a - 1 for a, b in zip(tops, tops[1:])), (
-        f'{label}: clip top moved up during close: {tops}'
-    )
-    assert all(b <= a + 1 for a, b in zip(bottoms, bottoms[1:])), (
-        f'{label}: clip bottom moved down during close: {bottoms}'
-    )
-    assert tops[-1] >= tops[0] and bottoms[-1] <= bottoms[0]
     samples = [record['sample'][0] for _, record in visible]
-    assert all(b <= a + 2 for a, b in zip(samples, samples[1:])), (
-        f'{label}: opacity rose during hide: {samples}'
+    assert all(abs(height - full_height) <= 2 for height in heights), (
+        f'{label}: closing animated the clip height: {heights}'
     )
-    assert samples[0] >= full - 3, f'{label}: close did not start opaque: {samples}'
-    assert samples[-1] <= 70, f'{label}: popup vanished without fading: {samples}'
-    first_change = next(
-        (position for position, value in enumerate(samples) if value < full - 3),
-        None,
+    assert all(sample >= full - 3 for sample in samples), (
+        f'{label}: closing faded the flyout: {samples}'
     )
-    assert first_change is not None and first_change > 0, (
-        f'{label}: no full-opacity frame before the 84 ms hold: {samples}'
-    )
-    _, fade_start = visible[first_change - 1]
-    hold_ms = fade_start['ms'] - visible[0][1]['ms']
-    assert hold_ms >= 40.0, (
-        f'{label}: opacity fade began after {hold_ms:.1f} ms, before the 84 ms hold'
-    )
-    middle = [
-        value for value in samples[first_change:]
-        if full * 0.12 < value < full * 0.88
-    ]
-    assert len(middle) >= 1, f'{label}: no intermediate opacity frame: {samples}'
-    fade_ms = last['ms'] - fade_start['ms']
-    assert 30.0 <= fade_ms <= 260.0, f'{label}: opacity fade took {fade_ms:.1f} ms'
     gone_ms = records[last_index + 1]['ms']
-    assert gone_ms - fade_start['ms'] <= 350.0, (
-        f'{label}: popup stayed mounted {gone_ms - fade_start["ms"]:.1f} ms after fading began'
-    )
-    changes = [
-        record['ms'] for (_, previous), (_, record) in zip(visible, visible[1:])
-        if record['height'] != previous['height']
-    ]
-    assert changes, f'{label}: clip height never changed on close'
-    motion_ms = changes[-1] - visible[0][1]['ms']
-    assert 50.0 <= motion_ms <= 350.0, (
-        f'{label}: close clip transition took {motion_ms:.1f} ms'
-    )
-    mid_index = next(
-        i for i, (_, record) in enumerate(visible[first_change - 1:], start=first_change - 1)
-        if full * 0.12 < record['sample'][0] < full * 0.88
+    assert gone_ms <= 150.0, (
+        f'{label}: popup stayed mounted {gone_ms:.1f} ms after closing'
     )
     return {
         'first_visible_ms': visible[0][1]['ms'],
-        'full_until_ms': fade_start['ms'],
         'last_visible_ms': last['ms'],
         'gone_ms': gone_ms,
-        'fade_ms': round(fade_ms, 1),
-        'motion_ms': round(motion_ms, 1),
+        'visible_frames': len(visible),
         'first_height': heights[0],
         'last_height': last['height'],
         'samples': samples,
         'first_frame': visible[0][0],
-        'mid_frame': visible[mid_index][0],
         'last_frame': last_index,
         'gone_frame': last_index + 1,
     }
-
 
 def save_trace(path, records, summary=None):
     document = {'summary': summary or {}, 'frames': records}
@@ -680,7 +622,7 @@ def light_case(probe):
     )
     save_trace(probe.out / 'hide-trace.json', close_records, close_summary)
     for name, index in (
-        ('hide-mid.png', close_summary['mid_frame']),
+        ('hide-first.png', close_summary['first_frame']),
         ('hide-last.png', close_summary['last_frame']),
     ):
         close_frames[index][1].save(probe.out / name)
@@ -741,7 +683,7 @@ def light_case(probe):
     wait_state(probe, final_date.isoformat(), 2)
 
     interrupt_show(probe, scale, final_date)
-    interrupt_hide(probe, scale, final_date)
+    reopen_after_close(probe, scale, final_date)
 
 
 def interrupt_show(probe, scale, selected):
@@ -798,58 +740,24 @@ def interrupt_show(probe, scale, selected):
     save_trace(probe.out / 'interrupt-show-trace.json', records)
 
 
-def interrupt_hide(probe, scale, selected):
-    """Reopen while the closing clip and fade are still running."""
+def reopen_after_close(probe, scale, selected):
+    """Reopen right after Dismiss; no stale close work may unmount it."""
     press_trigger(probe)
-    _, settled = wait_open_settled(probe)
-    sample = surface_sample(settled, SURFACE['light'], scale)
-    pid = pid_of(probe)
+    wait_open_settled(probe)
     popup_hwnd, x, y = node_on_popup(probe, 'Dismiss', 'Button')
-    frames = []
-    point = trigger_point(probe)
-    started = time.perf_counter()
     click(popup_hwnd, x, y)
-    interrupted = False
-    while True:
-        elapsed = (time.perf_counter() - started) * 1000.0
-        assert elapsed < 1500, 'close/reopen interruption stalled'
-        matches = popup_windows(pid)
-        if matches:
-            try:
-                image = capture(matches[0], output_size=None)
-            except OSError:
-                image = None
-            if image is not None:
-                frames.append((elapsed, image))
-                box = image.getbbox()
-                if not interrupted and box is not None:
-                    value = image.getpixel(sample)[0]
-                    if 20 <= value <= 210:
-                        click(probe.hwnd, *point)
-                        interrupted = True
-                elif interrupted and box is not None:
-                    height = box[3] - box[1]
-                    if height >= round(FLYOUT_HEIGHT * scale) - 2 and image.getpixel(sample)[0] >= 253:
-                        break
-        else:
-            frames.append((elapsed, None))
-        time.sleep(0)
-    assert interrupted, 'reopen was not triggered during the closing fade'
-    records = record_frames(frames, sample)
-    final = records[-1]
-    assert final['top'] is not None and final['sample'][0] >= 253, 'reopen never reached full opacity'
-    assert final['height'] >= round(FLYOUT_HEIGHT * scale) - 2, 'reopen never reached full height'
+    # Press the trigger immediately, before waiting for the close commit.
+    press_trigger(probe)
+    wait_open_settled(probe)
     wait_expanded(probe, 'Expanded', popup_expected=True)
-    until = time.perf_counter() + 0.30
+    until = time.perf_counter() + 0.45
     while time.perf_counter() < until:
-        assert popup(probe) is not None, 'cancelled close unmounted the reopened flyout'
+        assert popup(probe) is not None, 'stale close work unmounted the reopened flyout'
         assert expanded(probe) == 'Expanded'
         time.sleep(0.03)
     wait_state(probe, selected.isoformat(), 2)
-    save_trace(probe.out / 'interrupt-hide-trace.json', records)
     key_popup(probe, 0x1B)
     wait_expanded(probe, 'Collapsed', popup_expected=False)
-
 
 def dark_case(probe):
     check_initial_readouts(probe)
@@ -926,7 +834,11 @@ def reduced_case(probe):
         f'reduced motion faded on close: {[record["sample"] for record in visible_hide]}'
     )
     gone = next((record['ms'] for record in hide_records if record['top'] is None), None)
-    assert gone is not None and gone <= 250, f'reduced-motion close took {gone} ms'
+    assert gone is not None and gone <= 150, f'reduced-motion close took {gone} ms'
+    assert all(
+        abs(record['height'] - round(FLYOUT_HEIGHT * scale)) <= 2
+        for record in visible_hide
+    ), 'reduced motion animated the close clip'
     save_trace(probe.out / 'reduced-hide-trace.json', hide_records)
     wait_expanded(probe, 'Collapsed', popup_expected=False)
     wait_state(probe, 'none', 0)
@@ -1007,8 +919,8 @@ def near_bottom_case(probe):
     final_image = frames[-1][1]
     final_box = final_image.getbbox()
     # Near the bottom edge the flyout is clamped upward, so the field centre
-    # sits near the flyout's bottom: sample inside both the 15% closing band
-    # and the bottom-anchored opening band there.
+    # sits near the flyout's bottom: sample inside the bottom-anchored
+    # opening band there.
     sample = sample_point(final_box, probe.scale, y=340.0)
     records = record_frames(frames, sample)
     summary = check_show(records, round(FLYOUT_HEIGHT * probe.scale), label='near-bottom')

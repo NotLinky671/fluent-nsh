@@ -743,12 +743,10 @@ pub fn fluent_date_picker_with_open(
 
     let motion = PickerMotion::new();
     let mounted = signal(is_open.get_untracked());
-    let closing = signal(false);
     let was_open = signal(false);
     // A fresh open starts its transition in `on_position`, once the placed
     // flyout gives the real `OffsetFromCenter` (clamped flyouts differ from
-    // the unclamped -20.5 DIP). Reopening during the close fade keeps the
-    // mounted flyout and its offset, so it retargets immediately.
+    // the unclamped -20.5 DIP).
     let open_pending = signal(false);
 
     effect(move || {
@@ -760,18 +758,12 @@ pub fn fluent_date_picker_with_open(
         was_open.set(open);
         let reduced = untracked(|| theme.reduced_motion());
         if open {
-            let was_closing = closing.get_untracked();
             mounted.set(true);
-            closing.set(false);
             preview.set(selected_date.get_untracked());
             field_anchor.focus_back_origin();
             if reduced {
                 open_pending.set(false);
                 motion.snap(PickerFrame::open_end(motion.offset()));
-            } else if was_closing {
-                open_pending.set(false);
-                let offset = motion.offset();
-                motion.open(motion.value(), offset);
             } else {
                 open_pending.set(true);
             }
@@ -784,34 +776,16 @@ pub fn fluent_date_picker_with_open(
             });
         } else {
             open_pending.set(false);
-            if reduced {
-                closing.set(true);
-                after_render(move || {
-                    field_anchor.focus_back(flyout_ref);
-                    closing.set(false);
+            motion.cancel();
+            motion.frame().set(PickerFrame::OPEN_END);
+            // Keep the flyout mounted through this commit so focus can return
+            // from it; the next commit unmounts it. There is no close motion.
+            after_render(move || {
+                field_anchor.focus_back(flyout_ref);
+                if !is_open.get_untracked() {
                     mounted.set(false);
-                    motion.frame().set(PickerFrame::OPEN_END);
-                });
-            } else {
-                closing.set(true);
-                let from = motion.value();
-                let offset = motion.offset();
-                motion.close(
-                    PickerFrame {
-                        scale: from.scale,
-                        opacity: from.opacity,
-                        clipped: true,
-                        offset,
-                    },
-                    offset,
-                    move || {
-                        closing.set(false);
-                        mounted.set(false);
-                        motion.frame().set(PickerFrame::OPEN_END);
-                    },
-                );
-                after_render(move || field_anchor.focus_back(flyout_ref));
-            }
+                }
+            });
         }
     });
 
@@ -822,12 +796,6 @@ pub fn fluent_date_picker_with_open(
         if is_open.get_untracked() {
             open_pending.set(false);
             mounted.set(true);
-            closing.set(false);
-            motion.snap(PickerFrame::OPEN_END);
-        } else if closing.get_untracked() {
-            open_pending.set(false);
-            closing.set(false);
-            mounted.set(false);
             motion.snap(PickerFrame::OPEN_END);
         }
     });
@@ -943,21 +911,13 @@ pub fn fluent_date_picker_with_open(
                 .placement(Placement::Top)
                 .offset(px(FLYOUT_TOP_OFFSET))
                 .margin(px(FLYOUT_MARGIN))
-                .closing(closing)
-                .pointer_events(move || {
-                    if closing.get() {
-                        PointerEvents::None
-                    } else {
-                        PointerEvents::Auto
-                    }
-                })
                 .on_position(move |pos: &OverlayPosition| {
                     let flyout_center = pos.bounds.origin.y.0 + pos.bounds.size.height.0 / 2.0;
                     let offset = field_center.get_untracked() - flyout_center;
                     motion.set_offset(offset);
                     if open_pending.get_untracked() {
                         open_pending.set(false);
-                        if is_open.get_untracked() && !closing.get_untracked() {
+                        if is_open.get_untracked() {
                             if untracked(|| theme.reduced_motion()) {
                                 motion.snap(PickerFrame::open_end(offset));
                             } else {

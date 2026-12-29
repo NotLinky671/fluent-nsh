@@ -1,4 +1,4 @@
-"""Counterexamples for the DatePicker PickerFlyoutThemeTransition assertions."""
+"""Counterexamples for the DatePicker open clip and immediate-close assertions."""
 
 import sys
 import unittest
@@ -50,15 +50,10 @@ def show_trace():
 
 
 def hide_trace():
-    # 15% band contraction with opacity held until 84 ms, then a linear fade.
+    # Closing is immediate: the full opaque flyout unmounts on the next frame.
     return [
         record(0, 0, 398, 255),
-        record(50, 20, 350, 255),
-        record(70, 50, 310, 200),
-        record(90, 80, 270, 150),
-        record(110, 110, 230, 100),
-        record(130, 150, 210, 30),
-        hidden(160),
+        hidden(30),
     ]
 
 
@@ -76,9 +71,9 @@ class MotionAssertionTests(unittest.TestCase):
         self.assertEqual(show['motion_ms'], 200.0)
         hide = self.check_hide(hide_trace(), FULL_SAMPLE, FULL_HEIGHT, label='hide')
         self.assertEqual(hide['first_height'], FULL_HEIGHT)
-        self.assertEqual(hide['last_height'], 60)
-        self.assertEqual(hide['fade_ms'], 80.0)
-        self.assertEqual(hide['motion_ms'], 130.0)
+        self.assertEqual(hide['last_height'], FULL_HEIGHT)
+        self.assertEqual(hide['gone_ms'], 30)
+        self.assertEqual(hide['visible_frames'], 1)
 
     def test_open_clip_moving_backward_fails(self):
         records = show_trace()
@@ -143,91 +138,29 @@ class MotionAssertionTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'clip transition took'):
             self.check_show(slow, FULL_HEIGHT, label='slow')
 
-    def test_hide_clip_rising_fails(self):
-        records = hide_trace()
-        set_bounds(records[2], 10, 360)
-        with self.assertRaisesRegex(AssertionError, 'clip height rose'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='rise')
+    def test_hide_clip_contraction_fails(self):
+        records = [record(0, 0, 398, 255), record(40, 20, 360, 255), hidden(80)]
+        with self.assertRaisesRegex(AssertionError, 'closing animated the clip height'):
+            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='contract')
 
-    def test_hide_clip_moving_wrong_direction_fails(self):
-        records = hide_trace()
-        set_bounds(records[2], 10, 330)
-        with self.assertRaisesRegex(AssertionError, 'clip top moved up'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='top')
-        records = hide_trace()
-        set_bounds(records[2], 50, 360)
-        with self.assertRaisesRegex(AssertionError, 'clip bottom moved down'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='bottom')
-
-    def test_hide_not_contracting_to_15_percent_fails(self):
-        records = hide_trace()
-        set_bounds(records[5], 125, 225)
-        with self.assertRaisesRegex(AssertionError, 'closing clip did not contract'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='wide')
-
-    def test_hide_opacity_rising_fails(self):
-        records = hide_trace()
-        records[3]['sample'] = [220, 220, 220]
-        with self.assertRaisesRegex(AssertionError, 'opacity rose'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='opacity-rise')
-
-    def test_hide_without_hold_fails(self):
-        records = hide_trace()
-        records[1]['sample'] = [240, 240, 240]
-        with self.assertRaisesRegex(AssertionError, '84 ms hold'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='no-hold')
-
-    def test_hide_without_intermediate_opacity_fails(self):
-        records = hide_trace()
-        for item, ms in zip(records[1:6], [60, 80, 100, 120, 140]):
-            item['ms'] = ms
-        records[-1]['ms'] = 170
-        for item in records[2:4]:
-            item['sample'] = [250, 250, 250]
-        for item in records[4:6]:
-            item['sample'] = [30, 30, 30]
-        with self.assertRaisesRegex(AssertionError, 'no intermediate opacity frame'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='no-fade')
-
-    def test_hide_fade_too_fast_fails(self):
-        records = hide_trace()
-        for item, ms in zip(records[:6], [0, 60, 70, 75, 80, 85]):
-            item['ms'] = ms
-        records[-1]['ms'] = 95
-        records[2]['sample'] = [150, 150, 150]
-        records[3]['sample'] = [50, 50, 50]
-        records[4]['sample'] = [30, 30, 30]
-        records[5]['sample'] = [20, 20, 20]
-        with self.assertRaisesRegex(AssertionError, 'opacity fade took'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='fast-fade')
-
-    def test_hide_vanishing_mid_fade_fails(self):
-        records = hide_trace()
-        records.insert(3, hidden(55))
-        with self.assertRaisesRegex(AssertionError, 'vanished while closing'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='gap')
-
-    def test_hide_window_blink_fails(self):
-        records = hide_trace()
-        records.insert(1, hidden(10))
-        with self.assertRaisesRegex(AssertionError, 'vanished while closing'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='blink')
-
-    def test_hide_staying_mounted_too_long_fails(self):
-        records = hide_trace()
-        records[-1]['ms'] = 500
-        with self.assertRaisesRegex(AssertionError, 'popup stayed mounted'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='lingering')
-
-    def test_hide_unmounting_without_fade_fails(self):
-        records = [record(0, 0, 398, 255), hidden(30)]
-        with self.assertRaisesRegex(AssertionError, 'too few intermediate clip heights'):
-            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='jump')
+    def test_hide_fade_fails(self):
+        records = [record(0, 0, 398, 255), record(40, 0, 398, 180), hidden(80)]
+        with self.assertRaisesRegex(AssertionError, 'closing faded the flyout'):
+            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='fade')
 
     def test_hide_without_unmount_fails(self):
-        records = hide_trace()[:-1]
-        with self.assertRaisesRegex(AssertionError, 'did not unmount'):
+        records = [record(0, 0, 398, 255), record(50, 0, 398, 255)]
+        with self.assertRaisesRegex(AssertionError, 'did not unmount after closing'):
             self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='stuck')
+
+    def test_hide_staying_mounted_too_long_fails(self):
+        records = [record(0, 0, 398, 255), hidden(400)]
+        with self.assertRaisesRegex(AssertionError, 'stayed mounted'):
+            self.check_hide(records, FULL_SAMPLE, FULL_HEIGHT, label='lingering')
+
+    def test_hide_without_any_visible_frame_fails(self):
+        with self.assertRaisesRegex(AssertionError, 'never painted before closing'):
+            self.check_hide([hidden(0)], FULL_SAMPLE, FULL_HEIGHT, label='empty')
 
 
 if __name__ == '__main__':

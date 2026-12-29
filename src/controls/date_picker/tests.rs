@@ -1,13 +1,14 @@
 use super::*;
 use crate::controls::picker::{
-    CLOSE_FINAL_SCALE, CLOSE_MS, OFFSET_FROM_CENTER, OPACITY_BEGIN_MS, OPACITY_MS,
-    OPEN_FINAL_SCALE, OPEN_INITIAL_SCALE, OPEN_MS, frame_at_close, frame_at_open,
+    OFFSET_FROM_CENTER, OPEN_FINAL_SCALE, OPEN_INITIAL_SCALE, OPEN_MS, frame_at_open,
 };
 use crate::globalization::Calendar as Locale;
 use nsh_core::{
-    AccessibilityState, ApproxTextEngine, Core, EventKind, EventPayload, KeyEvent, MountItem,
-    PayloadValue, Points, ROOT_ID, Size,
+    AccessibilityState, ApproxTextEngine, Color, Core, EventKind, EventPayload, KeyEvent,
+    MountItem, PayloadValue, Points, ROOT_ID, Size,
     element::{JsEvent, Root},
+    geometry::point,
+    keymap::Modifiers,
 };
 use std::collections::HashMap;
 
@@ -26,6 +27,7 @@ struct Tree {
     state: HashMap<u32, AccessibilityState>,
     value: HashMap<u32, Option<String>>,
     texts: HashMap<u32, String>,
+    backgrounds: HashMap<u32, Color>,
 }
 impl Tree {
     fn apply(&mut self, items: &[MountItem]) {
@@ -51,11 +53,15 @@ impl Tree {
                 MountItem::Text { id, text, .. } => {
                     self.texts.insert(*id, text.text.clone());
                 }
+                MountItem::ViewStyle { id, style } => {
+                    self.backgrounds.insert(*id, style.background_color);
+                }
                 MountItem::Delete { id } => {
                     self.labels.remove(id);
                     self.state.remove(id);
                     self.value.remove(id);
                     self.texts.remove(id);
+                    self.backgrounds.remove(id);
                 }
                 _ => {}
             }
@@ -82,6 +88,16 @@ impl Tree {
     }
     fn disabled(&self, id: u32) -> Option<bool> {
         self.state.get(&id).map(|s| s.disabled)
+    }
+    fn selected_names(&self) -> Vec<String> {
+        self.state
+            .iter()
+            .filter(|(_, state)| state.selected)
+            .filter_map(|(id, _)| self.labels.get(id).cloned().flatten())
+            .collect()
+    }
+    fn background(&self, id: u32) -> Option<Color> {
+        self.backgrounds.get(&id).copied()
     }
 }
 
@@ -540,18 +556,65 @@ fn invalid_year_range_leaves_selectors_empty_and_accept_is_noop() {
 }
 
 #[test]
-fn picker_flyout_transition_matches_winui() {
+fn column_hover_mounts_caret_nav_buttons_until_leave() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Interactive>(|| ()));
+    commit(&mut core, &mut tree);
+    let trigger = tree.trigger().unwrap();
+    assert!(core.component_event(trigger, EventKind::Press, &EventPayload::None));
+    commit(&mut core, &mut tree);
+    let month = tree.by_label("Month").expect("month column");
+    assert!(tree.by_label("Previous").is_none());
+    assert!(tree.by_label("Next").is_none());
+
+    let mouse = |x: f32, y: f32| {
+        EventPayload::Mouse(MouseEvent::new(
+            point(px(x), px(y)),
+            point(px(x), px(y)),
+            Modifiers::default(),
+            None,
+        ))
+    };
+    assert!(core.component_event(month, EventKind::MouseEnter, &mouse(20.0, 100.0)));
+    commit(&mut core, &mut tree);
+    let previous = tree.by_label("Previous").expect("Previous button");
+    let next = tree.by_label("Next").expect("Next button");
+
+    // The button base is opaque so rows behind it never show through.
+    for button in [previous, next] {
+        let color = tree.background(button).expect("button background");
+        assert_eq!(color.to_f64().3, 1.0, "nav button background is not opaque");
+        assert_ne!(color, Color::TRANSPARENT);
+    }
+
+    // Moving inside the column (including onto a nav button) keeps them.
+    assert!(core.component_event(month, EventKind::MouseMove, &mouse(20.0, 10.0)));
+    commit(&mut core, &mut tree);
+    assert!(tree.by_label("Previous").is_some());
+    assert!(tree.by_label("Next").is_some());
+
+    // Pressing Next steps the column and keeps the buttons mounted.
+    assert!(core.component_event(next, EventKind::Press, &EventPayload::None));
+    commit(&mut core, &mut tree);
+    assert!(tree.selected_names().iter().any(|name| name == "January"));
+    assert!(tree.by_label("Previous").is_some());
+
+    assert!(core.component_event(month, EventKind::MouseLeave, &mouse(-1.0, -1.0)));
+    commit(&mut core, &mut tree);
+    assert!(tree.by_label("Previous").is_none());
+    assert!(tree.by_label("Next").is_none());
+}
+
+#[test]
+fn picker_flyout_open_transition_matches_winui() {
     // WinUI PickerFlyoutThemeTransition with OpenedLength 398 and
     // OffsetFromCenter -20.5: open starts at the 50% band and expands to
-    // 2 * (0.5 + |offset| / length); close contracts to the 15% band while
-    // holding opacity until 84 ms and fading over the last 83 ms.
+    // 2 * (0.5 + |offset| / length). Closing has no motion: the flyout
+    // unmounts on the next commit.
     assert_eq!(OPEN_MS, 250.0);
-    assert_eq!(CLOSE_MS, 167.0);
-    assert_eq!(OPACITY_BEGIN_MS, 84.0);
-    assert_eq!(OPACITY_MS, 83.0);
     assert!((OPEN_INITIAL_SCALE - 0.5).abs() < 1e-6);
     assert!((OPEN_FINAL_SCALE - 1.103_015_1).abs() < 1e-5);
-    assert!((CLOSE_FINAL_SCALE - 0.15).abs() < 1e-6);
 
     let start = frame_at_open(OPEN_INITIAL_SCALE, 0.0, OFFSET_FROM_CENTER);
     assert_eq!(start.scale, 0.5);
@@ -564,16 +627,4 @@ fn picker_flyout_transition_matches_winui() {
         frame_at_open(OPEN_INITIAL_SCALE, 250.0, OFFSET_FROM_CENTER),
         PickerFrame::OPEN_END
     );
-
-    let close_start = frame_at_close(OPEN_FINAL_SCALE, 1.0, 0.0, OFFSET_FROM_CENTER);
-    assert_eq!(close_start.scale, OPEN_FINAL_SCALE);
-    assert_eq!(close_start.opacity, 1.0);
-    let close_mid = frame_at_close(OPEN_FINAL_SCALE, 1.0, 84.0, OFFSET_FROM_CENTER);
-    assert_eq!(close_mid.opacity, 1.0);
-    let fade = frame_at_close(OPEN_FINAL_SCALE, 1.0, 84.0 + 41.5, OFFSET_FROM_CENTER);
-    assert!((fade.opacity - 0.5).abs() < 1e-4);
-    let end = frame_at_close(OPEN_FINAL_SCALE, 1.0, 167.0, OFFSET_FROM_CENTER);
-    assert_eq!(end, PickerFrame::CLOSE_END);
-    assert_eq!(end.scale, 0.15);
-    assert_eq!(end.opacity, 0.0);
 }
