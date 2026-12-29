@@ -163,11 +163,9 @@ impl Native {
             ns_string!("Hmm")
         });
         let pattern = formatter.dateFormat().to_string();
-        let hour = pattern.find(|c| matches!(c, 'h' | 'H' | 'k' | 'K'))?;
+        let hour = pattern.find(['h', 'H', 'k', 'K'])?;
         let minute = pattern.find('m')?;
-        let period = pattern
-            .find(|c| matches!(c, 'a' | 'b' | 'B'))
-            .unwrap_or(usize::MAX);
+        let period = pattern.find(['a', 'b', 'B']).unwrap_or(usize::MAX);
         let mut fields = [
             (hour, TimeField::Hour),
             (minute, TimeField::Minute),
