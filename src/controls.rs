@@ -40,6 +40,7 @@ mod switch;
 mod text_block;
 mod text_box;
 mod text_field;
+mod time_picker;
 mod toggle_input;
 mod toggle_switch;
 
@@ -100,6 +101,10 @@ pub use self::text_block::{
     fluent_text_block,
 };
 pub use self::text_box::{TextBoxSettings, fluent_text_box};
+pub use self::time_picker::{
+    ClockIdentifier, TimeOfDay, TimePickerSettings, fluent_time_picker,
+    fluent_time_picker_with_open,
+};
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;

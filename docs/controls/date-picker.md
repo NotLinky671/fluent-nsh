@@ -4,7 +4,7 @@
 
 `fluent_date_picker` 是 WinUI `DatePicker` 的三列日期字段：字段显示已提交日期或本地化的日/月/年占位文字；点击后打开居中覆盖字段的浮层，用三个循环选择器预览日期。点击 Accept 或按 Enter/Space/Alt+↑/Alt+↓ 提交预览并关闭；Dismiss、Escape 或点击浮层外丢弃预览。调用方持有日期，`change` 只是提案。
 
-源码在 [`src/controls/date_picker.rs`](../../src/controls/date_picker.rs)，字段、浮层、循环选择器和过渡数学在共享模块 [`src/controls/picker.rs`](../../src/controls/picker.rs)（共享部件可供其他选择器复用）。单测在 [`src/controls/date_picker/tests.rs`](../../src/controls/date_picker/tests.rs) 与 [`src/controls/picker/tests.rs`](../../src/controls/picker/tests.rs)，独立样张在 [`showcase/src/bin/date_picker.rs`](../../showcase/src/bin/date_picker.rs)，原生探针在 [`scripts/windows/smoke_date_picker.py`](../../scripts/windows/smoke_date_picker.py) 与[反例测试](../../scripts/windows/test_smoke_date_picker.py)。实测记录见 [Windows 验证记录](../validation-windows.md)。
+源码在 [`src/controls/date_picker.rs`](../../src/controls/date_picker.rs)，字段、浮层、循环选择器和过渡数学在共享模块 [`src/controls/picker.rs`](../../src/controls/picker.rs)（与 [TimePicker](time-picker.md) 共享）。单测在 [`src/controls/date_picker/tests.rs`](../../src/controls/date_picker/tests.rs) 与 [`src/controls/picker/tests.rs`](../../src/controls/picker/tests.rs)，独立样张在 [`showcase/src/bin/date_picker.rs`](../../showcase/src/bin/date_picker.rs)，原生探针在 [`scripts/windows/smoke_date_picker.py`](../../scripts/windows/smoke_date_picker.py) 与[反例测试](../../scripts/windows/test_smoke_date_picker.py)。实测记录见 [Windows 验证记录](../validation-windows.md)。
 
 ## 入口与参数
 
