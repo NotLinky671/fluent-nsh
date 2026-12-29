@@ -667,7 +667,7 @@ pub fn fluent_date_picker_with_open(
                     row = row.child(
                         view()
                             .flex_none()
-                            .w(px(2.0))
+                            .w(px(1.0))
                             .h_full()
                             .bg(divider_color)
                             .accessibility_elements_hidden(true),
@@ -871,7 +871,7 @@ pub fn fluent_date_picker_with_open(
                         row = row.child(
                             view()
                                 .flex_none()
-                                .w(px(2.0))
+                                .w(px(1.0))
                                 .h_full()
                                 .bg(if p.high_contrast {
                                     p.ink

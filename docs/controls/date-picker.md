@@ -60,7 +60,7 @@ fluent_date_picker_with_open(
 - 有选中日期时字段显示该日期；无选中日期时显示按语言本地化的占位文字（英文 `day` / `month` / `year`，中文 `日` / `月` / `年`）。浮层预览从已提交日期开始；无选中日期时从 `today` 开始。
 - 年份范围按目标历法的自然年扩展到 `min_year` 所在年的第一天和 `max_year` 所在年的最后一天；日期夹取到有效范围。`min_year > max_year` 时范围无效：选择器列表为空、字段仍显示提交值（夹到 1–9999 年），Accept 只关闭不回调。
 - 提交值在构造或响应式变化时若越界，`effect` 会把夹取后的值作为一次 `change` 回传。浮层内切换月份或年份时保留当前日号并夹到目标月长度；日/月选择器循环，年选择器不循环。
-- 隐藏部分字段时只保留可见列和它们之间的 2 DIP 分隔线；列顺序由 `Calendar::date_order()` 决定（例如 en-US 月/日/年，zh-CN 年/月/日；RTL 模式按 WinUI 反转显示顺序）。
+- 隐藏部分字段时只保留可见列和它们之间的 1 DIP 分隔线；列顺序由 `Calendar::date_order()` 决定（例如 en-US 月/日/年，zh-CN 年/月/日；RTL 模式按 WinUI 反转显示顺序）。
 - 字段的可访问值文本为 `Calendar::format(date, Some("day month.full year"))`，无选中日期时为空串。
 
 ## 样式与几何
@@ -70,7 +70,7 @@ fluent_date_picker_with_open(
 | 字段宽度 | 最小 296 DIP，最大 456 DIP；样张宽 300 DIP | WinUI `DatePicker` 模板 `MinWidth=296`、`MaxWidth=456`。 |
 | 字段高度 / 圆角 / 描边 | 32 DIP 高，圆角 4 DIP，四边 1 DIP 描边 | 模板 `MinHeight=32`、`ControlCornerRadius`、`ControlStrokeColorDefaultBrush`。 |
 | 标题 | 14 DIP / 20 DIP 行高，下边距 4 DIP；常规 `ink`，禁用 `disabled_text` | 模板 `HeaderContentPresenter` 与 `DatePickerTopHeaderMargin`。 |
-| 字段列 | 日 78*、月 132*、年 78*，列间 2 DIP 分隔线（`p.border`；浮层 `p.section_border`，高对比度 `ink`） | 模板三列星号宽度与 `DateTimePickerDivider`。 |
+| 字段列 | 日 78*、月 132*、年 78*，列间 1 DIP 分隔线（`p.border`；浮层 `p.section_border`，高对比度 `ink`） | 模板三列星号宽度；分隔线宽度按项目要求取 1 DIP，与 TimePicker 一致。 |
 | 字段文字 | 14 DIP / 20 DIP；日/年居中（上下内边距 3/6），月左对齐（左 10、上下 3/6） | 模板 `DayTextBlock` / `MonthTextBlock` / `YearTextBlock` 对齐与内边距。 |
 | 字段状态颜色 | 占位/普通文字 `muted`（占位）或 `ink`；禁用 `disabled_text`；高对比度 `ink` | 模板 `TextFillColorSecondary` / `TextFillColorPrimary` / `TextFillColorDisabled`。 |
 | 字段焦点环 | 外扩 4 DIP、粗 2 DIP、圆角 7 DIP、颜色 `focus`，只在 `focus-visible` 显示 | 复用共享字段交互样式；不改变字段尺寸。 |
