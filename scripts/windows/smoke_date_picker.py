@@ -684,6 +684,99 @@ def light_case(probe):
 
     interrupt_show(probe, scale, final_date)
     reopen_after_close(probe, scale, final_date)
+    check_month_wrap_animation(probe, scale, final_date)
+
+
+
+def selected_row_y(image, column_bounds, origin, scale):
+    """Mean y of the moving selected-row band inside a light selector column."""
+    x0, y0, w, h = column_bounds
+    x = round(x0 - origin[0] + 8 * scale)
+    top = max(0, round(y0 - origin[1]))
+    bottom = min(image.height, round(y0 - origin[1] + h))
+    ys = []
+    for y in range(top, bottom):
+        r, g, b = image.getpixel((x, y))[:3]
+        gray = 240 <= r <= 251 and r == g == b
+        over_highlight = r == 0 and 95 <= g <= 101 and 180 <= b <= 188
+        if gray or over_highlight:
+            ys.append(y)
+    return None if not ys else sum(ys) / len(ys)
+
+
+def collect_month_step(probe, hwnd, column, origin, scale, vk, expected):
+    """Press a month step key and sample the selected row's vertical motion."""
+    frames = []
+    started = time.perf_counter()
+    key(probe.hwnd, vk)
+    while True:
+        elapsed = (time.perf_counter() - started) * 1000.0
+        image = capture(hwnd, output_size=None)
+        frames.append((elapsed, selected_row_y(image, column['bounds'], origin, scale)))
+        if elapsed > 380.0:
+            break
+        time.sleep(0.005)
+    wait_selected(probe, expected)
+    settled = selected_row_y(capture(hwnd, output_size=None), column['bounds'], origin, scale)
+    assert settled is not None, f'month step {expected}: no selected row band'
+    positions = [(ms, y) for ms, y in frames if y is not None]
+    assert positions, f'month step {expected}: no frames with a selected row'
+    row_px = 40.0 * scale
+    deviations = [(ms, abs(y - settled)) for ms, y in positions]
+    peak = max(dev for _, dev in deviations)
+    assert peak >= row_px * 0.45, (
+        f'month step {expected}: selected row jumped instead of animating '
+        f'(peak {peak:.1f}px, row {row_px:.1f}px)'
+    )
+    moving = [ms for ms, dev in deviations if dev >= row_px * 0.08]
+    assert len(moving) >= 4, f'month step {expected}: too few moving frames ({len(moving)})'
+    span = moving[-1] - moving[0]
+    assert 80.0 <= span <= 450.0, (
+        f'month step {expected}: motion span {span:.1f} ms'
+    )
+    return {
+        'expected': expected,
+        'settled_y': round(settled, 1),
+        'peak_px': round(peak, 1),
+        'moving_frames': len(moving),
+        'span_ms': round(span, 1),
+        'frames': [(round(ms, 1), None if y is None else round(y, 1)) for ms, y in frames],
+    }
+
+
+def check_month_wrap_animation(probe, scale, selected):
+    """Dec -> Jan and Jan -> Dec wrap steps must animate like Jan -> Feb."""
+    press_trigger(probe)
+    wait_open_settled(probe)
+    wait_focus(probe, 'Month')
+    # Reach December with keyboard steps so the check works on any run date.
+    current = selected
+    while current.month != 12:
+        next_month = current.month + 1
+        last = pycalendar.monthrange(current.year, next_month)[1]
+        current = date(current.year, next_month, min(current.day, last))
+        key_popup(probe, 0x28)
+        wait_selected(probe, [month_name(current.month), str(current.day), str(current.year)])
+    hwnd = popup(probe)
+    origin = helpers.client_origin(hwnd)
+    column = next(
+        node for node in tree(probe)
+        if node['role'] == 'ControlType.List' and node['name'] == 'Month'
+    )
+    day, year = str(current.day), str(current.year)
+    feb_day = str(min(current.day, pycalendar.monthrange(current.year, 2)[1]))
+    traces = [
+        collect_month_step(probe, hwnd, column, origin, scale, 0x28, ['January', day, year]),
+        collect_month_step(probe, hwnd, column, origin, scale, 0x26, ['December', day, year]),
+        collect_month_step(probe, hwnd, column, origin, scale, 0x28, ['January', day, year]),
+        collect_month_step(probe, hwnd, column, origin, scale, 0x28, ['February', feb_day, year]),
+    ]
+    (probe.out / 'wrap-animation.json').write_text(
+        json.dumps(traces, indent=2) + '\n', encoding='utf-8'
+    )
+    key_popup(probe, 0x1B)
+    wait_expanded(probe, 'Collapsed', popup_expected=False)
+    wait_state(probe, selected.isoformat(), 2)
 
 
 def interrupt_show(probe, scale, selected):

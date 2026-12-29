@@ -834,33 +834,56 @@ pub(super) fn looping_selector(
             }
         }
         let mut v = visual.get_untracked() + delta;
-        let mut recentered = false;
         if looping {
-            if v < len as i32 {
-                v += len as i32;
-                recentered = true;
-            } else if v >= 2 * len as i32 {
-                v -= len as i32;
-                recentered = true;
+            let total = copies * len as i32;
+            if v < 0 || v >= total {
+                // Rare: several steps landed before the previous animation
+                // finished. Settle in one commit on a rendered copy so the
+                // next step keeps the same visual position.
+                let settled = center_copy * len as i32 + v.rem_euclid(len as i32);
+                visual.set(settled);
+                offset.stop();
+                offset.set(HIGHLIGHT_TOP - settled as f32 * ITEM_HEIGHT);
+                stepping.set(false);
+                step_generation.set(step_generation.get_untracked().wrapping_add(1));
+                last_len.set(len);
+                last_selected.set(sel);
+                return;
             }
         } else {
             v = v.clamp(0, len as i32 - 1);
         }
-        visual.set(v);
         let target = HIGHLIGHT_TOP - v as f32 * ITEM_HEIGHT;
         offset.stop();
         let generation = step_generation.get_untracked().wrapping_add(1);
         step_generation.set(generation);
-        if recentered || delta.abs() > 6 || untracked(|| theme.reduced_motion()) {
-            offset.set(target);
+        if delta.abs() > 6 || untracked(|| theme.reduced_motion()) {
+            let settled = if looping {
+                center_copy * len as i32 + v.rem_euclid(len as i32)
+            } else {
+                v
+            };
+            visual.set(settled);
+            offset.set(HIGHLIGHT_TOP - settled as f32 * ITEM_HEIGHT);
             stepping.set(false);
         } else {
+            // Wrap steps animate into the adjacent copy; recentering to the
+            // identical centre copy happens after the motion so the wrap does
+            // not skip its 250 ms scroll.
+            visual.set(v);
             // Suppress row hover while the column scrolls under a stationary
             // pointer so no transient hover highlight flashes during a step.
             stepping.set(true);
             let end = offset.timing(target, SELECT_MS, SELECT_EASE);
             spawn(async move {
                 if end.await && step_generation.get_untracked() == generation {
+                    if looping {
+                        let settled = center_copy * len as i32 + v.rem_euclid(len as i32);
+                        if settled != v {
+                            visual.set(settled);
+                            offset.set(HIGHLIGHT_TOP - settled as f32 * ITEM_HEIGHT);
+                        }
+                    }
                     stepping.set(false);
                 }
             });

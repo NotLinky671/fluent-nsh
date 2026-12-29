@@ -3,6 +3,7 @@ use crate::controls::picker::{
     OFFSET_FROM_CENTER, OPEN_FINAL_SCALE, OPEN_INITIAL_SCALE, OPEN_MS, frame_at_open,
 };
 use crate::globalization::Calendar as Locale;
+use nsh_core::animation::{AnimationOp, Driver};
 use nsh_core::{
     AccessibilityState, ApproxTextEngine, Color, Core, EventKind, EventPayload, KeyEvent,
     MountItem, PayloadValue, Points, ROOT_ID, Size,
@@ -28,6 +29,8 @@ struct Tree {
     value: HashMap<u32, Option<String>>,
     texts: HashMap<u32, String>,
     backgrounds: HashMap<u32, Color>,
+    timings: Vec<(f32, f32)>,
+    sets: Vec<f32>,
 }
 impl Tree {
     fn apply(&mut self, items: &[MountItem]) {
@@ -55,6 +58,16 @@ impl Tree {
                 }
                 MountItem::ViewStyle { id, style } => {
                     self.backgrounds.insert(*id, style.background_color);
+                }
+                MountItem::Animation(AnimationOp::Start {
+                    driver:
+                        Driver::Timing {
+                            to, duration_ms, ..
+                        },
+                    ..
+                }) => self.timings.push((*to, *duration_ms)),
+                MountItem::Animation(AnimationOp::Set { value, .. }) => {
+                    self.sets.push(*value);
                 }
                 MountItem::Delete { id } => {
                     self.labels.remove(id);
@@ -627,4 +640,52 @@ fn picker_flyout_open_transition_matches_winui() {
         frame_at_open(OPEN_INITIAL_SCALE, 250.0, OFFSET_FROM_CENTER),
         PickerFrame::OPEN_END
     );
+}
+
+#[test]
+fn month_wrap_steps_animate_in_both_directions() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Interactive>(|| ()));
+    commit(&mut core, &mut tree);
+    let trigger = tree.trigger().unwrap();
+    assert!(core.component_event(trigger, EventKind::Press, &EventPayload::None));
+    commit(&mut core, &mut tree);
+    let month = tree.by_label("Month").expect("month column");
+    let mouse = |x: f32, y: f32| {
+        EventPayload::Mouse(MouseEvent::new(
+            point(px(x), px(y)),
+            point(px(x), px(y)),
+            Modifiers::default(),
+            None,
+        ))
+    };
+    assert!(core.component_event(month, EventKind::MouseEnter, &mouse(20.0, 100.0)));
+    commit(&mut core, &mut tree);
+    let next = tree.by_label("Next").expect("Next button");
+    let previous = tree.by_label("Previous").expect("Previous button");
+
+    // Preview starts at December 2026 (visual index 23). Next wraps to
+    // January in the third copy and must animate rather than jump.
+    let step = |core: &mut Core<ApproxTextEngine>, tree: &mut Tree, button: u32| {
+        tree.timings.clear();
+        tree.sets.clear();
+        assert!(core.component_event(button, EventKind::Press, &EventPayload::None));
+        commit(core, tree);
+    };
+    step(&mut core, &mut tree, next);
+    assert!(tree.selected_names().iter().any(|name| name == "January"));
+    assert_eq!(tree.timings, vec![(-802.5, 250.0)]);
+
+    // January -> December wraps backwards through the first copy and animates.
+    step(&mut core, &mut tree, previous);
+    assert!(tree.selected_names().iter().any(|name| name == "December"));
+    assert_eq!(tree.timings, vec![(-762.5, 250.0)]);
+
+    // December -> January -> February: the ordinary step still animates.
+    step(&mut core, &mut tree, next);
+    assert_eq!(tree.timings, vec![(-802.5, 250.0)]);
+    step(&mut core, &mut tree, next);
+    assert!(tree.selected_names().iter().any(|name| name == "February"));
+    assert_eq!(tree.timings, vec![(-842.5, 250.0)]);
 }
