@@ -1080,7 +1080,12 @@ pub(super) fn looping_selector(
                                         }
                                     })
                                     .style_with(move |s| {
-                                        if visual.get() == vi {
+                                        // The selected row's grey fill is only
+                                        // shown once the column rests on the
+                                        // highlight; while scrolling it would
+                                        // travel through the list as a stray
+                                        // hover-like block.
+                                        if visual.get() == vi && !stepping.get() {
                                             if p.high_contrast {
                                                 s.bg(p.action)
                                             } else {

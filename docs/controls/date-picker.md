@@ -100,7 +100,7 @@ fluent_date_picker_with_open(
 - 字段是 NSH 原生按钮：Tab 可聚焦；点击、`Enter`、`Space`、`Alt+↑`/`Alt+↓` 打开/关闭；禁用时不可聚焦/不可打开。UIA 暴露 Button 角色、名称（取 `Header`）、`has_popup`、`Expanded/Collapsed` 与禁用状态，以及 `AccessibilityValue` 文本。
 - 打开后焦点移到第一个可见列；列是 UIA `List`，每项是 `ListItem`，选中项带 `selected` 状态。关闭后焦点返回字段。
 - 列内键盘：`↑`/`↓` 步进 1 项，`PageUp`/`PageDown` 步进 4 项，`Home`/`End` 跳到首/末项，`←`/`→` 在可见列间移动焦点（RTL 时按视觉顺序反转），`Enter`/`Space`/`Alt+↑`/`Alt+↓` 接受并关闭。日/月列循环，年列不循环；修改立即更新预览但不提交。
-- 鼠标滚轮在列上步进 1 项；上下拖动在松手时按 `round(dy / 40)` 步进；点击列中其他项直接选中；指针移入列时显示上下箭头按钮，指针移出所在列时按钮才消失（指针在按钮或列顶部/底部导航区时保持显示，不露出按钮后的列内容）。选择器选中项切换使用 180 ms `cubic-bezier(0,0,0,1)` 的纵向滚动，包括首尾循环回绕（例如 12 月→1 月、1 月→12 月）也向相邻副本滚入后无跳变地归位；滚动期间与指针位于上下导航区时抑制行悬停/选中临时样式，按上下按钮切换过程中不出现闪现的悬停背景。
+- 鼠标滚轮在列上步进 1 项；上下拖动在松手时按 `round(dy / 40)` 步进；点击列中其他项直接选中；指针移入列时显示上下箭头按钮，指针移出所在列时按钮才消失（指针在按钮或列顶部/底部导航区时保持显示，不露出按钮后的列内容）。选择器选中项切换使用 180 ms `cubic-bezier(0,0,0,1)` 的纵向滚动，包括首尾循环回绕（例如 12 月→1 月、1 月→12 月）也向相邻副本滚入后无跳变地归位；滚动期间与指针位于上下导航区时抑制行悬停样式，选中行的灰色背景也只在列停稳于高亮行后显示；按上下按钮切换过程中不会出现随列移动或闪现的悬停/选中背景。
 - 浮层打开时 `pointer_events` 为 Auto；关闭无淡出期，下一次提交即卸载；装饰节点与不可见文本标记为无障碍隐藏。
 
 ## 动效
@@ -115,7 +115,7 @@ WinUI `DatePicker` 的浮层使用 `PickerFlyoutThemeTransition`（不是 Calend
 | 字段激活，打开 → 关闭（Dismiss / Escape / 外部点击 / Accept） | 不播放裁剪或透明度动画：浮层保持完整高度与不透明内容，在关闭提交后的下一次渲染卸载 | 0 ms（无过渡）；减少动效相同 | 取消任何进行中的打开动画并落到 `OPEN_END`；通过 `after_render` 先回焦字段，再在下一次提交卸载 | 官方 `SplitClose` 为 167 ms 裁剪收缩到 15%、透明度保持 84 ms 后线性淡出 83 ms，本库按用户要求删除关闭动画。探针 `light` 实测最后可见帧为完整 597 px 且不透明，最后一次可见后约 12–18 ms 卸载；`outside-hide`、`near-bottom` 同样通过。 |
 | 打开途中再次点击字段（打开 → 关闭） | 取消打开裁剪，浮层保持当前可见状态，随后直接卸载 | 无关闭过渡 | 旧打开任务被代号取消；关闭后保持关闭，不重新挂载 | 探针 `interrupt_show` 在打开首帧后立即 Escape：弹窗直接卸载，0.45 s 内无重挂载，日期与回调次数不变。 |
 | 关闭提交后立即再次激活（关闭 → 打开） | 下一次打开从 50% 裁剪带重新展开 | 打开 250 ms，同曲线 | 关闭提交后同一轮内再次打开时，`after_render` 以 `is_open` 守卫保留挂载并重新建立预览；减少动效时直接到终态 | 探针 `reopen_after_close` 在 Dismiss 后立即点击字段：弹窗保持打开、`Expanded`，0.45 s 内不卸载，日期未变。 |
-| 列选中项变化（键盘/滚轮/拖动/点击/上下箭头） | 列内容纵向平移，选中项移到高亮行；循环列首尾回绕先滚入相邻副本，动画结束后在同一提交中把 `visual` 与 `offset` 归位到中心副本的等价位置；滚动期间抑制行悬停/选中临时背景 | 180 ms，`cubic-bezier(0,0,0,1)`；`Home`/`End` 与数据长度变化直接跳转；循环列大幅跳转（`|delta| > 6`）或快速连续步进超出三副本范围时直接落到中心副本 | 新步进从实时位置继续；减少动效时直接落到终态 | 官方 `LoopingSelector` 通过 `ScrollViewer.ChangeView` 使用 DManip 默认动画，实测单步 40 DIP 约 174–186 ms（距离相关、无公开固定常量）；本库取 180 ms 近似单步速度。共享 `looping_selector` 用三份副本实现循环回绕，`stepping` 信号在滚动完成前抑制行悬停样式。 |
+| 列选中项变化（键盘/滚轮/拖动/点击/上下箭头） | 列内容纵向平移，选中项移到高亮行；循环列首尾回绕先滚入相邻副本，动画结束后在同一提交中把 `visual` 与 `offset` 归位到中心副本的等价位置；滚动期间抑制行悬停样式，选中行灰色背景待停稳后才显示 | 180 ms，`cubic-bezier(0,0,0,1)`；`Home`/`End` 与数据长度变化直接跳转；循环列大幅跳转（`|delta| > 6`）或快速连续步进超出三副本范围时直接落到中心副本 | 新步进从实时位置继续；减少动效时直接落到终态 | 官方 `LoopingSelector` 通过 `ScrollViewer.ChangeView` 使用 DManip 默认动画，实测单步 40 DIP 约 174–186 ms（距离相关、无公开固定常量）；本库取 180 ms 近似单步速度。共享 `looping_selector` 用三份副本实现循环回绕，`stepping` 信号在滚动完成前抑制行悬停样式。 |
 | 上下箭头按下 | 按钮内容缩放 1 → 0.875；按钮底色始终为不透明 `surface`，悬停/按下叠加 `subtle_fill_hover` / `subtle_fill_pressed` | 即时按下状态；模板 `Pressed` 视觉状态 | 松开或移出恢复 1；高对比度悬停叠加 `action_text`、前景 `action` | `LoopingSelectorUpButton` / `DownButton` 模板；图标为本地 `caret_up` / `caret_down`（12 px Filled，16 DIP，同 CalendarView）。 |
 | 字段/按钮状态变化 | 背景、描边、文字颜色 | 0 ms，离散切换 | 无动画；减少动效时相同 | 模板 `DiscreteObjectKeyFrame`；探针核对状态结果，不误记为过渡。 |
 
@@ -123,15 +123,15 @@ WinUI `DatePicker` 的浮层使用 `PickerFlyoutThemeTransition`（不是 Calend
 
 - `PickerMotion` 持有裁剪比例、偏移和代号。打开动画在 `overlay.on_position` 中取得实际放置后的 `OverlayPosition.bounds`，结合字段的 `watch_measure` 页面坐标计算真实 `OffsetFromCenter = fieldCenter − flyoutCenter`，再启动动画：普通位置为 −20.5 DIP，近底部被夹取回工作区时为正值（实测 +163 DIP），因此近底部打开从底边裁剪带向上展开，与官方按实际偏移计算一致。`PickerFrame::clip()` 只改内层内容层的 `clip_path`，外层窗口边界与阴影不动。
 - 浮层挂载由 `mounted` 信号控制：关闭分支取消运动、把帧落到 `OPEN_END`，并在 `after_render` 中回焦字段后于下一次提交卸载；没有 `closing` 状态，也不在关闭期间切换 `pointer_events`。Dismiss/Escape/外部点击保留最后预览直到卸载，下一次打开时再从已提交日期建立预览。
-- 上下导航按钮底色始终为不透明 `p.surface`，悬停/按下只叠加半透明 `subtle_fill_hover` / `subtle_fill_pressed`，不会透出后面的列内容；按钮只在指针位于列内（含顶部/底部 34 DIP 导航区）时挂载，移出列即卸载。选择器步进动画期间 `stepping` 为真、指针在导航区时 `nav_over` 为真，二者都会移除行悬停/选中临时类，避免按上下按钮切换时出现悬停样式。
+- 上下导航按钮底色始终为不透明 `p.surface`，悬停/按下只叠加半透明 `subtle_fill_hover` / `subtle_fill_pressed`，不会透出后面的列内容；按钮只在指针位于列内（含顶部/底部 34 DIP 导航区）时挂载，移出列即卸载。选择器步进动画期间 `stepping` 为真、指针在导航区时 `nav_over` 为真，二者都会移除行悬停类；行的选中灰色背景同样以 `visual == vi && !stepping` 为条件，只在列停稳于高亮行后出现，避免灰色块随滚动列穿过列表。
 - 循环选择器使用三份副本，回绕步进不再预先改到中心副本后直接 `offset.set`，而是先按 `visual` 当前副本向相邻副本启动 180 ms 滚动；滚动结束且代号仍匹配后，把 `visual` 与 `offset` 一次性归位到中心副本中同一逻辑项的等价位置，视觉上无跳变。动画中途的新步进会停掉旧滚动并更新代号，旧任务的归位被忽略；若快速连续步进超出三副本范围，则立即落到中心副本并结束本次步进。
 - 减少动效：打开直接 `OPEN_END`（不裁剪、透明度 1），关闭直接卸载并回焦；打开途中切换到减少动效会立即停止动画并落到终态。探针 `reduced-motion` 实测打开首可见即完整 597 px 高、无中间裁剪高度；关闭无淡出帧、无裁剪高度变化。
 - 探针使用 `PostMessageW` 发送点击/键盘、`PrintWindow` 抓帧、UIA 仅在交互之间读取状态，不移动真实鼠标、不激活窗口。时间以点击前的 `perf_counter` 为起点，受窗口创建、采样线程和 150% DPI 取整影响：
   - 打开首可见延迟约 82–90 ms（含窗口创建与首帧调度），裁剪高度从约 50% 增长到 100%，`check_show` 要求高度单调不减、至少 3 个不同高度、首帧 ≤65%、末帧等于全高、顶边不降/底边不升、全程不透明、变化时长 90–450 ms。
   - 关闭 `check_hide` 要求至少有一帧完整高度且不透明，不得出现裁剪高度变化或透明度淡出，最后可见帧后 ≤150 ms 卸载；`reopen_after_close` 验证关闭提交后立即重开保持挂载、`Expanded` 且 0.45 s 内不卸载。
-  - `wrap-animation` 以合成按键在月列依次走 12 月→1 月（回绕）、1 月→12 月（反向回绕）、12 月→1 月、1 月→2 月（普通步进），用选中行带质心测量每次位移与时长；实测 150% DPI 下四次峰值均为 60 px（40 DIP），移动帧 7–9 帧，变化跨度约 91–104 ms，首帧偏差约 11 ms，选中项最终分别稳定在 `January`/`December`/`January`/`February`，轨迹写入 `target/date_picker-smoke/light/wrap-animation.json`。
+  - `wrap-animation` 以合成按键在月列依次走 12 月→1 月（回绕）、1 月→12 月（反向回绕）、12 月→1 月、1 月→2 月（普通步进），对高亮带外的列文字暗度剖面做纵向互相关测量位移，并逐帧断言高亮带外没有灰色行背景像素；实测 150% DPI 下四次峰值均为 60 px（40 DIP），移动帧 9–11 帧，变化跨度约 115–126 ms，高亮带外灰色像素始终为 0，选中项最终分别稳定在 `January`/`December`/`January`/`February`，轨迹写入 `target/date_picker-smoke/light/wrap-animation.json`。
   - 近底部 `near-bottom` 额外验证浮层底边夹在工作区底部上方 4 DIP、水平仍居中，且首可见裁剪带顶边 ≥150 DIP、底边贴浮层底边，证明裁剪中心随实际字段位置移动。
-- 悬停与按上下按钮期间不出现临时悬停样式由 Rust 无窗口单测覆盖（向 Core 派发 `MouseEnter`/`MouseMove`/`MouseLeave` 并检查树与样式）；受 NSH `TrackMouseEvent` 在合成 `PostMessageW` 鼠标移动下立即收到 `WM_MOUSELEAVE` 的限制，非交互探针无法在真实光标不移动时稳定抓取悬停截图。
+- 悬停与按上下按钮期间不出现临时悬停样式由 Rust 无窗口单测覆盖（向 Core 派发 `MouseEnter`/`MouseMove`/`MouseLeave` 并检查树与样式）；步进滚动期间选中行背景保持透明（月列 `January` 行 alpha 为 0）由 `month_wrap_steps_animate_in_both_directions` 断言，非交互探针逐帧断言高亮带外无灰色像素；受 NSH `TrackMouseEvent` 在合成 `PostMessageW` 鼠标移动下立即收到 `WM_MOUSELEAVE` 的限制，非交互探针无法在真实光标不移动时稳定抓取悬停截图。
 
 ## 已知限制与偏差
 
@@ -153,7 +153,7 @@ cargo run --locked -p fluent-nsh-showcase --bin date_picker
 
 ## 验证
 
-- Rust 无窗口单测 `cargo test --locked --lib date_picker` 与 `picker` 覆盖：默认值与 ±100 年范围、空字段占位与标题、打开预览/Accept 提交/Dismiss 与 Escape 丢弃、月/年变化夹取日号、键盘步进与列焦点移动、隐藏字段重排、中文列顺序与占位、禁用不打开、越界回传夹取、无效年份范围、PickerFlyoutThemeTransition 打开裁剪/曲线/夹取偏移与共享运动、导航图标与 CalendarView 同源 SVG、列悬停挂载不透明上下按钮并在移出后卸载、步进与导航区期间抑制行悬停样式。
+- Rust 无窗口单测 `cargo test --locked --lib date_picker` 与 `picker` 覆盖：默认值与 ±100 年范围、空字段占位与标题、打开预览/Accept 提交/Dismiss 与 Escape 丢弃、月/年变化夹取日号、键盘步进与列焦点移动、隐藏字段重排、中文列顺序与占位、禁用不打开、越界回传夹取、无效年份范围、PickerFlyoutThemeTransition 打开裁剪/曲线/夹取偏移与共享运动、导航图标与 CalendarView 同源 SVG、列悬停挂载不透明上下按钮并在移出后卸载、步进与导航区期间抑制行悬停样式、滚动期间选中行背景保持透明且停稳后恢复。
 - Windows 原生探针（不占用鼠标和窗口，全部 `PostMessageW` + UIA + `PrintWindow`）：
 
 ```sh
@@ -164,6 +164,6 @@ python scripts/windows/smoke_date_picker.py \
 
 六个用例：`light`（打开轨迹、即时关闭、关闭提交后立即重开、几何、交互、Accept/Dismiss/Escape/外部点击、键盘循环与列移动、打开中断）、`dark`、`high-contrast-preview`、`reduced-motion`、`disabled`、`near-bottom`。轨迹与截图保存在 `target/date_picker-smoke/<case>/`（本地产物，不入库）。
 
-- 定向反例 `python -m unittest discover -s scripts/windows -p 'test_smoke_date_picker.py'` 验证打开裁剪高度倒退、顶边下移、底边上移、打开淡入、缺少中间高度、起始过高、未到全高、时长过快/过慢，以及关闭裁剪收缩、关闭淡出、关闭后未卸载、关闭后滞留过久、关闭前没有完整可见帧都会使断言失败。
+- 定向反例 `python -m unittest discover -s scripts/windows -p 'test_smoke_date_picker.py'` 验证打开裁剪高度倒退、顶边下移、底边上移、打开淡入、缺少中间高度、起始过高、未到全高、时长过快/过慢，关闭裁剪收缩、关闭淡出、关闭后未卸载、关闭后滞留过久、关闭前没有完整可见帧，以及步进滚动时出现移动灰色行、步进瞬跳无动画都会使断言失败。
 
 实际环境、命令结果、动画时间与未验证项见 [Windows 验证记录](../validation-windows.md)。

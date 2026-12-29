@@ -16,6 +16,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import json
 import time
+import numpy as np
 from smoke_windows import capture, click, eventually, helpers, key, u
 from specimen_cli import run
 
@@ -704,25 +705,113 @@ def selected_row_y(image, column_bounds, origin, scale):
     return None if not ys else sum(ys) / len(ys)
 
 
+def column_darkness(image, column_bounds, origin, scale):
+    """Mean ink darkness per row inside the column, plus its image top."""
+    arr = np.asarray(image.convert('RGB'), dtype=np.int16)
+    x0, y0, w, h = column_bounds
+    left = max(0, round(x0 - origin[0] + 8 * scale))
+    right = min(arr.shape[1], round(x0 - origin[0] + w - 8 * scale))
+    top = max(0, round(y0 - origin[1]))
+    bottom = min(arr.shape[0], round(y0 - origin[1] + h))
+    crop = arr[top:bottom, left:right, :]
+    profile = 255.0 - crop.mean(axis=2).mean(axis=1)
+    return top, profile
+
+
+def profile_shift(frame_profile, settled_profile, band_mask, max_shift):
+    """Vertical pixel shift that best aligns a frame's text with the settled frame."""
+    n = len(settled_profile)
+    best_s = 0
+    best_score = None
+    for shift in range(-max_shift, max_shift + 1):
+        if shift >= 0:
+            a = frame_profile[shift:]
+            b = settled_profile[:n - shift]
+            mask_a = band_mask[shift:]
+            mask_b = band_mask[:n - shift]
+        else:
+            a = frame_profile[:n + shift]
+            b = settled_profile[-shift:]
+            mask_a = band_mask[:n + shift]
+            mask_b = band_mask[-shift:]
+        valid = ~(mask_a | mask_b)
+        if valid.sum() < 10:
+            continue
+        diff = a[valid] - b[valid]
+        score = float((diff * diff).mean())
+        if best_score is None or score < best_score:
+            best_score, best_s = score, shift
+    return best_s
+
+
+def stray_gray_pixels(image, column_bounds, origin, scale, band_mask, top):
+    """Count grey hover-like row pixels outside the fixed highlight band."""
+    arr = np.asarray(image.convert('RGB'), dtype=np.int16)
+    x0, y0, w, h = column_bounds
+    x = round(x0 - origin[0] + 8 * scale)
+    start = max(0, round(y0 - origin[1]))
+    end = min(arr.shape[0], round(y0 - origin[1] + h))
+    col = arr[start:end, x, :]
+    gray = (
+        (col[:, 0] == col[:, 1])
+        & (col[:, 1] == col[:, 2])
+        & (col[:, 0] >= 240)
+        & (col[:, 0] <= 251)
+    )
+    offset = start - top
+    mask = band_mask[offset:offset + len(col)]
+    return int((gray & ~mask).sum())
+
+
 def collect_month_step(probe, hwnd, column, origin, scale, vk, expected):
-    """Press a month step key and sample the selected row's vertical motion."""
+    """Press a month step key and sample the scrolling text's vertical motion."""
     frames = []
     started = time.perf_counter()
     key(probe.hwnd, vk)
     while True:
         elapsed = (time.perf_counter() - started) * 1000.0
-        image = capture(hwnd, output_size=None)
-        frames.append((elapsed, selected_row_y(image, column['bounds'], origin, scale)))
+        frames.append((elapsed, capture(hwnd, output_size=None)))
         if elapsed > 380.0:
             break
         time.sleep(0.005)
     wait_selected(probe, expected)
-    settled = selected_row_y(capture(hwnd, output_size=None), column['bounds'], origin, scale)
+    settled_image = capture(hwnd, output_size=None)
+    settled = selected_row_y(settled_image, column['bounds'], origin, scale)
     assert settled is not None, f'month step {expected}: no selected row band'
-    positions = [(ms, y) for ms, y in frames if y is not None]
-    assert positions, f'month step {expected}: no frames with a selected row'
+    top, settled_profile = column_darkness(settled_image, column['bounds'], origin, scale)
+    ys = top + np.arange(len(settled_profile))
+    band_mask = np.abs(ys - settled) <= 20.0 * scale + 4.0
     row_px = 40.0 * scale
-    deviations = [(ms, abs(y - settled)) for ms, y in positions]
+    max_shift = round(row_px * 1.4)
+    deviations = []
+    trace_frames = []
+    stray_max = 0
+    for elapsed, image in frames:
+        _, profile = column_darkness(image, column['bounds'], origin, scale)
+        shift = profile_shift(profile, settled_profile, band_mask, max_shift)
+        deviations.append((elapsed, abs(shift)))
+        trace_frames.append((elapsed, shift))
+        stray_max = max(
+            stray_max,
+            stray_gray_pixels(image, column['bounds'], origin, scale, band_mask, top),
+        )
+    trace = {
+        'expected': expected,
+        'settled_y': round(settled, 1),
+        'stray_gray_px': stray_max,
+        'frames': [(round(ms, 1), shift) for ms, shift in trace_frames],
+    }
+    return check_month_step_trace(trace, row_px)
+
+
+def check_month_step_trace(trace, row_px):
+    """Assert a month step animated smoothly without a travelling grey band."""
+    expected = trace['expected']
+    assert trace['stray_gray_px'] == 0, (
+        f'month step {expected}: grey row fill visible during scroll '
+        f"({trace['stray_gray_px']} px outside highlight)"
+    )
+    deviations = [(ms, abs(shift)) for ms, shift in trace['frames']]
     peak = max(dev for _, dev in deviations)
     assert peak >= row_px * 0.45, (
         f'month step {expected}: selected row jumped instead of animating '
@@ -735,12 +824,10 @@ def collect_month_step(probe, hwnd, column, origin, scale, vk, expected):
         f'month step {expected}: motion span {span:.1f} ms'
     )
     return {
-        'expected': expected,
-        'settled_y': round(settled, 1),
+        **trace,
         'peak_px': round(peak, 1),
         'moving_frames': len(moving),
         'span_ms': round(span, 1),
-        'frames': [(round(ms, 1), None if y is None else round(y, 1)) for ms, y in frames],
     }
 
 

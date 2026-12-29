@@ -163,5 +163,37 @@ class MotionAssertionTests(unittest.TestCase):
             self.check_hide([hidden(0)], FULL_SAMPLE, FULL_HEIGHT, label='empty')
 
 
+@unittest.skipUnless(sys.platform == 'win32', 'Windows probe module')
+class WrapAssertionTests(unittest.TestCase):
+    def setUp(self):
+        from smoke_date_picker import check_month_step_trace
+        self.check_month_step_trace = check_month_step_trace
+
+    def trace(self):
+        return {
+            'expected': ['January', '31', '2026'],
+            'settled_y': 323.5,
+            'stray_gray_px': 0,
+            'frames': [(0.0, 60), (20.0, 42), (40.0, 28), (60.0, 16), (80.0, 8), (100.0, 2), (140.0, 0)],
+        }
+
+    def test_valid_wrap_trace_passes(self):
+        checked = self.check_month_step_trace(self.trace(), 60.0)
+        self.assertEqual(checked['peak_px'], 60)
+        self.assertEqual(checked['moving_frames'], 5)
+
+    def test_travelling_grey_row_fails(self):
+        trace = self.trace()
+        trace['stray_gray_px'] = 34
+        with self.assertRaisesRegex(AssertionError, 'grey row fill visible during scroll'):
+            self.check_month_step_trace(trace, 60.0)
+
+    def test_jump_without_motion_fails(self):
+        trace = self.trace()
+        trace['frames'] = [(0.0, 0), (20.0, 0), (40.0, 0)]
+        with self.assertRaisesRegex(AssertionError, 'jumped instead of animating'):
+            self.check_month_step_trace(trace, 60.0)
+
+
 if __name__ == '__main__':
     unittest.main()

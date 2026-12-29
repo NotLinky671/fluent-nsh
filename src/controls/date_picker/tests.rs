@@ -676,6 +676,19 @@ fn month_wrap_steps_animate_in_both_directions() {
     step(&mut core, &mut tree, next);
     assert!(tree.selected_names().iter().any(|name| name == "January"));
     assert_eq!(tree.timings, vec![(-802.5, 180.0)]);
+    // While the column scrolls, the selected row must not carry the grey
+    // hover-like fill outside the fixed highlight.
+    let selected_rows: Vec<u32> = tree
+        .state
+        .iter()
+        .filter(|(_, state)| state.selected)
+        .filter_map(|(id, _)| (tree.labels.get(id)?.as_deref() == Some("January")).then_some(*id))
+        .collect();
+    assert_eq!(selected_rows.len(), 1);
+    for id in selected_rows {
+        let alpha = tree.background(id).map_or(0.0, |c| c.to_f64().3);
+        assert_eq!(alpha, 0.0, "selected row fill is visible during scroll");
+    }
 
     // January -> December wraps backwards through the first copy and animates.
     step(&mut core, &mut tree, previous);
