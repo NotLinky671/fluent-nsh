@@ -284,6 +284,100 @@ fn open_specimen() -> (Core<ApproxTextEngine>, Tree) {
     (core, tree)
 }
 
+#[component]
+fn SettingsSpecimen() -> impl IntoElement {
+    let no_default = signal(false);
+    let close_only = signal(false);
+    let close_default = signal(false);
+    let empty = signal(false);
+    let confirmed = signal(0);
+    let returned = signal(0);
+    let trigger = element_ref();
+    view()
+        .size_full()
+        .child(
+            fluent_button("Open none", ButtonAppearance::Accent, false, move || {
+                no_default.set(true)
+            })
+            .element_ref(&trigger),
+        )
+        .child(fluent_button(
+            "Open close",
+            ButtonAppearance::Default,
+            false,
+            move || close_only.set(true),
+        ))
+        .child(fluent_button(
+            "Open close default",
+            ButtonAppearance::Default,
+            false,
+            move || close_default.set(true),
+        ))
+        .child(fluent_button(
+            "Open empty",
+            ButtonAppearance::Default,
+            false,
+            move || empty.set(true),
+        ))
+        .child(text(move || format!("confirmed={}", confirmed.get())))
+        .child(text(move || format!("returned={}", returned.get())))
+        .child(fluent_dialog_with_settings(
+            no_default,
+            "No default",
+            "Neither button is the default action.",
+            DialogSettings::new()
+                .primary("Save")
+                .close("Cancel")
+                .default_button(ContentDialogButton::None),
+            trigger,
+            move || confirmed.update(|n| *n += 1),
+            move || returned.update(|n| *n += 1),
+        ))
+        .child(fluent_dialog_with_settings(
+            close_only,
+            "Close only",
+            "Only a close button; the hidden primary default falls back to none.",
+            DialogSettings::new().close("Dismiss"),
+            trigger,
+            move || confirmed.update(|n| *n += 1),
+            move || returned.update(|n| *n += 1),
+        ))
+        .child(fluent_dialog_with_settings(
+            close_default,
+            "Close default",
+            "The close button is the default action.",
+            DialogSettings::new()
+                .primary("Save")
+                .close("Close")
+                .default_button(ContentDialogButton::Close),
+            trigger,
+            move || confirmed.update(|n| *n += 1),
+            move || returned.update(|n| *n += 1),
+        ))
+        .child(fluent_dialog_with_settings(
+            empty,
+            "Empty",
+            "No command buttons.",
+            DialogSettings::new(),
+            trigger,
+            move || confirmed.update(|n| *n += 1),
+            move || returned.update(|n| *n += 1),
+        ))
+}
+
+fn open_settings(trigger: &str) -> (Core<ApproxTextEngine>, Tree) {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<SettingsSpecimen>(|| ()));
+    settle(&mut core, &mut tree);
+    let button = tree.by_label(trigger).expect("settings trigger");
+    assert!(core.component_event(button, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    (core, tree)
+}
+
 #[test]
 fn motion_follows_winui_content_dialog_transition() {
     assert_eq!(OPEN_SCALE_MS, 250.0);
@@ -727,6 +821,172 @@ fn turning_reduced_motion_on_finishes_an_exit() {
         ..Default::default()
     };
     core.set_environment(environment);
+    settle(&mut core, &mut tree);
+    assert!(tree.modal().is_none());
+    assert!(tree.has_text("returned=1"));
+}
+
+#[test]
+fn no_default_action_uses_default_buttons_and_first_command_focus() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (mut core, mut tree) = open_settings("Open none");
+    let palette = FluentTheme::system().palette();
+
+    assert!(tree.has_text("No default"));
+    assert!(tree.has_text("Neither button is the default action."));
+    let primary = tree.by_label("Save").expect("primary button");
+    let close = tree.by_label("Cancel").expect("close button");
+    assert!(!tree.state[&primary].disabled);
+    assert!(!tree.state[&close].disabled);
+    assert!(tree.has_background_in_subtree(primary, Color::from(palette.control_fill.light)));
+    assert!(tree.has_background_in_subtree(close, Color::from(palette.control_fill.light)));
+    assert!(!tree.has_background_in_subtree(primary, Color::from(palette.accent_fill.light)));
+    assert!(!tree.has_background_in_subtree(close, Color::from(palette.accent_fill.light)));
+
+    // With no default, initial focus falls to the first command button.
+    assert!(
+        tree.commands
+            .iter()
+            .any(|(id, command)| *id == primary && matches!(command, Command::Focus)),
+        "primary (first command) takes initial focus: {:?}",
+        tree.commands
+    );
+    assert!(
+        !tree
+            .commands
+            .iter()
+            .any(|(id, command)| *id == close && matches!(command, Command::Focus)),
+        "close is not initially focused"
+    );
+
+    // The primary action still confirms and closes.
+    tree.starts.clear();
+    assert!(core.component_event(primary, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("confirmed=1"));
+    let card = tree.card(palette).expect("card");
+    let scale = tree.scale_node(card).unwrap();
+    assert!(tree.timing(scale, SCALE_POP, CLOSE_SCALE_MS));
+}
+
+#[test]
+fn close_only_occupies_right_half_and_closes_without_confirming() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (mut core, mut tree) = open_settings("Open close");
+    let palette = FluentTheme::system().palette();
+
+    assert!(tree.has_text("Close only"));
+    assert!(tree.by_label("Save").is_none());
+    assert!(tree.by_label("Cancel").is_none());
+    let close = tree.by_label("Dismiss").expect("close button");
+    assert!(!tree.state[&close].disabled);
+    assert!(tree.has_background_in_subtree(close, Color::from(palette.control_fill.light)));
+    assert!(!tree.has_background_in_subtree(close, Color::from(palette.accent_fill.light)));
+
+    // A single visible command sits in the right half of the command area.
+    let cell = tree.parents[&close];
+    let row = tree.parents[&cell];
+    let row_frame = &tree.frames[&row];
+    let cell_frame = &tree.frames[&cell];
+    let close_frame = &tree.frames[&close];
+    assert!(
+        cell_frame.origin.x.0 + cell_frame.size.width.0 / 2.0
+            > row_frame.origin.x.0 + row_frame.size.width.0 / 2.0,
+        "lone command should sit on the right: row {:?}, cell {:?}",
+        row_frame,
+        cell_frame
+    );
+    assert!(
+        (cell_frame.size.width.0 - (row_frame.size.width.0 - 48.0 - BUTTON_SPACING) / 2.0).abs()
+            < 1.0,
+        "lone command takes one grid column: row {:?}, cell {:?}",
+        row_frame,
+        cell_frame
+    );
+    assert!(
+        (close_frame.size.width.0 - cell_frame.size.width.0).abs() < 0.5,
+        "the lone button fills its column: cell {:?}, button {:?}",
+        cell_frame,
+        close_frame
+    );
+
+    assert!(
+        tree.commands
+            .iter()
+            .any(|(id, command)| *id == close && matches!(command, Command::Focus)),
+        "the only command button takes initial focus: {:?}",
+        tree.commands
+    );
+
+    tree.starts.clear();
+    assert!(core.component_event(close, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("confirmed=0"));
+    let card = tree.card(palette).expect("card");
+    let scale = tree.scale_node(card).unwrap();
+    assert!(tree.timing(scale, SCALE_POP, CLOSE_SCALE_MS));
+}
+
+#[test]
+fn close_default_marks_close_as_accent_and_focuses_it() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_core, tree) = open_settings("Open close default");
+    let palette = FluentTheme::system().palette();
+
+    let primary = tree.by_label("Save").expect("primary button");
+    let close = tree.by_label("Close").expect("close button");
+    assert!(tree.has_background_in_subtree(close, Color::from(palette.accent_fill.light)));
+    assert!(tree.has_background_in_subtree(primary, Color::from(palette.control_fill.light)));
+    assert!(!tree.has_background_in_subtree(primary, Color::from(palette.accent_fill.light)));
+    assert!(
+        tree.commands
+            .iter()
+            .any(|(id, command)| *id == close && matches!(command, Command::Focus)),
+        "close default takes initial focus: {:?}",
+        tree.commands
+    );
+    assert!(
+        !tree
+            .commands
+            .iter()
+            .any(|(id, command)| *id == primary && matches!(command, Command::Focus)),
+        "primary is not initially focused"
+    );
+}
+
+#[test]
+fn no_command_buttons_collapses_the_command_area_and_escape_closes() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (mut core, mut tree) = open_settings("Open empty");
+    let palette = FluentTheme::system().palette();
+
+    assert!(tree.has_text("Empty"));
+    assert!(tree.has_text("No command buttons."));
+    for label in ["Save", "Cancel", "Dismiss", "Close"] {
+        assert!(tree.by_label(label).is_none(), "{label} should be hidden");
+    }
+    assert!(
+        !tree
+            .commands
+            .iter()
+            .any(|(_, command)| matches!(command, Command::Focus)),
+        "no command button to focus: {:?}",
+        tree.commands
+    );
+
+    let modal = tree.modal().expect("modal mounted");
+    let card = tree.card(palette).expect("card");
+    let scale = tree.scale_node(card).unwrap();
+    tree.starts.clear();
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    assert!(tree.timing(scale, SCALE_POP, CLOSE_SCALE_MS));
+    let animation = tree.animation_id(scale, SCALE_POP).unwrap();
+    core.animations_finished(&mut vec![Finished::new(animation, true)]);
     settle(&mut core, &mut tree);
     assert!(tree.modal().is_none());
     assert!(tree.has_text("returned=1"));

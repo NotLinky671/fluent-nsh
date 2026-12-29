@@ -6,7 +6,7 @@
 
 ### `fluent_button`
 
-[Carousel](../../src/carousel.rs) 的 Previous、Next 与 [Dialog](../../src/dialog.rs) 的 Cancel 使用 `Default`，弹窗主操作使用 `Accent`。轮播不足两页时不构建按钮；弹窗在退出动画期间保留按钮且不禁用，只关闭卡片与遮罩的指针命中。初始焦点（主操作）和关闭回焦由弹窗管理，不属于按钮的激活回调。见 [Dialog](dialog.md) 与 [Windows 验证](../validation-windows.md#content-dialog)。
+[Carousel](../../src/carousel.rs) 的 Previous、Next 与 [Dialog](../../src/dialog.rs) 的默认按钮使用 `Default`，被配置为默认的弹窗按钮使用 `Accent`（`DefaultButton = None` 时所有命令按钮均为 `Default`）。轮播不足两页时不构建按钮；弹窗在退出动画期间保留按钮且不禁用，只关闭卡片与遮罩的指针命中。初始焦点和关闭回焦由弹窗管理，不属于按钮的激活回调。见 [Dialog](dialog.md) 与 [Windows 验证](../validation-windows.md#content-dialog)。
 
 ```rust
 fluent_button(

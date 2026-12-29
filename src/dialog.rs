@@ -34,6 +34,78 @@ const BORDER_WIDTH: f32 = 1.0;
 const HIGH_CONTRAST_BORDER_WIDTH: f32 = 2.0;
 const SHADOW_DEPTH: f32 = 32.0;
 
+/// Which command button in a [fluent_dialog_with_settings] is the default
+/// action, mirroring WinUI `ContentDialog.DefaultButton`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentDialogButton {
+    /// No default button: no command uses the Accent style, and Enter does not
+    /// invoke a command while focus is outside the command area.
+    None,
+    /// The primary button is the default action.
+    #[default]
+    Primary,
+    /// The close button is the default action.
+    Close,
+}
+
+/// Command-button configuration for [fluent_dialog_with_settings].
+///
+/// `primary` and `close` mirror WinUI's `PrimaryButtonText` and
+/// `CloseButtonText`: `None` or an empty label hides that button. When both
+/// are hidden the command area is collapsed, as in WinUI's `NoneVisible`
+/// state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogSettings {
+    /// `PrimaryButtonText`. `None` or an empty label hides the primary button.
+    pub primary: Option<&'static str>,
+    /// `CloseButtonText`. `None` or an empty label hides the close button.
+    pub close: Option<&'static str>,
+    /// `DefaultButton`. A default that names a hidden button behaves as
+    /// [`ContentDialogButton::None`].
+    pub default_button: ContentDialogButton,
+}
+
+impl Default for DialogSettings {
+    fn default() -> Self {
+        Self {
+            primary: None,
+            close: None,
+            default_button: ContentDialogButton::Primary,
+        }
+    }
+}
+
+impl DialogSettings {
+    /// WinUI defaults: no button text and Primary as the default button.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `PrimaryButtonText`.
+    pub fn primary(mut self, primary: &'static str) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
+    /// `CloseButtonText`.
+    pub fn close(mut self, close: &'static str) -> Self {
+        self.close = Some(close);
+        self
+    }
+
+    /// `DefaultButton`.
+    pub fn default_button(mut self, default_button: ContentDialogButton) -> Self {
+        self.default_button = default_button;
+        self
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FocusTarget {
+    Primary,
+    Close,
+}
+
 /// A centered Fluent ContentDialog with native modality and animated presence.
 ///
 /// The primary action is the dialog's default button: it uses the accent style,
@@ -69,13 +141,62 @@ pub fn fluent_dialog_with_focus_return(
     on_confirm: impl Fn() + Clone + 'static,
     on_focus_return: impl Fn() + Clone + 'static,
 ) -> impl IntoElement {
+    fluent_dialog_with_settings(
+        open,
+        title,
+        body,
+        DialogSettings::new().primary(primary).close("Cancel"),
+        trigger,
+        on_confirm,
+        on_focus_return,
+    )
+}
+
+/// A centered Fluent ContentDialog with configurable command buttons, following
+/// WinUI `ContentDialog`'s `PrimaryButtonText`, `CloseButtonText` and
+/// `DefaultButton` behavior.
+///
+/// A hidden default button behaves as [`ContentDialogButton::None`]: no command
+/// uses Accent, and initial focus goes to the first visible command button.
+/// The primary button sits left of the close button; each occupies half of the
+/// command area, and a single visible button occupies the right half. Focus
+/// returns to `trigger` after the exit motion unmounts the dialog.
+pub fn fluent_dialog_with_settings(
+    open: Signal<bool>,
+    title: &'static str,
+    body: &'static str,
+    settings: DialogSettings,
+    trigger: ElementRef,
+    on_confirm: impl Fn() + Clone + 'static,
+    on_focus_return: impl Fn() + Clone + 'static,
+) -> impl IntoElement {
     let accessibility = FluentTheme::current();
     let palette = accessibility.palette;
+    let primary_label = settings.primary.filter(|label| !label.is_empty());
+    let close_label = settings.close.filter(|label| !label.is_empty());
+    let has_primary = primary_label.is_some();
+    let has_close = close_label.is_some();
+    let has_commands = has_primary || has_close;
+    let default_button = match settings.default_button {
+        ContentDialogButton::Primary if has_primary => Some(FocusTarget::Primary),
+        ContentDialogButton::Close if has_close => Some(FocusTarget::Close),
+        _ => None,
+    };
+    let focus_target = default_button.or({
+        if has_primary {
+            Some(FocusTarget::Primary)
+        } else if has_close {
+            Some(FocusTarget::Close)
+        } else {
+            None
+        }
+    });
     let mounted = signal(false);
     let closing = signal(false);
     let was_open = signal(false);
     let generation = signal(0u64);
     let primary_button = element_ref();
+    let close_button = element_ref();
     let unmount = {
         let on_focus_return = on_focus_return.clone();
         move || {
@@ -91,12 +212,17 @@ pub fn fluent_dialog_with_focus_return(
         }
     };
     // Reopening during exit reuses the mounted dialog. Focus the default
-    // button after the render that mounts it, so its element ref is attached.
+    // button (or the first command button when there is none) after the render
+    // that mounts it, so its element ref is attached.
     effect(move || {
         if open.get() && mounted.get() {
             after_render(move || {
                 if open.get() {
-                    primary_button.focus();
+                    match focus_target {
+                        Some(FocusTarget::Primary) => primary_button.focus(),
+                        Some(FocusTarget::Close) => close_button.focus(),
+                        None => {}
+                    }
                 }
             });
         }
@@ -274,34 +400,88 @@ pub fn fluent_dialog_with_focus_return(
                                             .trimming(TextTrimming::None),
                                     )),
                             )
-                            .child(
-                                // Command area: equal-width stretched buttons,
-                                // primary (default) on the left, close on the right.
-                                view()
-                                    .w_full()
-                                    .flex_row()
-                                    .gap(px(BUTTON_SPACING))
-                                    .p(px(PADDING))
-                                    .child(
-                                        fluent_button(
-                                            primary,
-                                            ButtonAppearance::Accent,
-                                            false,
-                                            confirm,
-                                        )
-                                        .flex_1()
-                                        .element_ref(&primary_button),
-                                    )
-                                    .child(
-                                        fluent_button(
-                                            "Cancel",
-                                            ButtonAppearance::Default,
-                                            false,
-                                            close,
-                                        )
-                                        .flex_1(),
-                                    ),
-                            ),
+                            .when(has_commands, move |card| {
+                                let primary_is_default =
+                                    default_button == Some(FocusTarget::Primary);
+                                let close_is_default = default_button == Some(FocusTarget::Close);
+                                let primary_appearance = if primary_is_default {
+                                    ButtonAppearance::Accent
+                                } else {
+                                    ButtonAppearance::Default
+                                };
+                                let close_appearance = if close_is_default {
+                                    ButtonAppearance::Accent
+                                } else {
+                                    ButtonAppearance::Default
+                                };
+                                let both_confirm = confirm.clone();
+                                let single_confirm = confirm.clone();
+                                card.child(
+                                    // Command area: two equal `*` columns with an
+                                    // 8 DIP spacer, primary left, close right; a
+                                    // lone button sits in the right column, as in
+                                    // WinUI's single-button visibility states.
+                                    view()
+                                        .w_full()
+                                        .flex_row()
+                                        .gap(px(BUTTON_SPACING))
+                                        .p(px(PADDING))
+                                        .when(has_primary && has_close, move |row| {
+                                            row.child(
+                                                fluent_button(
+                                                    primary_label.expect("primary visible"),
+                                                    primary_appearance,
+                                                    false,
+                                                    both_confirm.clone(),
+                                                )
+                                                .flex_1()
+                                                .element_ref(&primary_button),
+                                            )
+                                            .child(
+                                                fluent_button(
+                                                    close_label.expect("close visible"),
+                                                    close_appearance,
+                                                    false,
+                                                    close,
+                                                )
+                                                .flex_1()
+                                                .element_ref(&close_button),
+                                            )
+                                        })
+                                        .when(has_primary != has_close, move |row| {
+                                            row.child(
+                                                view()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .pointer_events(PointerEvents::None)
+                                                    .accessibility_elements_hidden(true),
+                                            )
+                                            .child(
+                                                view().flex_1().min_w(px(0.0)).child(
+                                                    if has_primary {
+                                                        fluent_button(
+                                                            primary_label.expect("primary visible"),
+                                                            primary_appearance,
+                                                            false,
+                                                            single_confirm,
+                                                        )
+                                                        .w_full()
+                                                        .element_ref(&primary_button)
+                                                    } else {
+                                                        fluent_button(
+                                                            close_label.expect("close visible"),
+                                                            close_appearance,
+                                                            false,
+                                                            close,
+                                                        )
+                                                        .w_full()
+                                                        .element_ref(&close_button)
+                                                    },
+                                                ),
+                                            )
+                                        }),
+                                )
+                            }),
                     ),
             )
     }))

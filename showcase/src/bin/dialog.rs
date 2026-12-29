@@ -1,7 +1,8 @@
 //! The caller hides background semantics and distinguishes requests from actual focus.
 use fluent_nsh::{
+    ContentDialogButton, DialogSettings,
     controls::{ButtonAppearance, fluent_button},
-    fluent_dialog_with_focus_return,
+    fluent_dialog_with_focus_return, fluent_dialog_with_settings,
     theme::FluentTheme,
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
@@ -20,10 +21,13 @@ fn DialogSpecimen() -> impl IntoElement {
             let palette = theme.palette();
             let trigger = element_ref();
             let editor = element_ref();
+            let no_default_trigger = element_ref();
             let open = signal(false);
+            let no_default_open = signal(false);
             let requests = signal(0);
             let returned = signal(0);
             let published = signal(0);
+            let no_default_saved = signal(0);
             let edits = signal(0);
             let has = |flag: &str| std::env::args_os().any(|arg| arg == flag);
             let disable = has("--disable");
@@ -49,7 +53,7 @@ fn DialogSpecimen() -> impl IntoElement {
                 });
             }
             let background = view()
-                .accessibility_elements_hidden(open)
+                .accessibility_elements_hidden(move || open.get() || no_default_open.get())
                 .child(
                     view()
                         .role(AccessibilityRole::Summary)
@@ -98,10 +102,23 @@ fn DialogSpecimen() -> impl IntoElement {
                     .element_ref(&editor),
                 )
                 .child(
+                    fluent_button(
+                        "Open without default action",
+                        ButtonAppearance::Default,
+                        false,
+                        move || no_default_open.set(true),
+                    )
+                    .element_ref(&no_default_trigger),
+                )
+                .child(
                     text(move || {
                         format!("Published: {} / Edits: {}", published.get(), edits.get())
                     })
                     .text_color(palette.ink),
+                )
+                .child(
+                    text(move || format!("Saved without default: {}", no_default_saved.get()))
+                        .text_color(palette.ink),
                 )
                 .child(
                     text(move || {
@@ -140,6 +157,18 @@ fn DialogSpecimen() -> impl IntoElement {
                             editor.focus();
                         }
                     },
+                ))
+                .child(fluent_dialog_with_settings(
+                    no_default_open,
+                    "No default action",
+                    "Neither command is the default button: both use the Default style, and initial focus goes to the first command.",
+                    DialogSettings::new()
+                        .primary("Save")
+                        .close("Cancel")
+                        .default_button(ContentDialogButton::None),
+                    no_default_trigger,
+                    move || no_default_saved.update(|n| *n += 1),
+                    || {},
                 ))
         },
     )
