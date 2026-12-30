@@ -109,13 +109,16 @@ fn CanvasSpecimen() -> impl IntoElement {
                                     .items_start()
                                     .gap(px(24.0))
                                     .child(
-                                        fluent_slider(
+                                        // The vertical slider fills its parent with
+                                        // `h_full`, so the 110 DIP box must sit on
+                                        // the wrapper; a height on the slider itself
+                                        // is overridden and collapses the track.
+                                        view().h(px(110.0)).child(fluent_slider(
                                             "Canvas.Top",
                                             top,
                                             SliderSettings::new().range(0.0, 100.0).vertical(),
                                             move |next| top.set(next),
-                                        )
-                                        .h(px(110.0)),
+                                        )),
                                     )
                                     .child(
                                         view()
