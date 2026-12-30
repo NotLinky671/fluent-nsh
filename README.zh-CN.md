@@ -73,6 +73,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
 | Popup | `fluent_popup`, `fluent_popup_with_open`, `fluent_popup_with_events`, `PopupSettings`, `PopupEvents`, `PopupPlacementMode`, `LightDismissOverlayMode`, `PopupThemeTransition` | [popup.md](docs/controls/popup.md) | `popup` |
 | TeachingTip | `fluent_teaching_tip`, `fluent_teaching_tip_with_open`, `TeachingTipSettings`, `TeachingTipEvents`, `TeachingTipPlacementMode`, `TeachingTipHeroContentPlacementMode`, `TeachingTipTailVisibility`, `TeachingTipCloseReason` | [teaching-tip.md](docs/controls/teaching-tip.md) | `teaching_tip` |
+| Expander | `fluent_expander`, `fluent_expander_with_header`, `ExpanderSettings`, `ExpandDirection` | [expander.md](docs/controls/expander.md) | `expander` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 

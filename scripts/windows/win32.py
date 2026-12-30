@@ -13,7 +13,7 @@ def enable_dpi_awareness() -> None:
         user32.SetProcessDPIAware()
 
 
-def find_window(pid: int) -> int:
+def find_window(pid: int, desktop: int | None = None) -> int:
     """The probe's own window: the largest visible one that is not an IME helper."""
     found: list[tuple[int, int]] = []
     proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -32,7 +32,13 @@ def find_window(pid: int) -> int:
             found.append((width * height, hwnd))
         return True
 
-    user32.EnumWindows(proc(visit), 0)
+    if desktop is None:
+        user32.EnumWindows(proc(visit), 0)
+    else:
+        enum = user32.EnumDesktopWindows
+        enum.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.LPARAM]
+        enum.restype = wintypes.BOOL
+        enum(desktop, ctypes.cast(proc(visit), ctypes.c_void_p), 0)
     if not found:
         raise RuntimeError(f"no visible window for pid {pid}")
     return max(found)[1]

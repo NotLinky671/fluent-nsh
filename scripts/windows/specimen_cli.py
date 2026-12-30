@@ -46,7 +46,9 @@ def run(name, check, *, cases=(), extra_flags=None):
     if args.exe is None:
         command = ['cargo', 'build', '--locked', '-p', 'fluent-nsh-showcase', '--bin', name,
                    '--message-format=json-render-diagnostics']
-        lines = subprocess.check_output(command, cwd=ROOT).splitlines()
+        lines = subprocess.check_output(
+            command, cwd=ROOT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        ).splitlines()
         artifacts = (json.loads(line) for line in lines)
         exe, = [Path(item['executable']) for item in artifacts
                 if item['reason'] == 'compiler-artifact' and item['target']['name'] == name
@@ -56,7 +58,10 @@ def run(name, check, *, cases=(), extra_flags=None):
     exe = exe.resolve(strict=True)
     with exe.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    revision = subprocess.check_output(
+        ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    ).strip()
     metadata = {'workspace_head': revision, 'build': command, 'exe': str(exe),
                 'source': 'cargo' if command else 'explicit-prebuilt', 'sha256': digest, 'flags': flags}
     print(name, exe, digest, flush=True)

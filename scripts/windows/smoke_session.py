@@ -9,6 +9,8 @@ import subprocess
 import threading
 import time
 
+import hidden_desktop
+
 
 # Keep the existing zero-argument predicates, including nested retries.
 _deadline = ContextVar('smoke_deadline', default=float('inf'))
@@ -65,13 +67,19 @@ class Automation:
         self._worker = threading.Thread(target=self._exchange, daemon=True)
         self._closed = False
         self._log = getattr(log, 'name', 'stderr')
-        self.process = subprocess.Popen(
-            ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-             '-File', str(Path(__file__).with_name('read_uia.ps1')),
-             '-WindowHandle', str(hwnd)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-            encoding='utf-8', bufsize=1,
-        )
+        command = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                   '-File', str(Path(__file__).with_name('read_uia.ps1')),
+                   '-WindowHandle', str(hwnd)]
+        if hidden_desktop.active():
+            self.process = hidden_desktop.spawn(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        else:
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                encoding='utf-8', bufsize=1,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
         try:
             self._worker.start()
         except BaseException:

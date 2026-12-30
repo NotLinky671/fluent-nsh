@@ -7,6 +7,7 @@ import subprocess
 from contextlib import contextmanager
 from PIL import Image
 
+import hidden_desktop
 import smoke_session
 import win32 as helpers
 
@@ -41,10 +42,21 @@ class BitmapInfo(c.Structure):
                 ('used', w.DWORD), ('important', w.DWORD)]
 
 
+def enable_hidden_desktop():
+    return hidden_desktop.enable()
+
+
 @contextmanager
 def probe_session(command, out, log, find, automation_type=smoke_session.Automation, *, stdout=None, timeout=15):
     """Own the app before looking up the window and the helper before building Probe."""
-    app = subprocess.Popen(command, stdout=log if stdout is None else stdout, stderr=log)
+    output = log if stdout is None else stdout
+    if hidden_desktop.active():
+        app = hidden_desktop.spawn(command, stdout=output, stderr=log)
+    else:
+        app = subprocess.Popen(
+            command, stdout=output, stderr=log,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
     hwnd = None
     with smoke_session.cleanup(lambda: close_app(app, hwnd)):
         def window():
@@ -64,7 +76,7 @@ def probe_session(command, out, log, find, automation_type=smoke_session.Automat
 def specimen(exe, flags, out, log):
     def find(pid):
         try:
-            return helpers.find_window(pid)
+            return helpers.find_window(pid, desktop=hidden_desktop.handle())
         except RuntimeError:
             return None
 
