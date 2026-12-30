@@ -15,7 +15,7 @@
 | 无定义快捷键（所有子元素按内部可用尺寸测量并重叠在单格）、定义初始化（空集合等价单个 `1*`）、索引 / 跨度夹取、轨道测量与排列、间距与内外边距 | [官方 `Grid.cpp`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/Grid.cpp) · [`GridDefinitions.cpp`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/GridDefinitions.cpp) · [`GridLength.cpp`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/core/elements/GridLength.cpp) · [`Grid.h`](https://github.com/microsoft/microsoft-ui-xaml/blob/144a053ce9cff0862b425a468cf5621a22bc598c/dxaml/xcp/core/inc/Grid.h) |
 | 样例：240 × 160 Gray 3 × 3 Grid、50 DIP 轨道与四色 50 × 50 矩形、ColumnSpacing / RowSpacing 与 Red block `Grid.Column` / `Grid.Row` 滑块，以及 `Auto, Auto` 选项 Grid | [WinUI Gallery `GridPage.xaml`](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/Grid/GridPage.xaml) · [`GridPage.xaml.cs`](https://github.com/microsoft/WinUI-Gallery/blob/6da9e3ab57e4bdfd00082d47b151ac96b5d7ce9a/WinUIGallery/Samples/Grid/GridPage.xaml.cs) |
 
-`IsWithoutRowAndColumnDefinitions()` 为真时跳过轨道算法：每个子元素按 `innerAvailableSize` 测量并取各轴最大值作为期望尺寸，排列时全部放进同一内部区域。否则空的行 / 列集合会补一个默认 `1*` 定义；`Pixel` 轨道使用固定长度，`Auto` 轨道由内容期望尺寸决定，`Star` 轨道在扣除固定与 Auto 轨道后按权重分配剩余空间。行 / 列索引夹到 `min(值, 有效轨道数 - 1)`，跨度夹到 `min(跨度, 有效轨道数 - 起始索引)`；组合间距为 `spacing × (轨道数 - 1)`，子元素排列矩形会累加所跨轨道的尺寸与内部间距。
+`IsWithoutRowAndColumnDefinitions()` 为真时跳过轨道算法：每个子元素按 `innerAvailableSize` 测量并取各轴最大值作为期望尺寸，排列时全部放进同一内部区域。否则空的行 / 列集合会补一个默认 `1*` 定义；`Pixel` 轨道使用固定长度，`Auto` 轨道由内容期望尺寸决定，`Star` 轨道在扣除固定与 Auto 轨道后按权重分配全部剩余空间（权重总和小于 `1` 时也按相对比例分完，例如 `0.25*` + `0.25*` 各得一半）。行 / 列索引夹到 `min(值, 有效轨道数 - 1)`，跨度夹到 `min(跨度, 有效轨道数 - 起始索引)`；组合间距为 `spacing × (轨道数 - 1)`，子元素排列矩形会累加所跨轨道的尺寸与内部间距。
 
 ## 入口与参数
 
@@ -33,11 +33,11 @@ fluent_grid(
 | 构造 | 含义 |
 | --- | --- |
 | `GridLength::auto()` | `GridLength.Auto`：`max-content` 内容轨道 |
-| `GridLength::star(weight)` | `GridLength.Star(weight)`：按权重瓜分剩余空间，`0` 不占份额 |
+| `GridLength::star(weight)` | `GridLength.Star(weight)`：按权重比例分完剩余空间，`0` 不占份额 |
 | `GridLength::pixel(value)` | `GridLength.Pixel(value)`：固定 DIP 长度 |
 | `GridLength::default()` | `GridLength::Star(1.0)`，对应 WinUI 定义的默认 `1*` |
 
-负数、`NaN` 与 `±∞` 在生成轨道时归 `0`（WinUI 的 `GridLength` 校验会抛异常）；`Star(0.0)` 生成 `0fr`，不分配剩余空间，但星号轨道仍以内容最小尺寸为下限。
+负数、`NaN` 与 `±∞` 在生成轨道时归 `0`（WinUI 的 `GridLength` 校验会抛异常）；`Star(0.0)` 生成 `0fr`，不分配剩余空间，但星号轨道仍以内容最小尺寸为下限。正 `Star` 权重会先按同一轴上的正权重总和归一化（总和强制略大于 `1`，避免 CSS `fr` 在总和小于 `1` 时只占部分剩余空间），因此 `0.25*` + `0.25*` 等价于 `0.5fr + 0.5fr`，而 `0*` 仍保持 `0fr`。
 
 ### `GridSettings`
 
@@ -68,7 +68,7 @@ fluent_grid(
 - `row` / `column` 是 `impl Into<Prop<i32>>`，从 `0` 开始的零基索引，可响应式变化；超出有效轨道数时夹到最后一个有效行 / 列，负索引按 `0` 处理。
 - `row_span` / `column_span` 是 `impl Into<Prop<i32>>`，可响应式变化；小于 `1` 按 `1` 处理，并夹到起始单元格之后剩余的有效轨道数。
 - `z_index` 是 `impl Into<Prop<i32>>`，可响应式变化；超出 `±1,000,000` 的值夹到边界。相同值保持声明顺序，数值越大越先绘制、越早命中，负值落到默认 `0` 层后面。
-- 所有子元素都会显式设置 `col_start` / `col_end` / `row_start` / `row_end`，不会交给 NSH 自动占位或把子元素拆到隐式轨道。请不要在同一个子元素上再声明 `.col_start()` / `.col_end()` / `.row_start()` / `.row_end()` / `.z_index()`；子元素自身的尺寸、对齐（如 `.self_center()`）、内外边距和样式仍由调用方决定。
+- 每个子元素都会被放进一个单格（`1fr` / `1fr`）的内部裁剪容器，显式的 `col_start` / `col_end` / `row_start` / `row_end` 与 `z_index` 施加在这个容器（Grid 的直接网格项）上，不会交给 NSH 自动占位或把子元素拆到隐式轨道。请不要在同一个子元素上再声明 `.col_start()` / `.col_end()` / `.row_start()` / `.row_end()` / `.z_index()`；子元素自身的尺寸、对齐（如 `.self_center()`）、内外边距和样式仍由调用方决定。
 - 子元素列表与轨道定义在构造时确定，不提供运行时增删子元素或修改定义的集合 API；需要改变时重建 Grid。位置、跨度、`ZIndex`、间距、内外边距、描边、圆角与背景可以只改信号。
 
 ```rust
@@ -93,20 +93,20 @@ let panel = fluent_grid(
 
 ## 布局与渲染语义
 
-- **轨道映射**：`Pixel(v)` 写成 `<v>px`，`Star(w)` 写成 `<w>fr`，`Auto` 写成 `max-content`（由内容决定轨道尺寸，和 WinUI 的 `Auto` 一样不会把内容压成换行宽度）。某一轴的定义为空时该轴生成单条 `1fr`（对应 WinUI 空集合默认的单个 `1*` 定义）；两轴定义都为空时同样生成 `1fr` / `1fr` 单格，所有子元素显式放在该格内并重叠，Grid 期望尺寸为各子元素期望尺寸的逐轴最大值。
+- **轨道映射**：`Pixel(v)` 写成 `<v>px`，`Star(w)` 按同轴正权重归一化后写成 `fr`（见 [`GridLength`](#gridlength)），`Auto` 写成 `max-content`（由内容决定轨道尺寸，和 WinUI 的 `Auto` 一样不会把内容压成换行宽度）。`0.25*` + `0.25*` 在 400 DIP 宽 Grid 中各得 200 DIP，而不是 CSS 原始 `fr` 的一半空间。某一轴的定义为空时该轴生成单条 `1fr`（对应 WinUI 空集合默认的单个 `1*` 定义）；两轴定义都为空时同样生成 `1fr` / `1fr` 单格，所有子元素显式放在该格内并重叠，Grid 期望尺寸为各子元素期望尺寸的逐轴最大值。
 - **固定轨道与空 Grid**：NSH 只根据网格项计算 Grid 的固有尺寸，因此没有子元素时会报告 `0 × 0`。当设置了定义但子元素列表为空时，本库放入一个 `0 × 0` 的不可见内部项（`visibility: hidden`，仍参与布局，不绘制也不命中），让 NSH 建立全部轨道。这样固定像素轨道与组合间距会像 WinUI 一样进入期望尺寸（例如 `50px 50px`、列距 `10`、`20px 30px`、行距 `5` 的期望尺寸为 `110 × 55`），而纯 `Star` / `Auto` 无内容轨道仍为 `0 × 0`。两轴定义都为空且无子元素时保持 `0 × 0`，不添加内部项。
 - **间距与跨度**：`ColumnSpacing` / `RowSpacing` 只加在相邻轨道之间；跨多轨的子元素尺寸累加所跨轨道与它们之间的间距（三列 `50px` 加 `8` 间距的跨三列单元格宽 `166`）。间距也计入 Grid 期望尺寸（`spacing × (轨道数 - 1)`）。
 - **内边距与描边**：`Padding` 与 `BorderThickness` 共同决定内部区域；子元素单元格从 `padding + border` 的内侧开始，可用宽高减去两侧之和。`border_brush` 为 `None` 时使用透明描边色，但 `border_thickness` 仍然占据布局空间（与 WinUI `BorderBrush = null` 相同）。`background` / `border_brush` 是 `AdaptiveColor`，跟随浅色、深色与高对比度外观解析。
-- **圆角与裁剪**：`corner_radius` 设置 Grid 根视图的背景 / 描边圆角。Grid 根视图始终设置 `overflow: hidden`，把超出 Grid 边界的内容裁剪到 Grid 的布局框内：WinUI `Grid` 在固定轨道、间距或子元素内容使期望尺寸超过布局槽时，由 `FrameworkElement::ArrangeCore` 设置 `needsClipBounds` 并在布局槽边界施加矩形布局裁剪（例如 Gallery 240 × 160 Grid 在 `RowSpacing = 16` 时三行共需 182 DIP，第 3 行仍排列在 `y = 132`、高 50，但绘制被裁到 `y = 160`）；NSH CSS grid 默认不裁剪越界网格项，因此本库显式裁剪到 Grid 边界。裁剪为矩形，不随 `corner_radius` 圆角变化；NSH 仍会为 Grid 生成覆盖越界内容的 `Overflow` 范围供原生命中测试，实际绘制由 `overflow: hidden` 裁剪。
-- **星号轨道与溢出**：星号轨道按权重分配扣除固定与 Auto 轨道后的剩余空间；权重为 `0` 不占份额。星号轨道仍受内容最小尺寸约束，内容大于 Grid 显式宽高时轨道与子元素仍按原尺寸排列，再由 Grid 根视图裁剪到 Grid 边界（与 WinUI 星号轨道按内容最小值扩张后由布局槽裁剪一致）。
+- **圆角与裁剪**：`corner_radius` 设置 Grid 根视图的背景 / 描边圆角。裁剪分两层：每个子元素被包在一个单格（`1fr` / `1fr`）`overflow: hidden` 容器里，容器尺寸就是该子元素所占单元格的尺寸，因此子元素大于自身单元格（例如 50 DIP 列里的 80 DIP 宽子元素）时仍按原尺寸排列，但绘制被裁到单元格边界；Grid 根视图也设置 `overflow: hidden`，把轨道 / 间距总尺寸超出 Grid 边界（例如 Gallery 240 × 160 Grid 在 `RowSpacing = 16` 时三行共需 182 DIP，第 3 行仍排列在 `y = 132`、高 50，但绘制被裁到 `y = 160`）或子元素超出单元格并进一步超出 Grid 的内容裁到 Grid 布局框。官方依据：WinUI `Grid::ArrangeOverride` 仍把子元素排列到计算出的单元格矩形；`FrameworkElement::ArrangeCore` / `UpdateLayoutClip` 在期望尺寸超过布局槽或子元素超过单元格槽时施加矩形布局裁剪；NSH CSS grid 默认不裁剪越界网格项，因此本库显式使用单元格容器与根视图裁剪。裁剪为矩形，不随 `corner_radius` 圆角变化。
+- **星号轨道与溢出**：星号轨道按归一化后的权重比例分配扣除固定与 Auto 轨道后的全部剩余空间；权重为 `0` 不占份额。星号轨道仍受内容最小尺寸约束，内容大于单元格时保留排列尺寸，由单元格容器裁到单元格边界，再由 Grid 根视图裁到 Grid 边界（与 WinUI 星号轨道按内容最小值扩张后由布局槽裁剪一致）。
 - **Auto 轨道与长文本**：`max-content` 以内容自然尺寸为轨道宽度；`TextWrapping::Wrap` 文本放在 Grid 自动宽度上下文中时保持自然单行宽度，不会被 Grid 压窄。Auto 与 Star 混合、多跨度循环依赖的复杂测量由 NSH / CSS grid 完成，可能与 WinUI `MeasureOverride` 的四组单元格顺序存在细微差异，见[已知偏差](#已知偏差)。
 - **RTL**：父容器 `LayoutDirection::Rtl` 下，列按从右到左顺序排列（逻辑第 0 列在最右侧），子元素放置索引仍是逻辑列号；行始终从上到下。
 - **背景与边框绘制**：`background` 为空时不绘制填充；设置了 `border_brush` 时边框颜色同时应用到四边，`border_brush` 为空时四边透明。`corner_radius` 同时作用于背景和四条边框。
-- **嵌套**：Grid 可以作为另一个 Grid 的子元素；内部 Grid 在其单元格内获得自己的可用尺寸，子元素坐标相对于内部 Grid。子元素的 `Frame` 由 NSH 以相对直接父视图的坐标报告。
+- **嵌套**：Grid 可以作为另一个 Grid 的子元素；内部 Grid 在其单元格内获得自己的可用尺寸，子元素坐标相对于内部 Grid。子元素经单元格容器包裹，NSH 挂载帧的相对直接父视图是该容器；排障时子元素位置等于容器位置加子元素自身位置。
 
 ## 无障碍
 
-Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab 停靠点；子元素保留各自的无障碍语义、焦点顺序与交互。返回元素实现 `Accessible`，调用方可用 `.label(...)` 给整个面板命名，也可给子元素设置标签。空 Grid 的内部 `0 × 0` 不可见项没有标签，但逻辑 / 无障碍树多一个内部节点；原生 UIA 树未在真实窗口中核验，见[已知偏差](#已知偏差)与[验证](#验证)。
+Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab 停靠点；子元素保留各自的无障碍语义、焦点顺序与交互。返回元素实现 `Accessible`，调用方可用 `.label(...)` 给整个面板命名，也可给子元素设置标签。每个子元素外层的单格裁剪容器没有标签，但逻辑 / 无障碍树中每个子元素多一层内部 `view` 节点；空 Grid 的内部 `0 × 0` 不可见项同样没有标签，逻辑 / 无障碍树多一个内部节点；原生 UIA 树未在真实窗口中核验，见[已知偏差](#已知偏差)与[验证](#验证)。
 
 ## 动效
 
@@ -120,7 +120,8 @@ Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab
 
 - **每定义 Min / Max 未实现**：WinUI `RowDefinition` / `ColumnDefinition` 的 `MinHeight` / `MaxHeight` / `MinWidth` / `MaxWidth` 与 `GridLength` 在同一对象上；本库的轨道仅由 `GridLength` 表示，不支持逐轨道最小 / 最大约束，星号轨道的内容最小尺寸仍由 CSS grid 自动处理。
 - **`BackgroundSizing` 未实现**：WinUI 默认 `InnerBorderEdge`，背景停在描边内侧；NSH 只支持 `border-box` 背景裁剪，本库背景绘制在描边下方（`OuterBorderEdge` 行为）。描边不透明时外观一致；描边半透明或透明时会看到背景延伸到描边区域。
-- **裁剪范围与时机**：WinUI 只在期望尺寸超过布局槽、或子元素期望尺寸超过其单元格时施加布局裁剪（例如负外边距或变换故意越出 Grid 的内容可能保留）；本库通过 CSS `overflow: hidden` 始终把 Grid 内容裁剪到根视图边界，正常的固定 / 星号 / Auto 轨道与跨界内容外观与 WinUI 一致，但负外边距、变换或子元素超出自身单元格但仍位于 Grid 内的部分也会被裁到 Grid 边界；单元格级裁剪本库未单独包裹子元素（子元素大于单元格时只由 Grid 边界裁剪，不裁到单元格边界）。裁剪为矩形，不随 `corner_radius` 变化；WinUI 布局裁剪同样是布局槽矩形，圆角内容裁剪若有差异未在原生窗口核验。
+- **裁剪范围与时机**：WinUI 只在期望尺寸超过布局槽、或子元素期望尺寸超过其单元格时施加布局裁剪（例如负外边距或变换故意越出 Grid 的内容可能保留）；本库为每个子元素固定添加一个单格 `overflow: hidden` 容器，并把 Grid 根视图也设为 `overflow: hidden`，因此始终把子元素裁到单元格边界、把内容裁到 Grid 边界。正常固定 / 星号 / Auto 轨道与跨单元格内容的外观与 WinUI 一致，但负外边距、变换或故意越过单元格 / Grid 的内容也会被裁掉。裁剪为矩形，不随 `corner_radius` 变化；WinUI 布局裁剪同样是布局槽矩形，圆角内容裁剪若有差异未在原生窗口核验。
+- **子元素包裹容器**：每个子元素外多一层无标签的单格 Grid 容器（负责行列线、`ZIndex` 与单元格裁剪），逻辑 / 无障碍树节点数按子元素数增加，子元素的 NSH 挂载帧相对该容器；容器内部的单格轨道默认拉伸自动尺寸子元素。
 - **定尺寸子元素的对齐**：WinUI 默认 `HorizontalAlignment` / `VerticalAlignment` 为 `Stretch`，当子元素显式设置 `Width` / `Height` 小于单元格时会在单元格中居中，超出时退回起点；NSH CSS grid 对显式尺寸子元素对齐到起点（RTL 下水平方向按 CSS 逻辑起点）。需要其他位置时请给子元素设置 `.self_center()` / `.self_start()` / `.self_end()` 等；自动尺寸子元素两边都会拉伸填满单元格。
 - **负索引与非法值归一**：负的 `Grid.Row` / `Grid.Column` 本库按 `0` 处理；负跨度按 `1`；负数、`NaN`、`±∞` 的 `GridLength` 与间距 / 内边距 / 描边 / 圆角长度按 `0` 处理，不抛异常。
 - **定义与子元素列表不可变**：`row_definitions` / `column_definitions` 与子元素列表在构造时读取，不能运行时增删改集合；需要重建元素。间距、内边距、描边、圆角、背景以及子元素的位置 / 跨度 / `ZIndex` 是响应式的。
@@ -137,7 +138,7 @@ Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab
 cargo test -p fluent-nsh --lib grid::tests:: --locked
 ```
 
-十六项测试覆盖：
+十八项测试覆盖：
 
 1. `settings_defaults_and_length_sanitization_follow_winui`：全部默认值；`GridLength` 默认 `1*`；像素 / 星号 / Auto 模板；负值与非有限值的清理；索引与跨度夹取；`ZIndex` 夹到 `±1,000,000`；所有链式设置方法。
 2. `gallery_pixel_grid_places_cells_with_spacing`：Gallery 240 × 160 3 × 3 像素网格、8 DIP 间距下四色块位置，Gray 背景，Grid 边界裁剪，无动画项。
@@ -155,6 +156,8 @@ cargo test -p fluent-nsh --lib grid::tests:: --locked
 14. `rtl_layout_mirrors_columns`：RTL 下 `30px / 70px` 两列从右向左镜像到 `270` 与 `200`。
 15. `a_missing_axis_is_one_implicit_star_track_and_zero_star_takes_no_share`：仅定义行时隐式列 `1*` 填满宽度、仅定义列时隐式行 `1*` 填满高度；`0*` 轨道不占份额。
 16. `nested_grid_lays_out_in_its_cell_and_outer_overflow_is_clipped`：嵌套 Grid 在单元格内按 `140 × 50` 排布并计算内列距；星号轨道被 200 DIP 子元素撑出 100 DIP Grid 边界时保留排列尺寸并裁剪到 Grid 边界。
+17. `star_weights_below_one_fill_the_available_space_like_winui`：`0.25* / 50px / 0.25*` 在 300 DIP 宽中把扣除固定列后的 250 DIP 按 125 / 125 分完，两个 `0.25*` 行在 200 DIP 高中各得 100 DIP，验证权重总和小于 `1` 时与 WinUI 一致。
+18. `children_larger_than_their_cells_are_clipped_to_the_cell_bounds`：80 × 20 子元素放在 50 × 20 单元格、50 × 40 子元素放在 50 × 20 单元格时保留排列尺寸，但各自无标签单元格容器为单元格尺寸且设置 `overflow_hidden`，验证单元格级裁剪。
 
 样张 [`showcase/src/bin/grid.rs`](../../showcase/src/bin/grid.rs) 复刻 Gallery Grid 样例（3 × 3 样本、四色块与四个滑块，选项区本身使用 `Auto, Auto` Grid）并通过 `cargo build -p fluent-nsh-showcase --bin grid --locked` 编译；按用户要求未运行原生窗口。完整命令结果与未验证项见 [Windows 验证记录](../validation-windows.md#grid)。
 

@@ -310,12 +310,21 @@ impl GridBuilder {
         let row_count = self.row_count;
         let column_count = self.column_count;
 
-        let placed = child
+        // Each child gets its own single-cell wrapper. The wrapper is the
+        // actual grid item (taking the placement and ZIndex) and clips the
+        // child to the cell bounds, matching WinUI's layout clip when a child
+        // is larger than its arranged cell.
+        let placed = view()
+            .grid()
+            .grid_template_columns("1fr")
+            .grid_template_rows("1fr")
+            .overflow_hidden()
             .col_start(move || start_line(column.get(), column_count))
             .col_end(move || end_line(column.get(), column_span.get(), column_count))
             .row_start(move || start_line(row.get(), row_count))
             .row_end(move || end_line(row.get(), row_span.get(), row_count))
-            .z_index(move || clamp_z_index(z_index.get()));
+            .z_index(move || clamp_z_index(z_index.get()))
+            .child(child);
         self.children.push(placed.into_element());
         self
     }
@@ -333,10 +342,12 @@ impl GridBuilder {
 /// [`GridLength::Auto`] to `max-content`, which sizes to the cell content
 /// like WinUI's `Auto`. When both definition collections are empty, the grid
 /// behaves like WinUI's no-definitions shortcut: every child is measured
-/// against the inner available size and overlaps in one cell. Children that
-/// exceed the grid bounds (for example when fixed tracks and spacing are
-/// taller than an explicit height) are clipped to the grid bounds, matching
-/// WinUI's layout clip when the desired size exceeds the arranged slot.
+/// against the inner available size and overlaps in one cell. Positive star
+/// weights are normalized against their sum so `0.25*` + `0.25*` fills the
+/// grid like WinUI rather than taking only half as CSS `fr` would; `0*` stays
+/// `0fr`. Every child is wrapped in a single-cell clipping container, so
+/// content larger than its cell is clipped to the cell and content larger
+/// than the grid is clipped to the grid bounds.
 pub fn fluent_grid(
     settings: GridSettings,
     children: impl FnOnce(GridBuilder) -> GridBuilder,
@@ -433,26 +444,61 @@ fn effective_track_count(definitions: &[GridLength]) -> usize {
 }
 
 /// CSS track list for one axis. Pixel definitions keep their DIP value,
-/// star definitions their weight, and `Auto` uses `max-content`, which sizes
-/// the track to its content the way WinUI's `Auto` does. An empty list
-/// becomes the implicit single `1*` track.
+/// star definitions their relative weight, and `Auto` uses `max-content`,
+/// which sizes the track to its content the way WinUI's `Auto` does. An empty
+/// list becomes the implicit single `1*` track.
+///
+/// CSS `fr` tracks only consume a fraction of the free space when the flex
+/// sum is below `1` (`0.25fr 0.25fr` takes half the width), whereas WinUI
+/// always distributes all remaining space in proportion to the star weights
+/// (`0.25* 0.25*` each take half). Normalize positive star weights to a unit
+/// sum while leaving `0*` as `0fr` so zero-weight tracks still take no share.
 fn axis_template(definitions: &[GridLength]) -> String {
     match definitions {
         [] => "1fr".to_owned(),
-        definitions => definitions
-            .iter()
-            .take(MAX_TRACKS)
-            .map(|definition| match *definition {
-                GridLength::Auto => "max-content".to_owned(),
-                GridLength::Pixel(value) => {
-                    format!("{}px", non_negative(value))
-                }
-                GridLength::Star(weight) => {
-                    format!("{}fr", non_negative(weight))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+        definitions => {
+            let definitions = &definitions[..definitions.len().min(MAX_TRACKS)];
+            let max_weight = definitions
+                .iter()
+                .filter_map(|definition| match *definition {
+                    GridLength::Star(weight) => Some(non_negative(weight)),
+                    _ => None,
+                })
+                .fold(0.0_f32, f32::max);
+            let scaled_weight = |weight: f32| weight / max_weight;
+            let total_scaled_weight: f32 = definitions
+                .iter()
+                .filter_map(|definition| match *definition {
+                    GridLength::Star(weight) => {
+                        let weight = non_negative(weight);
+                        (weight > 0.0).then(|| scaled_weight(weight))
+                    }
+                    _ => None,
+                })
+                .sum();
+            definitions
+                .iter()
+                .map(|definition| match *definition {
+                    GridLength::Auto => "max-content".to_owned(),
+                    GridLength::Pixel(value) => {
+                        format!("{}px", non_negative(value))
+                    }
+                    GridLength::Star(weight) => {
+                        let weight = non_negative(weight);
+                        if weight <= 0.0 || total_scaled_weight <= 0.0 {
+                            "0fr".to_owned()
+                        } else {
+                            // A sum just above one makes CSS treat the factors
+                            // as a proportional split rather than a fraction.
+                            let normalized =
+                                scaled_weight(weight) / total_scaled_weight * (1.0 + 1e-6);
+                            format!("{normalized}fr")
+                        }
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
     }
 }
 
@@ -606,7 +652,24 @@ mod tests {
         }
 
         fn frame(&self, label: &str) -> Bounds<Points> {
-            self.frame_of(self.id(label))
+            let mut id = self.id(label);
+            let mut frame = self.frame_of(id);
+            // Mount frames are relative to the direct superview. Grid wraps
+            // every child in an unlabelled clipping cell, so climb through
+            // unlabelled ancestors to report the frame relative to the
+            // nearest labelled ancestor (the Grid) like before wrappers.
+            while let Some(&parent) = self.parents.get(&id) {
+                if self.labels.contains_key(&parent) {
+                    break;
+                }
+                let Some(parent_frame) = self.frames.get(&parent).copied() else {
+                    break;
+                };
+                frame.origin.x.0 += parent_frame.origin.x.0;
+                frame.origin.y.0 += parent_frame.origin.y.0;
+                id = parent;
+            }
+            frame
         }
 
         fn style_of(&self, id: u32) -> StyleSample {
@@ -622,15 +685,31 @@ mod tests {
             self.style_of(self.id(label))
         }
 
+        fn first_label_in_subtree(&self, id: u32) -> Option<String> {
+            if let Some(label) = self.labels.get(&id) {
+                return Some(label.clone());
+            }
+            self.children
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .find_map(|child| self.first_label_in_subtree(*child))
+        }
+
+        fn parent_of(&self, label: &str) -> u32 {
+            *self
+                .parents
+                .get(&self.id(label))
+                .unwrap_or_else(|| panic!("missing parent for `{label}`"))
+        }
+
         fn order(&self, parent: u32) -> Vec<String> {
             self.children
                 .get(&parent)
                 .map(|ids| {
                     ids.iter()
                         .map(|id| {
-                            self.labels
-                                .get(id)
-                                .cloned()
+                            self.first_label_in_subtree(*id)
                                 .unwrap_or_else(|| format!("{id:?}"))
                         })
                         .collect()
@@ -715,7 +794,15 @@ mod tests {
                 GridLength::auto(),
                 GridLength::star(2.5),
             ]),
-            "50px max-content 2.5fr"
+            "50px max-content 1.000001fr"
+        );
+        assert_eq!(
+            axis_template(&[
+                GridLength::star(0.25),
+                GridLength::star(0.25),
+                GridLength::star(0.0),
+            ]),
+            "0.5000005fr 0.5000005fr 0fr"
         );
         assert_eq!(axis_template(&[GridLength::star(0.0)]), "0fr");
         assert_eq!(axis_template(&[GridLength::pixel(-4.0)]), "0px");
@@ -996,6 +1083,46 @@ mod tests {
         assert_rect(&tree, "star-2", (250.0 / 3.0, 0.0, 500.0 / 3.0, 100.0), 1.0);
         assert_frame(&tree, "fixed-3", (250.0, 0.0, 50.0, 100.0));
         assert_rect(&tree, "star-span", (0.0, 0.0, 250.0, 20.0), 1.0);
+    }
+
+    #[component]
+    fn SubUnitStarSpecimen() -> impl IntoElement {
+        fluent_grid(
+            GridSettings::new()
+                .column_definitions([
+                    GridLength::star(0.25),
+                    GridLength::pixel(50.0),
+                    GridLength::star(0.25),
+                ])
+                .row_definitions([GridLength::star(0.25), GridLength::star(0.25)]),
+            |grid| {
+                grid.child_at(0_i32, 0_i32, view().label("small-a").size_full())
+                    .child_at(0_i32, 1_i32, view().label("small-fixed").size_full())
+                    .child_at(0_i32, 2_i32, view().label("small-b").size_full())
+                    .child_at(1_i32, 0_i32, view().label("small-row-2").size_full())
+            },
+        )
+        .label("small-stars")
+        .w(px(300.0))
+        .h(px(200.0))
+    }
+
+    #[test]
+    fn star_weights_below_one_fill_the_available_space_like_winui() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<SubUnitStarSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        assert_frame(&tree, "small-stars", (0.0, 0.0, 300.0, 200.0));
+        // 0.25* + 0.25* are normalized against each other: the 250 DIP
+        // remaining after the 50 DIP track splits 125 / 125, and the two
+        // 0.25* rows split the 200 DIP height 100 / 100.
+        assert_rect(&tree, "small-a", (0.0, 0.0, 125.0, 100.0), 0.01);
+        assert_rect(&tree, "small-fixed", (125.0, 0.0, 50.0, 100.0), 0.01);
+        assert_rect(&tree, "small-b", (175.0, 0.0, 125.0, 100.0), 0.01);
+        assert_rect(&tree, "small-row-2", (0.0, 100.0, 125.0, 100.0), 0.01);
+        assert!(!tree.animated);
     }
 
     #[component]
@@ -1646,6 +1773,74 @@ mod tests {
         assert_frame(&tree, "rtl-grid", (0.0, 0.0, 300.0, 20.0));
         assert_frame(&tree, "rtl-col-0", (270.0, 0.0, 30.0, 20.0));
         assert_frame(&tree, "rtl-col-1", (200.0, 0.0, 70.0, 20.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn CellClipSpecimen() -> impl IntoElement {
+        fluent_grid(
+            GridSettings::new()
+                .column_definitions([GridLength::pixel(50.0), GridLength::pixel(50.0)])
+                .row_definitions([GridLength::pixel(20.0), GridLength::pixel(20.0)]),
+            |grid| {
+                grid.child_at(
+                    0_i32,
+                    0_i32,
+                    view().label("wide-cell").w(px(80.0)).h(px(20.0)),
+                )
+                .child_at(
+                    1_i32,
+                    1_i32,
+                    view().label("tall-cell").w(px(50.0)).h(px(40.0)),
+                )
+            },
+        )
+        .label("cell-clip-grid")
+        .w(px(100.0))
+        .h(px(40.0))
+    }
+
+    #[test]
+    fn children_larger_than_their_cells_are_clipped_to_the_cell_bounds() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<CellClipSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        // Each child keeps its unclipped arranged size (80x20, 50x40) while
+        // its unlabelled cell wrapper is the cell size and clips to it.
+        assert_frame(&tree, "cell-clip-grid", (0.0, 0.0, 100.0, 40.0));
+        assert_frame(&tree, "wide-cell", (0.0, 0.0, 80.0, 20.0));
+        assert_frame(&tree, "tall-cell", (50.0, 20.0, 50.0, 40.0));
+        assert!(tree.style("cell-clip-grid").overflow_hidden);
+
+        let wide_cell = tree.parent_of("wide-cell");
+        assert!(
+            tree.style_of(wide_cell).overflow_hidden,
+            "the child cell must clip to its bounds"
+        );
+        let wide_wrapper = xywh(&tree.frame_of(wide_cell));
+        assert!(
+            (wide_wrapper.0 - 0.0).abs() <= EPSILON
+                && (wide_wrapper.1 - 0.0).abs() <= EPSILON
+                && (wide_wrapper.2 - 50.0).abs() <= EPSILON
+                && (wide_wrapper.3 - 20.0).abs() <= EPSILON,
+            "wide cell wrapper: {wide_wrapper:?}"
+        );
+
+        let tall_cell = tree.parent_of("tall-cell");
+        assert!(
+            tree.style_of(tall_cell).overflow_hidden,
+            "the child cell must clip to its bounds"
+        );
+        let tall_wrapper = xywh(&tree.frame_of(tall_cell));
+        assert!(
+            (tall_wrapper.0 - 50.0).abs() <= EPSILON
+                && (tall_wrapper.1 - 20.0).abs() <= EPSILON
+                && (tall_wrapper.2 - 50.0).abs() <= EPSILON
+                && (tall_wrapper.3 - 20.0).abs() <= EPSILON,
+            "tall cell wrapper: {tall_wrapper:?}"
+        );
         assert!(!tree.animated);
     }
 
