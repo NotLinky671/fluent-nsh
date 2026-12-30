@@ -3,9 +3,11 @@
 use nsh_core::prelude::AdaptiveColor;
 
 mod auto_suggest_box;
+mod border;
 mod button;
 mod calendar_date_picker;
 mod calendar_view;
+mod canvas;
 pub use self::calendar_date_picker::{
     CalendarDatePickerSettings, fluent_calendar_date_picker, fluent_calendar_date_picker_with_open,
 };
@@ -13,6 +15,7 @@ pub use self::calendar_view::{
     CalendarDate, CalendarIdentifier, CalendarLanguage, CalendarSelectionMode,
     CalendarViewSettings, fluent_calendar_view,
 };
+pub use self::canvas::{CanvasBuilder, CanvasSettings, fluent_canvas};
 mod checkbox;
 mod color_picker;
 mod combo_box;
@@ -21,6 +24,7 @@ mod drop_down_button;
 mod drop_down_chevron;
 mod expander;
 mod flyout;
+mod grid;
 mod hyperlink;
 mod interaction;
 mod math_block;
@@ -51,6 +55,10 @@ mod toggle_switch;
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
 };
+pub use self::border::{
+    BRUSH_TRANSITION_DEFAULT_MS, BackgroundSizing, BorderSettings, BrushTransition, fluent_border,
+    fluent_border_empty,
+};
 pub use self::button::{
     ButtonAppearance, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, fluent_button, fluent_button_with,
     fluent_icon_button, fluent_repeat_button, fluent_repeat_button_with, fluent_toggle_button,
@@ -67,6 +75,7 @@ pub use self::expander::{
 pub use self::flyout::{
     FlyoutHandle, FlyoutPlacementMode, FlyoutSettings, fluent_flyout, fluent_flyout_with_open,
 };
+pub use self::grid::{GridBuilder, GridLength, GridSettings, fluent_grid};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
 pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};

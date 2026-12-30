@@ -61,6 +61,8 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
+| Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
+| Grid | `fluent_grid`, `GridSettings`, `GridBuilder`, `GridLength` | [grid.md](docs/controls/grid.md) | `grid` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -73,9 +75,14 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
 | Popup | `fluent_popup`, `fluent_popup_with_open`, `fluent_popup_with_events`, `PopupSettings`, `PopupEvents`, `PopupPlacementMode`, `LightDismissOverlayMode`, `PopupThemeTransition` | [popup.md](docs/controls/popup.md) | `popup` |
 | TeachingTip | `fluent_teaching_tip`, `fluent_teaching_tip_with_open`, `TeachingTipSettings`, `TeachingTipEvents`, `TeachingTipPlacementMode`, `TeachingTipHeroContentPlacementMode`, `TeachingTipTailVisibility`, `TeachingTipCloseReason` | [teaching-tip.md](docs/controls/teaching-tip.md) | `teaching_tip` |
+| Border | `fluent_border`, `fluent_border_empty`, `BorderSettings`, `BackgroundSizing`, `BrushTransition` | [border.md](docs/controls/border.md) | `border` |
 | Expander | `fluent_expander`, `fluent_expander_with_header`, `ExpanderSettings`, `ExpandDirection` | [expander.md](docs/controls/expander.md) | `expander` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
+
+Canvas 是 WinUI 的绝对定位面板：子元素按 `Canvas.Left`、`Canvas.Top` 与 `Canvas.ZIndex` 放置，以无限可用空间测量且不被裁剪；自身期望尺寸恒为 0 × 0，可绘制可选的 `Panel.Background`（默认透明），没有模板、视觉状态或动画，因此偏移、层叠与背景的响应式变化即时生效。见 [canvas.md](docs/controls/canvas.md)。
+
+Grid 是 WinUI 的行列布局面板：`RowDefinitions` / `ColumnDefinitions` 接收 `Auto`、星号与像素 `GridLength`，`RowSpacing` / `ColumnSpacing`、内边距、描边颜色与宽度、`CornerRadius`、`Background` 控制外观，每个子元素带可响应式的零基 `row`、`column`、`row_span`、`column_span` 与 `z_index` 放置。定义映射为 NSH CSS grid 轨道，并给每个子元素写入显式网格线；两轴定义都为空时子元素重叠在单格，索引与跨度按 WinUI 规则夹取。Grid 没有模板、视觉状态或动画。见 [grid.md](docs/controls/grid.md)。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 
@@ -105,6 +112,8 @@ ColorPicker 对应 WinUI 的色相 / 饱和度取色面（方盒或圆环）、�
 
 Popup 是 WinUI 的浮层基础控件：单个 `child` 叠在窗口内容之上，没有默认模板与默认过渡；按 `PlacementTarget` / `DesiredPlacement` 放置（支持 RTL 镜像与两轮越界翻转，偏移在翻转后加入），支持轻关闭（消费外部按压、Escape 关闭、焦点移入并在关闭时返回）、`#4D000000` 遮罩与 `Auto` / `On` / `Off` 模式，以及可选的 `PopupThemeTransition`（367 ms `cubic-bezier(0.1,0.9,0.2,1.0)` 位移、延迟 83 ms 后线性 83 ms 淡入、关闭保持位移 0 并线性 83 ms 淡出、减少动效）。弹层由窗口内 overlay 承载并限制在窗口内；API、状态矩阵、偏差与动画证据见 [popup.md](docs/controls/popup.md)。
 
+Border 是 WinUI 的装饰性单子元素容器：支持 `Background`、`BackgroundSizing`（`InnerBorderEdge` / `OuterBorderEdge`）、`BorderBrush`、`BorderThickness`、`CornerRadius`、`Padding` 与可选的 `BackgroundTransition`。描边和内边距始终占用布局（透明描边也占位），空边框量到描边加内边距，子元素不裁剪到圆角，自身没有模板、视觉状态或独立 UIA 节点。只有 `Background` 有过渡：`BrushTransition` 默认 150 ms 线性 RGB（夹取到 1 ms–24 天），全透明目标即时生效，透明 → 颜色淡入，中途改变从当前在屏颜色重播完整时长，减少动效即时；`BorderBrush`、几何与内边距即时更新。笔刷模型（纯色 `AdaptiveColor`）、矩形命中、NSH 布局取整、未实现 `ChildTransitions` 等偏差与实测见 [border.md](docs/controls/border.md)。
+
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 的 `on_open_change` 表示请求。回调返回后，`Some(open)` 以调用方为准，`None` 则由组件在本地应用本次请求。详见[菜单开合](docs/controls/drop-down-button.md#菜单开合)。
@@ -114,7 +123,7 @@ DropDownButton、SplitButton 与 ToggleSplitButton 的 `on_open_change` 表示�
 独立样张：`dialog`、`text_input` 和 `carousel`。
 
 - **NavigationView**（[`src/navigation_view.rs`](src/navigation_view.rs)）：支持嵌套分组、响应式三档侧栏、搜索、返回历史、无障碍语义，以及 `navigation_view_with_content_background` + `Palette::content_layer()` 透出窗口材质；浮动侧栏采用窗口内 Acrylic（高对比度或关闭透明效果时实色回退）。
-- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：基于 NSH 原生模态容器，支持 250 ms 缩放与淡入淡出、减少动效和键盘循环。每次打开聚焦默认样式的取消按钮；主操作使用 Accent。关闭卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。
+- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：按 WinUI `ContentDialog` 模板与 `ContentDialogOpenCloseThemeTransition` 实现的原生模态弹窗：卡片 320–548 × 184–756 DIP、圆角 8、1 DIP 描边、24 DIP 内边距，内容区用 `ContentDialogTopOverlay` 与 1 DIP 分隔线。打开缩放 1.05→1.0（250 ms `cubic-bezier(0,0,0,1)`），关闭 1.0→1.05（167 ms 同曲线），卡片与遮罩透明度 83 ms 线性；减少动效即时。`fluent_dialog` 每次打开聚焦默认主操作（Accent、居左，与 Cancel 等宽）；`fluent_dialog_with_settings` + `DialogSettings` / `ContentDialogButton` 支持隐藏主操作或 Close、把默认按钮设为 `None` / `Primary` / `Close`，`None` 时全部使用 Default 外观且初始焦点落到首个命令按钮；单按钮占右半列，无按钮折叠命令区。Escape 与返回键关闭，点击遮罩不关闭；退出期间关闭命中测试但按钮保持可用。卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。对照与偏差见 [Dialog](docs/controls/dialog.md)。
 - **TextInput**（[`src/text_input.rs`](src/text_input.rs)）：原生单行输入，支持受控值、UTF-16 选区、提交、只读、禁用及密码遮罩（样张提供聚焦时 `F2` 切换）。
 - **Carousel**（[`src/carousel.rs`](src/carousel.rs)）：支持两侧预览、方向键循环切换、反向重定向与减少动效。两页起显示标准 Default 按钮和页码；UIA 组名描述当前页，预览不重复暴露。
 - **Form**（[`src/form.rs`](src/form.rs)）：提供 `Field`、`Label`、`Textarea` 表单校验组合。
