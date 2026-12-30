@@ -214,14 +214,37 @@ impl Palette {
         }
     }
 
-    /// `ContentDialogBorderBrush`: in light the dialog leans on the elevation
-    /// stroke (16% black), in dark on the card stroke (10% white), and in high
-    /// contrast on the text colour, which is what WinUI's three dictionaries do.
+    /// `ContentDialogBorderBrush`: `SurfaceStrokeColorDefault`, a 40 % grey
+    /// (`#66757575`) in both the light and dark dictionaries, and the text
+    /// colour in high contrast.
     pub const fn overlay_edge(self) -> AdaptiveColor {
         if self.high_contrast {
             self.ink
         } else {
-            edge(shade(41.0 / 255.0), shade(25.0 / 255.0))
+            edge(
+                grey(117.0 / 255.0, 102.0 / 255.0),
+                grey(117.0 / 255.0, 102.0 / 255.0),
+            )
+        }
+    }
+
+    /// `ContentDialogTopOverlay` (`LayerFillColorAlt`): opaque white in light,
+    /// 5 % white in dark, and transparent in high contrast.
+    pub(crate) const fn content_dialog_top(self) -> AdaptiveColor {
+        if self.high_contrast {
+            AdaptiveColor::TRANSPARENT
+        } else {
+            edge(veil(1.0), veil(13.0 / 255.0))
+        }
+    }
+
+    /// `ContentDialogSeparatorBorderBrush` (`CardStrokeColorDefault`): the
+    /// hairline under the dialog content, or the text colour in high contrast.
+    pub(crate) const fn content_dialog_separator(self) -> AdaptiveColor {
+        if self.high_contrast {
+            self.ink
+        } else {
+            Self::CARD_EDGE
         }
     }
 
@@ -380,11 +403,16 @@ impl Palette {
         )
     }
 
+    /// `ContentDialogSmokeFill`: `SmokeFillColorDefault` (`#4D000000`, 30 %
+    /// black) in light and dark, and the window colour at 80 % opacity in high
+    /// contrast.
     pub(crate) fn scrim(self) -> Hsla {
         if self.high_contrast {
-            self.canvas.light
+            let mut color = self.canvas.light;
+            color.a = 0.8;
+            color
         } else {
-            hsla(0.0, 0.0, 0.0, 0.4)
+            shade(77.0 / 255.0)
         }
     }
 }
@@ -670,6 +698,35 @@ mod tests {
         assert_eq!(edge.dark, grey(117.0 / 255.0, 102.0 / 255.0));
         let contrast = FluentTheme::system().with_high_contrast_preview().palette();
         assert_eq!(contrast.surface_edge(), contrast.ink);
+    }
+
+    #[test]
+    fn content_dialog_uses_its_own_winui_tokens() {
+        let palette = Palette::STANDARD;
+        // SurfaceStrokeColorDefault is #66757575 in both dictionaries.
+        let border = grey(117.0 / 255.0, 102.0 / 255.0);
+        assert_eq!(palette.overlay_edge().light, border);
+        assert_eq!(palette.overlay_edge().dark, border);
+        // LayerFillColorAlt: white in light, #0DFFFFFF in dark.
+        assert_eq!(palette.content_dialog_top().light, veil(1.0));
+        assert_eq!(palette.content_dialog_top().dark, veil(13.0 / 255.0));
+        // CardStrokeColorDefault, the separator under the content.
+        assert_eq!(
+            palette.content_dialog_separator().light,
+            shade(15.0 / 255.0)
+        );
+        assert_eq!(palette.content_dialog_separator().dark, shade(25.0 / 255.0));
+        // SmokeFillColorDefault is #4D000000 in light and dark.
+        assert_eq!(palette.scrim(), shade(77.0 / 255.0));
+        assert!((palette.scrim().a - 77.0 / 255.0).abs() < 1e-6);
+
+        let contrast = FluentTheme::system().with_high_contrast_preview().palette();
+        assert_eq!(contrast.overlay_edge(), contrast.ink);
+        assert_eq!(contrast.content_dialog_top(), AdaptiveColor::TRANSPARENT);
+        assert_eq!(contrast.content_dialog_separator(), contrast.ink);
+        let smoke = contrast.scrim();
+        assert_eq!(smoke.a, 0.8);
+        assert_eq!(smoke.l, contrast.canvas.light.l);
     }
 
     #[test]

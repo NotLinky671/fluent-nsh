@@ -113,7 +113,7 @@ DropDownButton、SplitButton 与 ToggleSplitButton 的 `on_open_change` 表示�
 独立样张：`dialog`、`text_input` 和 `carousel`。
 
 - **NavigationView**（[`src/navigation_view.rs`](src/navigation_view.rs)）：支持嵌套分组、响应式三档侧栏、搜索、返回历史、无障碍语义，以及 `navigation_view_with_content_background` + `Palette::content_layer()` 透出窗口材质；浮动侧栏采用窗口内 Acrylic（高对比度或关闭透明效果时实色回退）。
-- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：基于 NSH 原生模态容器，支持 250 ms 缩放与淡入淡出、减少动效和键盘循环。每次打开聚焦默认样式的取消按钮；主操作使用 Accent。关闭卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。
+- **Dialog**（[`src/dialog.rs`](src/dialog.rs)）：按 WinUI `ContentDialog` 模板与 `ContentDialogOpenCloseThemeTransition` 实现的原生模态弹窗：卡片 320–548 × 184–756 DIP、圆角 8、1 DIP 描边、24 DIP 内边距，内容区用 `ContentDialogTopOverlay` 与 1 DIP 分隔线。打开缩放 1.05→1.0（250 ms `cubic-bezier(0,0,0,1)`），关闭 1.0→1.05（167 ms 同曲线），卡片与遮罩透明度 83 ms 线性；减少动效即时。`fluent_dialog` 每次打开聚焦默认主操作（Accent、居左，与 Cancel 等宽）；`fluent_dialog_with_settings` + `DialogSettings` / `ContentDialogButton` 支持隐藏主操作或 Close、把默认按钮设为 `None` / `Primary` / `Close`，`None` 时全部使用 Default 外观且初始焦点落到首个命令按钮；单按钮占右半列，无按钮折叠命令区。Escape 与返回键关闭，点击遮罩不关闭；退出期间关闭命中测试但按钮保持可用。卸载后请求回焦，`on_focus_return` 只表示已尝试，实际焦点请用 `trigger.on_focus_in` 观察。对照与偏差见 [Dialog](docs/controls/dialog.md)。
 - **TextInput**（[`src/text_input.rs`](src/text_input.rs)）：原生单行输入，支持受控值、UTF-16 选区、提交、只读、禁用及密码遮罩（样张提供聚焦时 `F2` 切换）。
 - **Carousel**（[`src/carousel.rs`](src/carousel.rs)）：支持两侧预览、方向键循环切换、反向重定向与减少动效。两页起显示标准 Default 按钮和页码；UIA 组名描述当前页，预览不重复暴露。
 - **Form**（[`src/form.rs`](src/form.rs)）：提供 `Field`、`Label`、`Textarea` 表单校验组合。
