@@ -169,6 +169,14 @@ impl Palette {
     }
 
     pub(crate) const CARD_EDGE: AdaptiveColor = edge(shade(15.0 / 255.0), shade(25.0 / 255.0));
+    /// `SurfaceStrokeColorDefault` (`#66757575`): the outline of overlay
+    /// surfaces such as the Gallery Popup card. It is the same translucent
+    /// grey in both themes, so it composites to about 200 over white and 71
+    /// over the dark surface.
+    const SURFACE_STROKE_DEFAULT: AdaptiveColor = edge(
+        grey(117.0 / 255.0, 102.0 / 255.0),
+        grey(117.0 / 255.0, 102.0 / 255.0),
+    );
     /// The soft end of the elevation stroke, `ControlStrokeColorDefault` (5.9 %
     /// black, 7.1 % white) composited on the page base.
     ///
@@ -214,6 +222,17 @@ impl Palette {
             self.ink
         } else {
             edge(shade(41.0 / 255.0), shade(25.0 / 255.0))
+        }
+    }
+
+    /// WinUI's `SurfaceStrokeColorDefault`, the outline of overlay surfaces
+    /// such as the Gallery Popup card: `#66757575` in both themes and the
+    /// text colour in high contrast.
+    pub const fn surface_stroke(self) -> AdaptiveColor {
+        if self.high_contrast {
+            self.ink
+        } else {
+            Self::SURFACE_STROKE_DEFAULT
         }
     }
 
@@ -625,6 +644,16 @@ mod tests {
         assert_eq!(edge.dark, shade(51.0 / 255.0));
         let contrast = FluentTheme::system().with_high_contrast_preview().palette();
         assert_eq!(contrast.flyout_edge(), contrast.ink);
+    }
+
+    #[test]
+    fn surface_stroke_is_the_winui_overlay_outline() {
+        let stroke = Palette::STANDARD.surface_stroke();
+        let expected = grey(117.0 / 255.0, 102.0 / 255.0);
+        assert_eq!(stroke.light, expected);
+        assert_eq!(stroke.dark, expected);
+        let contrast = FluentTheme::system().with_high_contrast_preview().palette();
+        assert_eq!(contrast.surface_stroke(), contrast.ink);
     }
 
     #[test]

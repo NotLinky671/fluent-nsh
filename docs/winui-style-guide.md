@@ -35,6 +35,7 @@ WinUI 以中性的窗口底色、内容层、控件填充和描边建立层级�
 | `SolidBackgroundFillColorBase` | `#F3F3F3` | `#202020` |
 | `LayerFillColorDefault` | `#80FFFFFF` | `#4C3A3A3A` |
 | `CardStrokeColorDefault` | `#0F000000` | `#19000000` |
+| `SurfaceStrokeColorDefault` | `#66757575` | `#66757575` |
 | `SurfaceStrokeColorFlyout` | `#0F000000` | `#33000000` |
 | `TextFillColorPrimary` | `#E4000000` | `#FFFFFF` |
 | `TextFillColorSecondary` | `#9E000000` | `#C5FFFFFF` |
