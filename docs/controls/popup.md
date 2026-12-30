@@ -120,7 +120,7 @@ fluent_popup_with_events(
 | Open（`transition = None` 或减少动效） | 位于最终位置，`opacity = 1` | `light_dismiss` 且模式 `On` 时显示 | 轻关闭层消费外部按压；弹层内控件接收事件；`light_dismiss` 打开后焦点移入弹层 | `opened`；遮罩按压或 Escape 请求 `on_open_change(false)` |
 | Open（`PopupThemeTransition` 播放中） | 从 `(from_horizontal_offset, from_vertical_offset)` 滑向 `(0,0)`，延迟后淡入 | 与子内容同时间线淡入，位移 0 | 同上；命中位置使用最终放置位置 | 同上 |
 | Closing（有过渡） | 保持在最终位置（位移归 0），从当前透明度淡出，淡出结束后卸载 | 关闭开始即移除 | 弹层 overlay `pointer_events = None`，不拦截输入；焦点在关闭提交后返回 | `closed` 在关闭开始时触发 |
-| Closing（瞬关或减少动效） | 下一次提交卸载 | 关闭开始即移除 | 同上 | `closed` 在关闭开始时触发 |
+| Closing（瞬关或减少动效） | 下一次提交卸载 | 关闭开始即移除 | 同上；若 `closed` 回调立即重新打开，旧关闭的回焦与卸载都跳过 | `closed` 在关闭开始时触发 |
 | `light_dismiss = false`（任意打开状态） | 同对应打开状态 | 不挂载 | 不消费外部按压、不处理 Escape、不移动或返回焦点 | 仅内容自行请求开合时回调 |
 | 打开/关闭途中切到减少动效 | 直接落到终态（打开：位移 0、`opacity = 1`；关闭：卸载） | 按对应终态 | 焦点按对应路径返回 | 不重复触发 |
 
@@ -144,7 +144,7 @@ fluent_popup_with_events(
 
 - 弹层不是独立的 `NshPopup` 窗口，而是挂在主窗口内的 `overlay().inset_0()` 上：声明节点是零尺寸视图，`watch_measure` 读取其根坐标与根窗口尺寸，`watch_measure` 读取目标矩形，子内容包装层的 `on_layout` 读取实际宽高。放置结果由 `place_popup` 计算后，包装层用绝对 `left` / `top` 定位，而不是 CSS `translate`——NSH 0.11.1 的命中测试不计 CSS 变换，绝对定位保证绘制与命中一致；`PopupThemeTransition` 的位移只用于视觉动画。
 - 打开动画首帧先设为起始偏移与 `opacity = 0`，在 `on_layout` 得到非零尺寸后经 `request_animation_frame` 启动位移与带延迟透明度，避免布局未完成时在错误位置播放；`generation` 记录每次开合，旧异步完成回调不能覆盖新状态。
-- 关闭时先把位移 `set(0)` 再让透明度从当前值向 0；淡出结束且代号匹配才清除 `closing` / `positioned` / `mounted`。瞬关/减少动效时保留挂载到 `after_render` 回焦后再卸载，避免同一提交内焦点目标丢失。
+- 关闭时先把位移 `set(0)` 再让透明度从当前值向 0；淡出结束且代号匹配才清除 `closing` / `positioned` / `mounted`。瞬关/减少动效时保留挂载到 `after_render` 回焦后再卸载，避免同一提交内焦点目标丢失；`after_render` 回调先检查当前是否已重新打开，并在 `generation` 与 `closing` 仍属于本次关闭时才卸载，重新打开后旧关闭不再回焦或卸载新弹层。有过渡的关闭同样只在仍关闭时回焦。
 - 探针按 `PrintWindow` 帧记录时间与像素，时间以点击前的 `perf_counter` 为起点，受采样线程、挂载延迟与 150% DPI 像素取整影响：
   - 打开首次可见延迟 `>= 40 ms` 用于发现 83 ms 透明延迟缺失或错位，不宣称等于 83 ms；实测 122–149 ms 包含延迟、挂载与采样阻塞。
   - 淡入时长阈值 `40..260 ms` 且至少两个中间透明度值（官方 83 ms，实测 60–86 ms）。
@@ -156,7 +156,7 @@ fluent_popup_with_events(
 
 ## 键盘、焦点与辅助技术
 
-- `light_dismiss = true` 时，打开后经 `after_render` 调用弹层容器 `focus()`，焦点进入弹层（探针确认没有控件聚焦时焦点集合为空且不留在触发按钮）；关闭提交时 `return_focus` 把焦点还给 `focus_return`，否则 `placement_target`，两者都没有则 `blur()`。探针确认 `Close`、外部按压、空白处按压、Escape 关闭后焦点都回到 `Show Popup (using Offset)`。`light_dismiss = false` 时打开/关闭都不移动焦点（探针确认关闭后焦点不在 `Show`）。
+- `light_dismiss = true` 时，打开后经 `after_render` 调用弹层容器 `focus()`，焦点进入弹层（探针确认没有控件聚焦时焦点集合为空且不留在触发按钮）；关闭提交时 `return_focus` 把焦点还给 `focus_return`，否则 `placement_target`，两者都没有则 `blur()`。探针确认 `Close`、外部按压、空白处按压、Escape 关闭后焦点都回到 `Show Popup (using Offset)`。`closed` 回调内立即重新打开时，旧关闭排队的回焦被跳过，焦点留在新打开的弹层，之后再次关闭仍能正常返回。`light_dismiss = false` 时打开/关闭都不移动焦点（探针确认关闭后焦点不在 `Show`）。
 - `Escape` 只在 `light_dismiss = true` 时通过弹层 `on_cancel` 请求关闭；没有轻关闭时 Escape 留给窗口。
 - 轻关闭层是 `focusable(false)`、`accessibility_elements_hidden(true)` 的遮罩，不进入 Tab 顺序也不重复暴露；弹层内容保持调用方的 UIA 角色与名称。`child` 内控件在打开时正常出现在 UIA 树中（探针用 `Simple Popup`、`Close`、标题与滑块读取状态）。
 - 弹层容器在 `light_dismiss = true` 时 `focusable(true)`，没有轻关闭时不可聚焦；`Popup` 本身不额外提供 UIA 角色或 `ExpandCollapsePattern`（WinUI `Popup` 也不暴露为独立控件），开合状态由调用方的触发器或样张读数呈现。
@@ -183,7 +183,7 @@ cargo run --locked -p fluent-nsh-showcase --bin popup
 
 ## 验证
 
-- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib popup` 覆盖：默认值、全部 13 种放置模式（LTR 与 RTL）、越界翻转与二次翻转、偏移在翻转后加入、`ActualPlacement` 事件、打开/关闭与事件次数、轻关闭外部按压消费与 Escape、焦点移入与返回、无轻关闭时不拦截、减少动效、PopupThemeTransition 常量与位移/透明曲线采样；`cargo test --locked -p fluent-nsh --lib surface_stroke` 覆盖 `SurfaceStrokeColorDefault` 浅/深色 `#66757575` 与高对比度 `ink`。
+- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib popup` 覆盖：默认值、全部 13 种放置模式（LTR 与 RTL）、越界翻转与二次翻转、偏移在翻转后加入、`ActualPlacement` 事件、打开/关闭与事件次数、轻关闭外部按压消费与 Escape、焦点移入与返回、无轻关闭时不拦截、减少动效、PopupThemeTransition 常量与位移/透明曲线采样；`reopening_in_closed_keeps_an_instant_popup_mounted` 与 `reopening_in_closed_keeps_focus_for_the_next_close` 覆盖瞬关后在 `closed` 回调内立即重开时旧 `after_render` 不卸载新弹层、不抢走焦点，以及再次关闭仍把焦点还给目标；`cargo test --locked -p fluent-nsh --lib surface_stroke` 覆盖 `SurfaceStrokeColorDefault` 浅/深色 `#66757575` 与高对比度 `ink`。
 - Windows 原生探针（不移动真实鼠标、不激活窗口，全部通过 `PostMessageW`、UIA 读取和 `PrintWindow` 窗口截图）：
 
 ```sh

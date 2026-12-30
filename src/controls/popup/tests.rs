@@ -671,6 +671,135 @@ fn actual_placement_reports_the_placed_side() {
     );
 }
 
+#[component]
+fn ReopenOnClose() -> impl IntoElement {
+    let open = signal(true);
+    let opened = signal(0);
+    let closed = signal(0);
+    let controlled: Prop<Option<bool>> = computed(move || Some(open.get())).into();
+    view()
+        .child(text(move || {
+            SharedString::from(format!(
+                "open={} opened={} closed={}",
+                open.get(),
+                opened.get(),
+                closed.get()
+            ))
+        }))
+        .child(fluent_popup_with_events(
+            controlled,
+            false,
+            move |next| open.set(next),
+            PopupSettings::new().light_dismiss(true),
+            PopupEvents::new()
+                .opened(move || opened.update(|n| *n += 1))
+                .closed(move || {
+                    closed.update(|n| *n += 1);
+                    open.set(true);
+                }),
+            || view().child(text("Popup body")).into_element(),
+        ))
+}
+
+#[test]
+fn reopening_in_closed_keeps_an_instant_popup_mounted() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<ReopenOnClose>(|| ()));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("Popup body"));
+    assert!(tree.has_text("open=true opened=1 closed=0"));
+
+    assert!(escape(&mut core));
+    settle(&mut core, &mut tree);
+    assert!(
+        tree.has_text("open=true opened=2 closed=1"),
+        "texts: {:?}",
+        tree.texts
+    );
+    assert!(
+        tree.has_text("Popup body"),
+        "the queued unmount must not hide the reopened popup"
+    );
+}
+
+#[component]
+fn ReopenOnCloseFocus() -> impl IntoElement {
+    let open = signal(false);
+    let closed = signal(0);
+    let trigger = element_ref();
+    let controlled: Prop<Option<bool>> = computed(move || Some(open.get())).into();
+    view()
+        .child(text(move || {
+            SharedString::from(format!("closed={}", closed.get()))
+        }))
+        .child(
+            nsh_base::button()
+                .element_ref(&trigger)
+                .accessibility_label("Open")
+                .on_press(move || open.set(true)),
+        )
+        .child(fluent_popup_with_events(
+            controlled,
+            false,
+            move |next| open.set(next),
+            PopupSettings::new()
+                .placement_target(Some(trigger))
+                .desired_placement(PopupPlacementMode::BottomEdgeAlignedLeft)
+                .light_dismiss(true),
+            PopupEvents::new().closed(move || {
+                let count = closed.get_untracked() + 1;
+                closed.set(count);
+                if count == 1 {
+                    open.set(true);
+                }
+            }),
+            || view().child(text("Popup body")).into_element(),
+        ))
+}
+
+#[test]
+fn reopening_in_closed_keeps_focus_for_the_next_close() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<ReopenOnCloseFocus>(|| ()));
+    settle(&mut core, &mut tree);
+    let open = tree.by_label("Open").expect("open button");
+    assert!(core.component_event(open, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("Popup body"));
+    assert!(tree.has_text("closed=0"));
+
+    // Closing reopens immediately: the stale close keeps its hands off the
+    // reopened popup's focus.
+    tree.focus_commands.clear();
+    assert!(escape(&mut core));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("Popup body"));
+    assert!(tree.has_text("closed=1"));
+    assert!(
+        !tree.focus_commands.contains(&open),
+        "the stale close returned focus to the trigger: {:?}",
+        tree.focus_commands
+    );
+    assert!(
+        !tree.focus_commands.is_empty(),
+        "focus moved into the reopened popup"
+    );
+
+    // The second close is final and returns focus to the trigger.
+    tree.focus_commands.clear();
+    assert!(escape(&mut core));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("closed=2"));
+    assert!(!tree.has_text("Popup body"));
+    assert!(
+        tree.focus_commands.contains(&open),
+        "focus returned to the trigger: {:?}",
+        tree.focus_commands
+    );
+}
+
 #[test]
 fn motion_follows_popup_theme_transition() {
     assert_eq!(SHOW_TRANSLATE_MS, 367.0);

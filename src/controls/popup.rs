@@ -803,16 +803,23 @@ pub fn fluent_popup_with_events(
                 let instant = reduced || settings.transition.get_untracked().is_none();
                 if instant {
                     // Keep the overlay mounted through this commit so focus can
-                    // return from it; the next commit unmounts it.
+                    // return from it; the next commit unmounts it. A reopen in
+                    // the Closed callback bumps the generation first: that
+                    // close's focus return and unmount no longer apply.
                     closing.set(true);
                     x.set(0.0);
                     y.set(0.0);
                     after_render(move || {
+                        if is_open.get_untracked() {
+                            return;
+                        }
                         return_focus();
-                        closing.set(false);
-                        positioned.set(false);
-                        mounted.set(false);
-                        opacity.set(0.0);
+                        if generation.get_untracked() == id && closing.get_untracked() {
+                            closing.set(false);
+                            positioned.set(false);
+                            mounted.set(false);
+                            opacity.set(0.0);
+                        }
                     });
                 } else {
                     // PopupThemeTransition's hide storyboard holds translation
@@ -821,7 +828,11 @@ pub fn fluent_popup_with_events(
                     y.set(0.0);
                     closing.set(true);
                     let end = opacity.timing(0.0, HIDE_OPACITY_MS, Easing::Linear);
-                    after_render(return_focus);
+                    after_render(move || {
+                        if !is_open.get_untracked() {
+                            return_focus();
+                        }
+                    });
                     spawn(async move {
                         if end.await && generation.get_untracked() == id && closing.get_untracked()
                         {

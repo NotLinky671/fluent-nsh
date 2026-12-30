@@ -1,5 +1,15 @@
 # Windows 组件库与独立样张验证记录
 
+## Popup 瞬关后在 Closed 回调内重开修复（2026-12-30）
+
+基线：分支 `Popup` 的工作树 `.agents/worktrees/Popup`，在 `9f1e469` 上修复评审发现的问题「瞬关路径的 `after_render` 回调缺少代号与当前打开状态检查：在 `Closed` 回调中立即重开时，旧回调会把新弹层卸载，且可能抢走焦点」。环境同下：Windows 11 x64 26300、150% DPI、NSH 0.11.1、rustc 1.98.0、Python 3.14.7 / Pillow 13.0.0。
+
+- **复现与旧实现失败**。在 `src/controls/popup/tests.rs` 新增 `reopening_in_closed_keeps_an_instant_popup_mounted`（默认 `transition = None`，`light_dismiss = true`，`Closed` 回调同步 `open.set(true)`）和 `reopening_in_closed_keeps_focus_for_the_next_close`（带 `placement_target`，首次关闭重开、第二次关闭返回焦点）。修复前运行 `cargo test --locked -p fluent-nsh --lib reopening_in_closed`，第一项在 `the queued unmount must not hide the reopened popup` 处失败：`open=true opened=2 closed=1` 但 `Popup body` 已被旧 `after_render` 回调卸载。
+- **修复**。`src/controls/popup.rs` 的瞬关/减少动效关闭路径在 `after_render` 回调开头检查 `is_open`：若 `Closed` 回调已重新打开，直接返回，既不调用 `return_focus`，也不清除状态；仍关闭时才回焦，并且只有 `generation == id && closing` 仍属于本次关闭时才清除 `closing` / `positioned` / `mounted` 与透明度。有过渡的关闭路径的 `after_render` 回焦同样只在 `!is_open` 时执行，避免旧关闭抢走新打开弹层的焦点；其淡出完成回调原有的 `generation`/`closing` 检查保持不变。公开 API、默认 `transition = None`、动画参数与样式均未改变。
+- **工程验证（只编译 Popup 样张）**。`cargo fmt --all --check`、`cargo clippy --locked -p fluent-nsh --all-targets -- -D warnings`、`cargo test --locked -p fluent-nsh --lib popup`（18 项通过：17 项 `controls::popup` 含两项新增回归 + 1 项匹配过滤器的 `calendar_date_picker` 动效测试）、`cargo build --locked -p fluent-nsh-showcase --bin popup`、`cargo test --locked -p fluent-nsh-showcase --bin popup`（1 项通过）全部通过。日志在 `target/popup-feedback/fix-check.log`；最终样张二进制 SHA-256 为 `3cde87c1b1fb7f5c30b021a63d5df7dbd580b413778199759a5f79b1def212a4`。未运行 `--workspace` 构建/测试、其他 Showcase 二进制与 `cargo doc`：沿用用户只编译当前 Popup 样张的限制。
+- **原生探针回归**。`python scripts/windows/smoke_popup.py --exe target/debug/popup.exe --out target/popup-smoke-fix` 九个用例全部通过（`light`、`dark`、`high-contrast-preview`、`reduced-motion`、`no-transition`、`slide`、`overlay-on`、`no-light-dismiss`、`near-bottom`），见 `target/popup-feedback/probe-fix.log` 与 `target/popup-smoke-fix/`；全程未调用 `SetCursorPos`/`SetForegroundWindow`，不注入真实鼠标或键盘，交互只用 `PostMessageW`、UIA 读取和 `PrintWindow`。`python scripts/windows/test_smoke_popup.py` 30 项反例继续通过，见 `target/popup-feedback/py-tests-fix.log`。
+- **未验证与偏差**。`Closed` 回调内立即重开由无窗口单测覆盖（修复前失败、修复后通过），未在原生窗口探针中新增该交互路径；其余原生动画、边框、遮罩、焦点与瞬切行为由上述九用例回归确认无变化。其余未验证项沿用上一节。
+
 ## Popup 开合动效与官方外边框修复（2026-12-30）
 
 基线：分支 `Popup` 的工作树 `.agents/worktrees/Popup`，在 `c589515` 上继续处理用户反馈「1.没有打开和关闭动画 2.加一个外边框，参数你去看官方仓库的」。环境：Windows 11 x64 26300、150% DPI、NSH 0.11.1、rustc 1.98.0、Python 3.14.7 / Pillow 13.0.0。对照上游固定提交 `144a053` 与 Gallery `6da9e3a`。
