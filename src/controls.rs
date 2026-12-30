@@ -3,6 +3,7 @@
 use nsh_core::prelude::AdaptiveColor;
 
 mod auto_suggest_box;
+mod border;
 mod button;
 mod calendar_date_picker;
 mod calendar_view;
@@ -49,6 +50,10 @@ mod toggle_switch;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
+};
+pub use self::border::{
+    BRUSH_TRANSITION_DEFAULT_MS, BackgroundSizing, BorderSettings, BrushTransition, fluent_border,
+    fluent_border_empty,
 };
 pub use self::button::{
     ButtonAppearance, REPEAT_DELAY_MS, REPEAT_INTERVAL_MS, fluent_button, fluent_button_with,

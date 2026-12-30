@@ -73,6 +73,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | ColorPicker | `fluent_color_picker`, `ColorPickerSettings`, `ColorSpectrumShape` | [color-picker.md](docs/controls/color-picker.md) | `color_picker` |
 | Popup | `fluent_popup`, `fluent_popup_with_open`, `fluent_popup_with_events`, `PopupSettings`, `PopupEvents`, `PopupPlacementMode`, `LightDismissOverlayMode`, `PopupThemeTransition` | [popup.md](docs/controls/popup.md) | `popup` |
 | TeachingTip | `fluent_teaching_tip`, `fluent_teaching_tip_with_open`, `TeachingTipSettings`, `TeachingTipEvents`, `TeachingTipPlacementMode`, `TeachingTipHeroContentPlacementMode`, `TeachingTipTailVisibility`, `TeachingTipCloseReason` | [teaching-tip.md](docs/controls/teaching-tip.md) | `teaching_tip` |
+| Border | `fluent_border`, `fluent_border_empty`, `BorderSettings`, `BackgroundSizing`, `BrushTransition` | [border.md](docs/controls/border.md) | `border` |
 
 Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到最大值。默认 `StepValues` 保留零基点。
 
@@ -103,6 +104,8 @@ TextBox 是调用方持有值的单行 / 多行输入框，带可选标题、占
 ColorPicker 对应 WinUI 的色相 / 饱和度取色面（方盒或圆环）、明度与可选的 Alpha 滑块、预览以及 RGB / HSV / Hex 文本输入，带可见性开关、Alpha 开关、`PreviousColor` 分半预览和 Gallery 式样张。取色面始终按满明度绘制，色相单独保存，拖过灰色不会丢失色相。`change` 是提案；不提供水平方向与其它 spectrum components，偏差见 [color-picker.md](docs/controls/color-picker.md)。
 
 Popup 是 WinUI 的浮层基础控件：单个 `child` 叠在窗口内容之上，没有默认模板与默认过渡；按 `PlacementTarget` / `DesiredPlacement` 放置（支持 RTL 镜像与两轮越界翻转，偏移在翻转后加入），支持轻关闭（消费外部按压、Escape 关闭、焦点移入并在关闭时返回）、`#4D000000` 遮罩与 `Auto` / `On` / `Off` 模式，以及可选的 `PopupThemeTransition`（367 ms `cubic-bezier(0.1,0.9,0.2,1.0)` 位移、延迟 83 ms 后线性 83 ms 淡入、关闭保持位移 0 并线性 83 ms 淡出、减少动效）。弹层由窗口内 overlay 承载并限制在窗口内；API、状态矩阵、偏差与动画证据见 [popup.md](docs/controls/popup.md)。
+
+Border 是 WinUI 的装饰性单子元素容器：支持 `Background`、`BackgroundSizing`（`InnerBorderEdge` / `OuterBorderEdge`）、`BorderBrush`、`BorderThickness`、`CornerRadius`、`Padding` 与可选的 `BackgroundTransition`。描边和内边距始终占用布局（透明描边也占位），空边框量到描边加内边距，子元素不裁剪到圆角，自身没有模板、视觉状态或独立 UIA 节点。只有 `Background` 有过渡：`BrushTransition` 默认 150 ms 线性 RGB（夹取到 1 ms–24 天），全透明目标即时生效，透明 → 颜色淡入，中途改变从当前在屏颜色重播完整时长，减少动效即时；`BorderBrush`、几何与内边距即时更新。笔刷模型（纯色 `AdaptiveColor`）、矩形命中、NSH 布局取整、未实现 `ChildTransitions` 等偏差与实测见 [border.md](docs/controls/border.md)。
 
 DropDownButton、SplitButton 与 ToggleSplitButton 共用[菜单背板](docs/controls/drop-down-button.md#落地方式)。菜单在宿主窗口内时模糊下层内容；越过窗口边缘、关闭透明效果或启用高对比度时，整块菜单使用实色。
 
