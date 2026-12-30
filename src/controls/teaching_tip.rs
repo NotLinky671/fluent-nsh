@@ -52,6 +52,7 @@ const CONTENT_MAX_HEIGHT: f32 = 504.0;
 const CONTENT_PADDING: f32 = 12.0;
 const TIP_RADIUS: f32 = 8.0;
 const ALTERNATE_CLOSE_SIZE: f32 = 40.0;
+const ALTERNATE_CLOSE_VISUAL: f32 = 32.0;
 const ALTERNATE_CLOSE_GLYPH: f32 = 16.0;
 const ALTERNATE_CLOSE_GROUP: &str = "fluent-teaching-tip-close";
 
@@ -947,7 +948,7 @@ pub fn fluent_teaching_tip_with_open(
                 p.action,
                 p.action,
                 p.action_text,
-                p.action_text,
+                p.action,
                 p.action,
             )
         } else {
@@ -998,7 +999,7 @@ pub fn fluent_teaching_tip_with_open(
             .rounded(px(TIP_RADIUS))
             .overflow_hidden()
             .border(px(1.0))
-            .border_color(p.flyout_edge())
+            .border_color(p.surface_edge())
             .bg(tip_background)
             .style_with(move |style| {
                 let style = if acrylic() {
@@ -1115,7 +1116,7 @@ pub fn fluent_teaching_tip_with_open(
                 );
                 view()
                     .flex_row()
-                    .items_start()
+                    .items_center()
                     .w_full()
                     .child(icon_view)
                     .child(
@@ -1218,39 +1219,48 @@ pub fn fluent_teaching_tip_with_open(
                     .top(px(0.0))
                     .right(px(0.0))
                     .size(px(ALTERNATE_CLOSE_SIZE))
-                    .rounded(px(BUTTON_RADIUS))
-                    .border(px(1.0))
-                    .border_color(close_rest_border)
-                    .bg(close_rest_bg)
-                    .text_color(close_rest_fg)
                     .items_center()
                     .justify_center()
-                    .hover(move |style| {
-                        style
-                            .bg(close_hover_bg)
-                            .border_color(close_hover_border)
-                            .text_color(close_hover_fg)
-                    })
-                    .active(move |style| {
-                        style
-                            .bg(close_pressed_bg)
-                            .border_color(close_pressed_border)
-                            .text_color(close_pressed_fg)
-                    })
-                    .focus_visible(move |style| focus(style, p))
                     .on_press(move || close_clicked())
                     .child(
-                        svg(close_dismiss_src.clone())
-                            .size(px(ALTERNATE_CLOSE_GLYPH))
+                        view()
+                            .size(px(ALTERNATE_CLOSE_VISUAL))
+                            .rounded(px(BUTTON_RADIUS))
+                            .border(px(1.0))
+                            .border_color(close_rest_border)
+                            .bg(close_rest_bg)
                             .text_color(close_rest_fg)
+                            .items_center()
+                            .justify_center()
                             .group_hover_named(ALTERNATE_CLOSE_GROUP, move |style| {
-                                style.text_color(close_hover_fg)
+                                style
+                                    .bg(close_hover_bg)
+                                    .border_color(close_hover_border)
+                                    .text_color(close_hover_fg)
                             })
                             .group_active_named(ALTERNATE_CLOSE_GROUP, move |style| {
-                                style.text_color(close_pressed_fg)
+                                style
+                                    .bg(close_pressed_bg)
+                                    .border_color(close_pressed_border)
+                                    .text_color(close_pressed_fg)
+                            })
+                            .group_focus_visible_named(ALTERNATE_CLOSE_GROUP, move |style| {
+                                focus(style, p)
                             })
                             .pointer_events(PointerEvents::None)
-                            .accessibility_elements_hidden(true),
+                            .child(
+                                svg(close_dismiss_src.clone())
+                                    .size(px(ALTERNATE_CLOSE_GLYPH))
+                                    .text_color(close_rest_fg)
+                                    .group_hover_named(ALTERNATE_CLOSE_GROUP, move |style| {
+                                        style.text_color(close_hover_fg)
+                                    })
+                                    .group_active_named(ALTERNATE_CLOSE_GROUP, move |style| {
+                                        style.text_color(close_pressed_fg)
+                                    })
+                                    .pointer_events(PointerEvents::None)
+                                    .accessibility_elements_hidden(true),
+                            ),
                     )
             })
         };
@@ -1293,7 +1303,7 @@ pub fn fluent_teaching_tip_with_open(
                 svg(move || {
                     let mode = tail_placement.get();
                     let fill = color(tail_background());
-                    let stroke = color(p.flyout_edge());
+                    let stroke = color(p.surface_edge());
                     ImageSrc::svg_markup(&tail_markup(mode, fill, stroke))
                 })
                 .absolute()

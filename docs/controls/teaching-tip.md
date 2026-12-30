@@ -36,7 +36,7 @@ fluent_teaching_tip_with_open(
 | --- | --- | --- |
 | `title` | `Prop<Option<SharedString>>`，`None` | `Title`。14 DIP Semibold / 20 行高；空串隐藏。同时作为提示 Group 的无障碍名称。 |
 | `subtitle` | `Prop<Option<SharedString>>`，`None` | `Subtitle`。14 DIP Regular / 20 行高；空串隐藏。 |
-| `icon` | `Prop<Option<SharedString>>`，`None` | `IconSource`。本库取 Fluent 图标目录名（如 `"arrow_sync"`），以 20 DIP Regular 绘制；`None` 隐藏。 |
+| `icon` | `Prop<Option<SharedString>>`，`None` | `IconSource`。本库取 Fluent 图标目录名（如 `"arrow_sync"`），以 20 DIP Regular 绘制，与标题/副标题文本块垂直居中；`None` 隐藏。 |
 | `content` | `Option<Rc<dyn Fn() -> AnyElement>>`，`None` | `Content`。标题行下方的主内容，顶部间距 12 DIP；工厂在挂载时调用一次。 |
 | `hero_content` | `Option<Rc<dyn Fn() -> AnyElement>>`，`None` | `HeroContent`。贴边内容，放在内容根顶部或底部，不参与非 Hero 区的滚动。 |
 | `action_button_content` | `Prop<Option<SharedString>>`，`None` | `ActionButtonContent`。页脚左按钮（Default 按钮外观）；`None` 隐藏。 |
@@ -69,13 +69,13 @@ fluent_teaching_tip_with_open(
 | 项 | 值 | 依据 |
 | --- | --- | --- |
 | 内容根尺寸 | 宽最小 304 / 最大 320 DIP，高最小 24 / 最大 504 DIP；样张内容根 320×65.33（示例 1）、320×110（示例 2）、320×293.33（示例 3） | 模板外层 Grid 与 `TailOcclusionGrid` 的 `TeachingTipMinWidth=320`、`TeachingTipMaxWidth=336`、`TeachingTipMinHeight=40`、`TeachingTipMaxHeight=520`；内容根在 `TailOcclusionGrid` 的第 1–3 列/行、四边各让出 8 DIP 尾巴槽，因此为包装层尺寸减 16 DIP；探针 150% DPI 实测 480×98 / 480×165 / 480×440 px。 |
-| 内容根外观 | 圆角 8 DIP、1 DIP `flyout_edge` 描边、内边距 12 DIP、32 DIP 主题阴影；常规背景三级底色 `#F9F9F9` / `#282828` | 模板 `OverlayCornerRadius=8`、`TeachingTipContentBorderThicknessUntargeted=1,1,1,1`、`TeachingTipContentMargin=12` 与 `TeachingTipBackgroundBrush`；官方带目标时按放置方向改用四边 1/0 的 `TeachingTipContentBorderThicknessTop/Bottom/Left/Right` 并由尾巴描边补边，本库始终绘制四边 1 DIP 圆角描边。探针亮色内部 `(249,249,249)`、暗色 `(40,40,40)`，高对比度预览为画布色 `(0,0,0)`、描边白色、无阴影。 |
+| 内容根外观 | 圆角 8 DIP、1 DIP `SurfaceStrokeColorDefault` 描边（`#66757575`，亮/暗一致；高对比度为窗口文字色）、内边距 12 DIP、32 DIP 主题阴影；常规背景三级底色 `#F9F9F9` / `#282828` | 模板 `OverlayCornerRadius=8`、`TeachingTipContentBorderThicknessUntargeted=1,1,1,1`、`TeachingTipBorderBrush=SurfaceStrokeColorDefaultBrush`、`TeachingTipContentMargin=12` 与 `TeachingTipBackgroundBrush`；官方模板对全部放置模式都使用四边 1 DIP 描边。探针亮色内部 `(249,249,249)`、顶边描边行亮度 196；暗色内部 `(40,40,40)`、描边行 71；高对比度预览为画布色 `(0,0,0)`、描边行 255、无阴影。 |
 | 尾巴遮挡网格 | 内容根外加 8 DIP 四边内边距的包装层（`tailOcclusionGrid`），放置与居中按包装层尺寸计算 | `TeachingTip.cpp` 的 `m_tailOcclusionGrid.ActualWidth/Height`；示例 1 包装层 336×81.33 DIP，示例 2 336×126 DIP。 |
-| 尾巴几何 | 三角形长边 20 DIP、可见短边 8 DIP（几何短边 10 DIP 扣 2 DIP 遮挡）、与内容根边距 10 DIP；填充常规为三级底色 / 轻关闭为实色回退，描边 `flyout_edge` | 模板 `TailPolygon` 的 `Points="0,0 10,10 20,0"`（旋转方向同理）、`TeachingTipTailShortSideLength=8`、`TeachingTipTailMargin=10`、`s_tailOcclusionAmount=2`；`tail_box` 按 13 种非 `Auto` 位置把尾巴放在包装层四边对应槽内，`Auto` 不渲染。 |
-| 标题关闭按钮 | 40×40 DIP，贴内容根（无 Hero 时）或非 Hero 区（Hero 在顶部时）右上角；静止透明、悬停 `subtle_fill_hover`、按下 `subtle_fill_pressed`；高对比度 1 DIP 控件描边 | 模板 `AlternateCloseButton` 40×40 与 `TeachingTipCloseButtonStyle`；探针示例 1 实测 60×59 px（40 DIP），示例 3 位于 Hero 下沿 y=366。 |
+| 尾巴几何 | 三角形长边 20 DIP、可见短边 8 DIP（几何短边 10 DIP 扣 2 DIP 遮挡）、与内容根边距 10 DIP；填充常规为三级底色 / 轻关闭为实色回退，描边 `SurfaceStrokeColorDefault` | 模板 `TailPolygon` 的 `Points="0,0 10,10 20,0"`（旋转方向同理）、`TeachingTipTailShortSideLength=8`、`TeachingTipTailMargin=10`、`s_tailOcclusionAmount=2`；`tail_box` 按 13 种非 `Auto` 位置把尾巴放在包装层四边对应槽内，`Auto` 不渲染。 |
+| 标题关闭按钮 | 外层 40×40 DIP 透明命中区，贴内容根（无 Hero 时）或非 Hero 区（Hero 在顶部时）右上角；内部 32×32 DIP 可见按钮（四边 4 DIP 内缩），圆角 4、1 DIP 描边；静止透明、悬停 `subtle_fill_hover` 填充与描边、按下 `subtle_fill_pressed` 填充与描边且前景 `muted`；高对比度静止 `ButtonFace` / `ButtonText`，悬停与按下 `HighlightText` 填充、`Highlight` 描边与前景 | 模板 `AlternateCloseButtonStyle`：Button 40×40、Padding=4、BorderThickness=1、CornerRadius=`ControlCornerRadius`=4、BackgroundSizing=InnerBorderEdge，内容字形 `E711` 16 DIP；探针示例 1 实测 UIA 命中区 60×59 px（40 DIP），示例 3 位于 Hero 下沿 y=366；单测核对外层 40×40 与内层 32×32 帧尺寸及各状态色。 |
 | 页脚按钮 | 高 32 DIP（探针实测约 143×32 DIP），Action 在左、Close 在右，等宽两列，按钮间距 8 DIP，行上边距 12 DIP，左右与底部内边距 12 DIP | 模板按钮行两列 `*`，`TeachingTipButtonPanelMargin=0,12,0,0`、`TeachingTipLeftButtonMargin=0,12,4,0`、`TeachingTipRightButtonMargin=4,12,0,0`（上边距 12，两按钮相对边距各 4 合成 8 DIP 间距），外层 `TeachingTipContentMargin=12`；探针示例 2 两个按钮各 214×48 px，位于内容根底部。 |
 | 轻关闭表面 | `acrylic_enabled && light_dismiss` 时内容根透明并叠加 `acrylic_style` 与 `acrylic_texture`，尾巴用 `ACRYLIC_FALLBACK`；系统关闭透明效果、高对比度或无法启用时用 `ACRYLIC_FALLBACK` 实色 | 模板 `TeachingTipTransientBackground`；探针亮色轻关闭内部众数 `(248,248,248)`、暗色 `(42,42,42)`、高对比度 `(0,0,0)`（无 Acrylic）。 |
-| 高对比度预览 | 内容根与尾巴填充画布色，1 DIP 白色描边，无阴影，轻关闭也禁用 Acrylic | 模板高对比度资源；探针 `high-contrast-preview` 实测内部与尾巴 `(0,0,0)`、顶边最大亮度 255、右侧与下方均无阴影。 |
+| 高对比度预览 | 内容根与尾巴填充画布色，1 DIP 白色描边（`SurfaceStrokeColorDefault` 映射到窗口文字色），无阴影，轻关闭也禁用 Acrylic | 模板高对比度资源；探针 `high-contrast-preview` 实测内部与尾巴 `(0,0,0)`、顶边描边行亮度 255、右侧与下方均无阴影。 |
 
 ### 放置公式
 
@@ -102,28 +102,28 @@ WinUI `TeachingTip` 没有 XAML `Storyboard` 或 `ThemeTransition`；展开/收�
 
 | 触发 / 起态 → 终态 | 层与属性、起止值、轴心或裁剪 | 延迟、时长、曲线 / 关键帧 | 中断策略、减少动效终态 | 上游依据、实现差异、观测量 |
 | --- | --- | --- | --- | --- |
-| 提示打开，关闭 → 打开 | 包装层 `ScaleX/ScaleY` 从 `(min(0.01, 20/w), min(0.01, 20/h))` 到 `(1, 1)`，围绕放置模式的轴心（示例 1 为内容根左缘垂直中心 `(268, 235)`）；不改变透明度、位置、描边或阴影；本库不单独动画阴影高度 | 300 ms，`cubic-bezier(0.1, 0.9, 0.2, 1.0)`；定位完成、首次测量稳定后启动 | 展开途中关闭：取消展开任务、不触发 `on_opened`，从实时比例开始收起；展开途中再次打开：不重复挂载；减少动效：首帧直接 1.0 并立即触发 `on_opened` | `TeachingTip.cpp` 的 `CreateExpandAnimation`/`StartExpandToOpen`/`UpdateTail`（`m_expandAnimationDuration=300ms`、`m_expandEasingFunction` 控制点 `(0.1,0.9)`/`(0.2,1.0)`、`s_defaultTipHeightAndWidth=320`）；官方同时动画 `ContentRootGrid` 的 `Translation.Z` 到 32，本库用静态 32 DIP 阴影近似。探针 `light` 示例 1（150% DPI）：点击后 26.3 ms 首次可见，5 个中间比例，716.3 ms 稳定到 1.0；按官方曲线拟合启动偏移 39.0 ms、RMS 0.0057；所有可见帧内容区底色保持 `(249,249,249)` 无淡入。 |
-| 点击关闭按钮 / 轻关闭挡板 / Escape / 程序关闭，打开 → 关闭 | 包装层 `ScaleX/ScaleY` 从实时值到 `(20/w, 20/h)`（示例 1 包装层 336×81.33 DIP → `(0.0595, 0.2459)`），围绕同一轴心；关闭期间提示 `pointer_events: None`，挡板仍拦截；动画结束后卸载并触发 `on_closed`；本库不单独动画阴影高度 | 200 ms，`cubic-bezier(0.7, 0, 1, 0.5)`；从关闭请求提交开始 | 收起途中再次打开：取消收起任务与 `on_closed`，从实时比例继续展开到 1.0，展开结束再触发 `on_opened`；收起途中重复关闭请求忽略；减少动效：立即卸载并触发 `on_closed` | `TeachingTip.cpp` 的 `CreateContractAnimation`/`StartContractToClose`（`m_contractAnimationDuration=200ms`、`m_contractEasingFunction` 控制点 `(0.7,0.0)`/`(1.0,0.5)`、末态表达式 `20.0 / Width` 与 `20.0 / Height`）；官方同时动画 `Translation.Z` 到 `0.01`，本库用静态阴影近似。探针 `light` 示例 1：最后可见 219.5 ms（比例 0.341/0.469），243.8 ms 卸载；按官方曲线拟合启动偏移 19.5 ms、RMS 0.0107；所有可见帧底色保持三级底色。 |
+| 提示打开，关闭 → 打开 | 包装层 `ScaleX/ScaleY` 从 `(min(0.01, 20/w), min(0.01, 20/h))` 到 `(1, 1)`，围绕放置模式的轴心（示例 1 为内容根左缘垂直中心 `(268, 235)`）；不改变透明度、位置、描边或阴影；本库不单独动画阴影高度 | 300 ms，`cubic-bezier(0.1, 0.9, 0.2, 1.0)`；定位完成、首次测量稳定后启动 | 展开途中关闭：取消展开任务、不触发 `on_opened`，从实时比例开始收起；展开途中再次打开：不重复挂载；减少动效：首帧直接 1.0 并立即触发 `on_opened` | `TeachingTip.cpp` 的 `CreateExpandAnimation`/`StartExpandToOpen`/`UpdateTail`（`m_expandAnimationDuration=300ms`、`m_expandEasingFunction` 控制点 `(0.1,0.9)`/`(0.2,1.0)`、`s_defaultTipHeightAndWidth=320`）；官方同时动画 `ContentRootGrid` 的 `Translation.Z` 到 32，本库用静态 32 DIP 阴影近似。探针 `light` 示例 1（150% DPI，最终复验）：点击后 53.7 ms 首次可见，6 个中间比例，738.4 ms 稳定到 1.0；按官方曲线拟合启动偏移 37.5 ms、RMS 0.0165、12 帧拟合；所有可见帧内容区底色保持 `(249,249,249)` 无淡入。 |
+| 点击关闭按钮 / 轻关闭挡板 / Escape / 程序关闭，打开 → 关闭 | 包装层 `ScaleX/ScaleY` 从实时值到 `(20/w, 20/h)`（示例 1 包装层 336×81.33 DIP → `(0.0595, 0.2459)`），围绕同一轴心；关闭期间提示 `pointer_events: None`，挡板仍拦截；动画结束后卸载并触发 `on_closed`；本库不单独动画阴影高度 | 200 ms，`cubic-bezier(0.7, 0, 1, 0.5)`；从关闭请求提交开始 | 收起途中再次打开：取消收起任务与 `on_closed`，从实时比例继续展开到 1.0，展开结束再触发 `on_opened`；收起途中重复关闭请求忽略；减少动效：立即卸载并触发 `on_closed` | `TeachingTip.cpp` 的 `CreateContractAnimation`/`StartContractToClose`（`m_contractAnimationDuration=200ms`、`m_contractEasingFunction` 控制点 `(0.7,0.0)`/`(1.0,0.5)`、末态表达式 `20.0 / Width` 与 `20.0 / Height`）；官方同时动画 `Translation.Z` 到 `0.01`，本库用静态阴影近似。探针 `light` 示例 1：最后可见 196.8 ms（比例 0.5302/0.6122），221.4 ms 卸载、5 个中间比例；按官方曲线拟合启动偏移 19.0 ms、RMS 0.0053、8 帧拟合；所有可见帧底色保持三级底色。 |
 | 展开途中关闭（轻关闭 Escape 或关闭按钮） | 取消进行中的展开；收起从实时比例到 `(20/w, 20/h)`；`on_opened` 不触发，`on_closed` 以请求原因触发一次 | 收起 200 ms，同曲线；取消展开任务 | 旧展开任务的代号失配，不覆盖关闭状态；最终卸载且不重新挂载 | 官方 `CreateContractAnimation` 的 0.0 关键帧固定 `(1, 1, 1)`；本库从实时比例接续以避免跳变。探针 `light` 示例 2：点击 Show 后 70 ms 按 Escape，`Opened` 保持 3、`Closed: light-dismiss`，提示卸载；0.45 s 后仍保持关闭。 |
 | 收起途中再次打开 | 停止收起，从实时比例继续展开到 `(1, 1)`；不卸载，`on_closed` 不触发，展开结束再触发 `on_opened` | 展开 300 ms，同曲线（从实时比例起） | 旧收起任务代号失配，不执行卸载；新展开结束后 `Opened` 递增一次 | 官方展开 0.0 表达式关键帧固定从 `min(0.01, 20/w)` 重新开始；本库从实时比例接续。探针 `light` 示例 1：点击标题关闭 90 ms 后再次点击 Show，保持 `Open: true`、`Closed: close-button`，展开完成后 `Opened: 3`，几何仍为 320×65.33 DIP；随后正常关闭卸载。 |
-| 减少动效 | 打开直接到 `(1, 1)`，关闭直接卸载；无缩放中间帧 | 0 ms | 立即触发 `on_opened` / `on_closed`，交互不依赖动画结束 | `TeachingTip.cpp` 在 `OnIsOpenChanged` 与 `ClosePopupWithAnimationIfAvailable` 检查 `SharedHelpers::IsAnimationsEnabled()`，关闭动画时直接 idle / `ClosePopup()`；本库按主题 `reduced_motion()` 在首帧与关闭路径直接落终态并立即回调。探针 `reduced-motion`：打开首帧 23.4 ms 即完整包围盒，关闭首帧仍完整、33.7 ms 已卸载。 |
-| 页脚/标题按钮与挡板状态 | 背景、描边、前景颜色离散切换（静止透明/三级底色，悬停 `subtle_fill_hover`，按下 `subtle_fill_pressed`） | 0 ms | 无动画；减少动效相同 | 模板 `AlternateCloseButton` / `DefaultButtonStyle` 的 `VisualState` 离散设置；探针只核对静态颜色与命中，不记作过渡。 |
+| 减少动效 | 打开直接到 `(1, 1)`，关闭直接卸载；无缩放中间帧 | 0 ms | 立即触发 `on_opened` / `on_closed`，交互不依赖动画结束 | `TeachingTip.cpp` 在 `OnIsOpenChanged` 与 `ClosePopupWithAnimationIfAvailable` 检查 `SharedHelpers::IsAnimationsEnabled()`，关闭动画时直接 idle / `ClosePopup()`；本库按主题 `reduced_motion()` 在首帧与关闭路径直接落终态并立即回调。探针 `reduced-motion`：打开首帧 26.0 ms 即完整包围盒，关闭首帧仍完整、29.5 ms 已卸载。 |
+| 页脚/标题按钮与挡板状态 | 背景、描边、前景颜色离散切换（页脚静止透明/三级底色，悬停 `subtle_fill_hover`，按下 `subtle_fill_pressed`；标题关闭的 32×32 可见按钮静止透明，悬停/按下填充与描边，高对比度用 `ButtonFace` / `HighlightText` / `Highlight`） | 0 ms | 无动画；减少动效相同 | 模板 `AlternateCloseButton` / `DefaultButtonStyle` 的 `VisualState` 离散设置；无窗口单测核对标题关闭内外层尺寸与各状态色，非交互探针只核对静态颜色与命中，不记作过渡。 |
 
 ### 实现要点与容差
 
 - **独立完成任务的归属**。展开/收起的完成回调由 `spawn_detached` 在 `Owner::detached()` 下 `spawn`：放置 effect 在首次测量从 0 稳定到内容高度时会再次运行，若完成任务挂在 effect 自身 owner 下会被 cleanup 取消，导致 `on_opened` 不触发、关闭后不卸载。每个任务同时检查 `alive`（组件卸载时置 false）与 `generation` 代号，旧任务不写信号、不回调。
 - **关闭后重置测量**。卸载时把 `tip_size`、`hero_height`、`nonhero_height` 清 0；再次打开先等待新子树完成测量再放置、启动动画和聚焦，避免沿用上一次尺寸或对已卸载的页脚按钮调用 `focus()`（重新打开后的轻关闭焦点由探针覆盖）。
 - **首帧隐藏与定位**。外层包装在 `positioned` 为真前 `opacity: 0`、为真后离散变 1；定位、轴心、尾巴方向、Hero 方向和尺寸均由 `watch_measure` 测量后在同一放置 effect 中更新。展开/收起只作用于内层 `ScaleX`/`ScaleY`，不改变布局盒。
-- **探针测量与容差**。探针只用 `PostMessageW`、`PrintWindow` 与交互间的 UIA，不移动鼠标、不激活窗口。动画以点击前 `perf_counter` 为时间零点，`PrintWindow` 每帧约 30–50 ms，帧时间记录在抓帧开始前，因此拟合出的启动偏移包含输入处理与首帧调度延迟，不代表官方延迟；对示例 1 的缩放测量用基线差分框的顶边与右边（遮掉 y ≥ 180 DIP 的状态文字行），以 `(内容根左缘, 目标中心 y)` 为轴心、稳定帧包围盒为满幅，分别求 X/Y 比例；按官方曲线对 300 ms 展开 / 200 ms 收起做 0.5 ms 步长启动偏移搜索，要求 RMS ≤ 0.06（实测 0.0057 / 0.0107）、至少 3–4 帧落在曲线区间、方向单调、至少 3 个中间比例、展开首帧 ≤ 0.6 且终帧 1.0、收起末帧保持 Y 比例大于 X 比例且小于 0.8；收起末态若采到 X ≤ 0.2 的帧，则断言 X 接近 `20/336 = 0.0595`（±0.10）、Y 接近 `20/81.33 = 0.2459`（±0.12）。
+- **探针测量与容差**。探针只用 `PostMessageW`、`PrintWindow` 与交互间的 UIA，不移动鼠标、不激活窗口。动画以点击前 `perf_counter` 为时间零点，`PrintWindow` 每帧约 30–50 ms，帧时间记录在抓帧开始前，因此拟合出的启动偏移包含输入处理与首帧调度延迟，不代表官方延迟；对示例 1 的缩放测量用基线差分框的顶边与右边（遮掉 y ≥ 180 DIP 的状态文字行），以 `(内容根左缘, 目标中心 y)` 为轴心、稳定帧包围盒为满幅，分别求 X/Y 比例；按官方曲线对 300 ms 展开 / 200 ms 收起做 0.5 ms 步长启动偏移搜索，要求 RMS ≤ 0.06（最终复验 0.0165 / 0.0053）、至少 3–4 帧落在曲线区间、方向单调、至少 3 个中间比例、展开首帧 ≤ 0.6 且终帧 1.0、收起末帧保持 Y 比例大于 X 比例且小于 0.8；收起末态若采到 X ≤ 0.2 的帧，则断言 X 接近 `20/336 = 0.0595`（±0.10）、Y 接近 `20/81.33 = 0.2459`（±0.12）。
 - **无淡入检查**。对展开中比例 ≥ 0.15 与收起中 ≥ 0.3 的可见帧，按实时比例映射到内容根 `(0.75w, 0.8h)` 的背景点取 3×3 中位数，要求与主题三级底色相差 ≤ 3；若存在透明度淡入，该点会向页面底色混合并被断言发现。
 
 ## 已知限制与偏差
 
 - **未实现属性/接口**：没有 `TitleTemplate`、`SubtitleTemplate`、`IconSource` 的位图/字体/路径源类型（仅 Fluent 图标目录名）、`ActionButtonCommand` / `CloseButtonCommand` / `CloseButtonStyle` / `ActionButtonStyle`、`Closing`/`Closed` 的 deferral 或 `TeachingTipAutomationPeer` 的窗口开闭通知；没有 F6 焦点循环与关闭后回焦先前元素。`Target` 仅支持同窗口 `ElementRef`，不支持任意 `FrameworkElement` 或跨窗口目标。
 - **窗口模型**：提示渲染在宿主窗口 overlay 内，不是官方独立 `Popup` 窗口；因此不会越过宿主窗口边界，`ShouldConstrainToRootBounds=false` 也只相对宿主内容区定位，不创建独立弹窗。轻关闭挡板覆盖宿主窗口客户区。
-- **外观近似**：轻关闭背景用 [In-app Acrylic](../../src/material.rs) 叠加纹理近似官方 `TeachingTipTransientBackground`，系统关闭透明效果时退回 `ACRYLIC_FALLBACK` 实色；阴影用主题 32 DIP 近似，不含系统噪声，且是静态阴影、不随官方 `Translation.Z` 动画插值高度。高对比度预览禁用 Acrylic 与阴影。描边始终为四边 1 DIP 圆角描边，官方带目标时会把朝向尾巴的一边厚度设为 0 并让尾巴描边补齐。官方 `m_tailEdgeBorder` 仅在本库模板快照未定义的模板变体中出现，本库没有对应层。
+- **外观近似**：轻关闭背景用 [In-app Acrylic](../../src/material.rs) 叠加纹理近似官方 `TeachingTipTransientBackground`，系统关闭透明效果时退回 `ACRYLIC_FALLBACK` 实色；阴影用主题 32 DIP 近似，不含系统噪声，且是静态阴影、不随官方 `Translation.Z` 动画插值高度。高对比度预览禁用 Acrylic 与阴影。内容根与尾巴描边统一使用官方 `SurfaceStrokeColorDefault`（`#66757575`，高对比度窗口文字色），四边 1 DIP 圆角描边，与模板快照 `144a053` 的 `TeachingTipBorderBrush` / `TeachingTipContentBorderThicknessUntargeted=1,1,1,1` 一致；官方 `m_tailEdgeBorder` 仅在本库模板快照未定义的模板变体中出现，本库没有对应层。
 - **无目标尾巴**：无目标且 `TailVisibility=Auto` 时不渲染尾巴；`Visible` 会按实际放置模式显示尾巴，但 `Auto` 无目标时回退到 `Bottom` 的尾巴方向，未单独复验该组合在真实窗口中的像素。
-- **平台与输入**：仅在 Windows 11 x64、150% DPI、亮/暗/高对比度预览/强制减少动效下运行真实窗口探针；未验证其它 DPI、多显示器/负坐标、真实系统高对比度或减少动效开关、触摸、IME、屏幕阅读器完整朗读、macOS 与窄窗口长文本滚动。RTL 仅按 `layout_rtl()` 镜像放置逻辑，未在真实 RTL 系统验证。
+- **平台与输入**：仅在 Windows 11 x64、150% DPI、亮/暗/高对比度预览/强制减少动效下运行真实窗口探针；未验证其它 DPI、多显示器/负坐标、真实系统高对比度或减少动效开关、触摸、IME、屏幕阅读器完整朗读、macOS 与窄窗口长文本滚动。RTL 仅按 `layout_rtl()` 镜像放置逻辑，未在真实 RTL 系统验证。NSH 的 `TrackMouseEvent` 在合成鼠标消息下会立即产生离开事件，非交互探针不抓取标题关闭按钮的真实悬停/按下截图；32×32 内缩按钮与状态色由无窗口单测覆盖。
 - **与官方默认值差异**：`PlacementMargin` 默认四边 0、`ShouldConstrainToRootBounds` 默认 `true`、`IsLightDismissEnabled` 默认 `false`、`TailVisibility` 默认 `Auto`，均与 WinUI 一致；未发现公开默认值偏差。
 
 ## 样张
@@ -136,7 +136,7 @@ cargo run --locked -p fluent-nsh-showcase --bin teaching_tip
 
 ## 验证
 
-- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib teaching_tip::tests::` 共 16 项：默认值、动画常量与曲线、轴心表、尾巴框与 SVG、尾巴可见性、目标/无目标定位、可用性与回退顺序、RTL、Hero 方向、约束与放置不下、受控打开/关闭、Action/Close/标题关闭、`Closing` 取消、轻关闭 Escape 与原因、放置不下回调顺序、带目标提示只触发一次 `Opened`。
+- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib teaching_tip::tests::` 共 19 项：默认值、动画常量与曲线、轴心表、尾巴框与 SVG、尾巴可见性、目标/无目标定位、可用性与回退顺序、RTL、Hero 方向、约束与放置不下、受控打开/关闭、Action/Close/标题关闭、`Closing` 取消、轻关闭 Escape 与原因、放置不下回调顺序、带目标提示只触发一次 `Opened`、标题关闭外层 40×40 / 内层 32×32 与 WinUI 状态色及键盘焦点环、高对比度按下描边、`SurfaceStrokeColorDefault` 描边。
 - 样张单测 `cargo test --locked -p fluent-nsh-showcase --bin teaching_tip` 1 项：挂载三个示例、打开示例 1 并点击标题关闭、打开示例 2 点击 Action 保持打开并点击 Close 关闭、打开示例 3 显示 Hero 与正文。
 - Windows 非交互探针（只用 `PostMessageW`、UIA 与 `PrintWindow`，不移动真实鼠标、不激活窗口）：
 
@@ -146,4 +146,4 @@ python scripts/windows/smoke_teaching_tip.py \
   --out target/teaching_tip-smoke
 ```
 
-四个用例：`light`（示例 1 展开/收起轨迹与无淡入、几何、尾巴/描边/阴影/底色、标题关闭；示例 2 无目标几何、无尾巴、轻关闭 Acrylic、焦点、Action 不关闭、Close 按钮、Escape、外部挡板、展开途中关闭；示例 3 TopRight 回退、Hero 像素、正文、标题关闭；示例 1 收起途中重开）、`dark`、`high-contrast-preview`、`reduced-motion`。轨迹、截图与 `summary.json` 保存在 `target/teaching_tip-smoke/<case>/`（本地产物，不入库）。
+四个用例：`light`（示例 1 展开/收起轨迹与无淡入、几何、尾巴/描边/阴影/底色、标题关闭；示例 2 无目标几何、无尾巴、轻关闭 Acrylic、焦点、Action 不关闭、Close 按钮、Escape、外部挡板、展开途中关闭；示例 3 TopRight 回退、Hero 像素、正文、标题关闭；示例 1 收起途中重开）、`dark`、`high-contrast-preview`、`reduced-motion`。描边按 `SurfaceStrokeColorDefault` 合成值逐行核对（亮色 196、暗色 71、高对比度 255）。轨迹、截图与 `summary.json` 保存在 `target/teaching_tip-smoke/<case>/`（本地产物，不入库）。

@@ -353,6 +353,29 @@ def check_sample3_geometry(probe):
     }
 
 
+def check_top_border(arr, theme, box, interior):
+    x0, y0, x1, y1 = box
+    top_rows = arr[int(round(y0)):int(round(y0)) + 3,
+                   int(round(x0 + (x1 - x0) * 0.25)):int(round(x1 - (x1 - x0) * 0.25))]
+    lums = top_rows.reshape(-1, 3).mean(axis=1)
+    medians = [float(np.median(row, axis=0).mean()) for row in top_rows]
+    # SurfaceStrokeColorDefault is #66757575: 40% of RGB 117 over the fill.
+    expected = tuple(
+        round((117 * 102 + channel * (255 - 102)) / 255) for channel in interior
+    )
+    if theme == 'high-contrast-preview':
+        assert max(medians) >= 250, (
+            f'high contrast border is not white: row medians {medians}'
+        )
+    else:
+        target = luminance(expected)
+        assert any(abs(value - target) <= 8 for value in medians), (
+            f'{theme}: top border rows {medians} are not SurfaceStrokeColorDefault '
+            f'{expected} over {interior}'
+        )
+    return lums
+
+
 def check_targeted_colors(probe, image, theme, box, tail_point, tail_box, hero=False):
     scale = probe.scale
     arr = arr_of(image)
@@ -364,16 +387,8 @@ def check_targeted_colors(probe, image, theme, box, tail_point, tail_box, hero=F
     if theme == 'high-contrast-preview':
         assert fraction >= 0.5, f'high contrast interior is not mostly canvas: {fraction:.2f}'
 
-    # Top border: a 1 DIP line at the content edge.
-    top_rows = arr[int(round(y0)):int(round(y0)) + 3,
-                   int(round(x0 + (x1 - x0) * 0.25)):int(round(x1 - (x1 - x0) * 0.25))]
-    lums = top_rows.reshape(-1, 3).mean(axis=1)
-    if theme == 'high-contrast-preview':
-        assert lums.max() >= 250, f'high contrast border is not white: max {lums.max():.1f}'
-    else:
-        assert lums.min() <= luminance(interior) - 5, (
-            f'{theme}: top border is missing (min {lums.min():.1f}, interior {interior})'
-        )
+    # Top border: a 1 DIP SurfaceStrokeColorDefault line at the content edge.
+    lums = check_top_border(arr, theme, box, interior)
 
     # Shadow to the right of the content root (sample 1 is not at the window edge).
     right_cols = arr[int(round((y0 + y1) / 2 - 8)):int(round((y0 + y1) / 2 + 8)),
@@ -451,6 +466,9 @@ def check_untargeted_colors(probe, image, theme, box):
             f'dark: light-dismiss interior {interior} is not near the acrylic surface'
         )
 
+    # Border uses the same SurfaceStrokeColorDefault on untargeted tips.
+    lums = check_top_border(arr, theme, box, interior)
+
     # Untargeted tips have no tail: the 8 DIP band above the content centre
     # would otherwise carry the tertiary tail fill and its outline.
     cx = (x0 + x1) / 2
@@ -484,21 +502,26 @@ def check_untargeted_colors(probe, image, theme, box):
     return {
         'interior': list(interior),
         'interior_fraction': round(fraction, 3),
+        'border_min_lum': round(float(lums.min()), 1),
+        'border_max_lum': round(float(lums.max()), 1),
         'shadow_below_min_lum': round(float(bottom_lums.min()), 1),
     }
 
 
-def diff_bbox(image, base_arr, mask_rows):
+def diff_bbox(image, base_arr, mask_rows, ignore=None):
     arr = np.asarray(image.convert('RGB')).astype(np.int16)
     changed = np.any(arr != base_arr, axis=2)
     changed[mask_rows:, :] = False
+    if ignore is not None:
+        x0, y0, x1, y1 = ignore
+        changed[y0:y1, x0:x1] = False
     ys, xs = np.nonzero(changed)
     if len(xs) == 0:
         return None
     return [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
 
 
-def collect_frames(probe, base_arr, mask_rows, duration_ms, click_point):
+def collect_frames(probe, base_arr, mask_rows, duration_ms, click_point, ignore=None):
     click(probe.hwnd, *click_point)
     started = time.perf_counter()
     frames = []
@@ -507,7 +530,7 @@ def collect_frames(probe, base_arr, mask_rows, duration_ms, click_point):
         if elapsed > duration_ms:
             break
         image = capture(probe.hwnd, output_size=None)
-        frames.append((elapsed, image, diff_bbox(image, base_arr, mask_rows)))
+        frames.append((elapsed, image, diff_bbox(image, base_arr, mask_rows, ignore)))
     return frames
 
 
@@ -1013,7 +1036,20 @@ def reduced_case(probe):
     baseline = capture(probe.hwnd, output_size=None)
     base_arr = np.asarray(baseline.convert('RGB')).astype(np.int16)
     mask_rows = int(round(180.0 * scale))
-    frames = collect_frames(probe, base_arr, mask_rows, 420.0, center(probe, shows[0]))
+    # The synthetic click can render the Show button's pressed state for one
+    # frame before the tip paints; ignore that button so it is not mistaken
+    # for the tip's first visible frame.
+    show_box = local_box(probe, shows[0])
+    pad = 8.0 * scale
+    ignore = (
+        max(0, int(math.floor(show_box[0] - pad))),
+        max(0, int(math.floor(show_box[1] - pad))),
+        int(math.ceil(show_box[2] + pad)),
+        int(math.ceil(show_box[3] + pad)),
+    )
+    frames = collect_frames(
+        probe, base_arr, mask_rows, 420.0, center(probe, shows[0]), ignore
+    )
     wait_readout(probe, 0, {'Open': 'true', 'Opened': 1, 'Closed': 'none'}, timeout=2)
     wait_group(probe, TITLE, True, timeout=2)
     geometry = check_sample1_geometry(probe)
@@ -1036,7 +1072,9 @@ def reduced_case(probe):
     })
 
     close_point = center(probe, one(probe, 'Close', 'Button'))
-    close_frames = collect_frames(probe, base_arr, mask_rows, 320.0, close_point)
+    close_frames = collect_frames(
+        probe, base_arr, mask_rows, 320.0, close_point, ignore
+    )
     wait_readout(probe, 0, {'Open': 'false', 'Opened': 1, 'Closed': 'close-button'},
                  timeout=2)
     wait_group(probe, TITLE, False, timeout=2)

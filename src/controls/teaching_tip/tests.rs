@@ -1,7 +1,7 @@
 use super::*;
 use nsh_core::{
-    AccessibilityState, ApproxTextEngine, Core, EventKind, EventPayload, MountItem, PayloadValue,
-    Points, ROOT_ID, Size,
+    AccessibilityState, ApproxTextEngine, Color, Core, EventKind, EventPayload, MountItem,
+    PayloadValue, Points, ROOT_ID, Size,
     element::{JsEvent, Root},
 };
 use std::collections::HashMap;
@@ -11,6 +11,8 @@ struct Tree {
     labels: HashMap<u32, Option<String>>,
     state: HashMap<u32, AccessibilityState>,
     texts: HashMap<u32, String>,
+    styles: HashMap<u32, (Color, Color, f32, f32, f32)>,
+    frames: HashMap<u32, (f32, f32)>,
 }
 impl Tree {
     fn apply(&mut self, items: &[MountItem]) {
@@ -27,10 +29,28 @@ impl Tree {
                 MountItem::Text { id, text, .. } => {
                     self.texts.insert(*id, text.text.clone());
                 }
+                MountItem::ViewStyle { id, style } => {
+                    self.styles.insert(
+                        *id,
+                        (
+                            style.background_color,
+                            style.borders.colors[0],
+                            style.borders.widths.top.0,
+                            style.border_radius.0,
+                            style.outline.width.0,
+                        ),
+                    );
+                }
+                MountItem::Frame { id, frame } => {
+                    self.frames
+                        .insert(*id, (frame.size.width.0, frame.size.height.0));
+                }
                 MountItem::Delete { id } => {
                     self.labels.remove(id);
                     self.state.remove(id);
                     self.texts.remove(id);
+                    self.styles.remove(id);
+                    self.frames.remove(id);
                 }
                 _ => {}
             }
@@ -232,6 +252,15 @@ fn HeaderCloseTip() -> impl IntoElement {
             false,
             events,
         ))
+}
+
+#[component]
+fn ContrastHeaderCloseTip() -> impl IntoElement {
+    provide_context(FluentTheme::system().with_high_contrast_preview());
+    let open = signal(true);
+    let settings = TeachingTipSettings::new().title("Header close");
+    let events = TeachingTipEvents::new().on_open_change(move |next| open.set(next));
+    fluent_teaching_tip_with_open(settings, computed(move || Some(open.get())), false, events)
 }
 
 #[component]
@@ -1122,6 +1151,132 @@ fn header_close_button_is_shown_without_footer_close() {
     settle(&mut core, &mut tree, 4);
     assert!(tree.has_text("open=false reason=close-button"));
     assert!(!tree.has_text("Header close"));
+}
+
+fn inset_close_visual(tree: &Tree, close: u32) -> u32 {
+    let candidates: Vec<u32> = tree
+        .frames
+        .iter()
+        .filter_map(|(id, size)| {
+            (*id != close
+                && *size == (ALTERNATE_CLOSE_VISUAL, ALTERNATE_CLOSE_VISUAL)
+                && tree
+                    .styles
+                    .get(id)
+                    .is_some_and(|style| style.2 == 1.0 && style.3 == BUTTON_RADIUS))
+            .then_some(*id)
+        })
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        1,
+        "expected one 32 DIP inset close visual, got {candidates:?}"
+    );
+    candidates[0]
+}
+
+#[test]
+fn header_close_is_an_inset_button_with_winui_states() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<HeaderCloseTip>(|| ()));
+    settle(&mut core, &mut tree, 4);
+    let close = tree.by_label("Close").expect("header close button");
+    assert_eq!(
+        tree.frames.get(&close),
+        Some(&(ALTERNATE_CLOSE_SIZE, ALTERNATE_CLOSE_SIZE))
+    );
+    let visual = inset_close_visual(&tree, close);
+    let outer = tree.styles.get(&close).copied().unwrap_or((
+        Color::TRANSPARENT,
+        Color::TRANSPARENT,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    assert_eq!(outer.0, Color::TRANSPARENT);
+    assert_eq!(outer.2, 0.0);
+    let rest = tree.styles[&visual];
+    assert_eq!(rest.0, Color::TRANSPARENT);
+    assert_eq!(rest.1, Color::TRANSPARENT);
+    assert_eq!((rest.2, rest.3), (1.0, BUTTON_RADIUS));
+
+    core.set_states(close, nsh_core::tailwind::state::HOVERED);
+    settle(&mut core, &mut tree, 1);
+    let outer_hover = tree.styles.get(&close).copied().unwrap_or((
+        Color::TRANSPARENT,
+        Color::TRANSPARENT,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    assert_eq!(outer_hover.0, Color::TRANSPARENT);
+    assert_eq!(outer_hover.2, 0.0);
+    let hover = tree.styles[&visual];
+    assert_ne!(hover.0, Color::TRANSPARENT);
+    assert_eq!(hover.1, hover.0);
+    assert_eq!((hover.2, hover.3), (1.0, BUTTON_RADIUS));
+
+    core.set_states(close, nsh_core::tailwind::state::PRESSED);
+    settle(&mut core, &mut tree, 1);
+    let pressed = tree.styles[&visual];
+    assert_ne!(pressed.0, hover.0);
+    assert_eq!(pressed.1, pressed.0);
+    assert_eq!((pressed.2, pressed.3), (1.0, BUTTON_RADIUS));
+
+    core.set_states(close, 0);
+    settle(&mut core, &mut tree, 1);
+    assert_eq!(tree.styles[&visual], rest);
+
+    core.set_states(
+        close,
+        nsh_core::tailwind::state::FOCUSED | nsh_core::tailwind::state::FOCUS_VISIBLE,
+    );
+    settle(&mut core, &mut tree, 1);
+    assert_eq!(
+        tree.styles[&visual].4, 2.0,
+        "keyboard focus draws the 2 DIP ring"
+    );
+    assert_eq!(
+        tree.styles[&visual].0, rest.0,
+        "focus does not fill the button"
+    );
+}
+
+#[test]
+fn high_contrast_header_close_uses_highlight_pressed_stroke() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<ContrastHeaderCloseTip>(|| ()));
+    settle(&mut core, &mut tree, 4);
+    let close = tree.by_label("Close").expect("header close button");
+    let visual = inset_close_visual(&tree, close);
+    let rest = tree.styles[&visual];
+    assert_eq!(rest.0, rest.1);
+    assert_eq!((rest.2, rest.3), (1.0, BUTTON_RADIUS));
+
+    core.set_states(close, nsh_core::tailwind::state::HOVERED);
+    settle(&mut core, &mut tree, 1);
+    let hover = tree.styles[&visual];
+    assert_ne!(hover.1, rest.1, "high contrast hover border is Highlight");
+
+    core.set_states(close, nsh_core::tailwind::state::PRESSED);
+    settle(&mut core, &mut tree, 1);
+    let pressed = tree.styles[&visual];
+    assert_eq!(pressed.0, hover.0, "pressed fill stays HighlightText");
+    assert_eq!(pressed.1, hover.1, "pressed border stays Highlight");
+}
+
+#[test]
+fn teaching_tip_border_uses_surface_stroke_color_default() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<HeaderCloseTip>(|| ()));
+    settle(&mut core, &mut tree, 4);
+    let root = tree.by_label("Header close").expect("tip content root");
+    let style = tree.styles[&root];
+    assert_eq!(style.2, 1.0);
+    assert_eq!(style.1, Color::rgba(117, 117, 117, 102));
 }
 
 #[test]
