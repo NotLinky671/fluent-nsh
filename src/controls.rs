@@ -22,6 +22,7 @@ mod date_picker;
 mod drop_down_button;
 mod drop_down_chevron;
 mod flyout;
+mod grid;
 mod hyperlink;
 mod interaction;
 mod math_block;
@@ -65,6 +66,7 @@ pub use self::drop_down_button::{fluent_drop_down_button, fluent_drop_down_icon_
 pub use self::flyout::{
     FlyoutHandle, FlyoutPlacementMode, FlyoutSettings, fluent_flyout, fluent_flyout_with_open,
 };
+pub use self::grid::{GridBuilder, GridLength, GridSettings, fluent_grid};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
 pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
