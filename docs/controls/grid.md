@@ -97,8 +97,8 @@ let panel = fluent_grid(
 - **固定轨道与空 Grid**：NSH 只根据网格项计算 Grid 的固有尺寸，因此没有子元素时会报告 `0 × 0`。当设置了定义但子元素列表为空时，本库放入一个 `0 × 0` 的不可见内部项（`visibility: hidden`，仍参与布局，不绘制也不命中），让 NSH 建立全部轨道。这样固定像素轨道与组合间距会像 WinUI 一样进入期望尺寸（例如 `50px 50px`、列距 `10`、`20px 30px`、行距 `5` 的期望尺寸为 `110 × 55`），而纯 `Star` / `Auto` 无内容轨道仍为 `0 × 0`。两轴定义都为空且无子元素时保持 `0 × 0`，不添加内部项。
 - **间距与跨度**：`ColumnSpacing` / `RowSpacing` 只加在相邻轨道之间；跨多轨的子元素尺寸累加所跨轨道与它们之间的间距（三列 `50px` 加 `8` 间距的跨三列单元格宽 `166`）。间距也计入 Grid 期望尺寸（`spacing × (轨道数 - 1)`）。
 - **内边距与描边**：`Padding` 与 `BorderThickness` 共同决定内部区域；子元素单元格从 `padding + border` 的内侧开始，可用宽高减去两侧之和。`border_brush` 为 `None` 时使用透明描边色，但 `border_thickness` 仍然占据布局空间（与 WinUI `BorderBrush = null` 相同）。`background` / `border_brush` 是 `AdaptiveColor`，跟随浅色、深色与高对比度外观解析。
-- **圆角与裁剪**：`corner_radius` 只设置 Grid 根视图的背景 / 描边圆角；Grid 不设置 `overflow: hidden`，不裁剪子元素。超出边界的子元素保留自身尺寸，NSH 会为 Grid 生成覆盖越界内容的 `Overflow` 范围供原生命中测试。
-- **星号轨道与溢出**：星号轨道按权重分配扣除固定与 Auto 轨道后的剩余空间；权重为 `0` 不占份额。星号轨道仍受内容最小尺寸约束，内容大于 Grid 显式宽高时轨道与子元素会溢出 Grid 边界（本库不裁剪，与 WinUI 星号轨道按内容最小值扩张的行为一致）。
+- **圆角与裁剪**：`corner_radius` 设置 Grid 根视图的背景 / 描边圆角。Grid 根视图始终设置 `overflow: hidden`，把超出 Grid 边界的内容裁剪到 Grid 的布局框内：WinUI `Grid` 在固定轨道、间距或子元素内容使期望尺寸超过布局槽时，由 `FrameworkElement::ArrangeCore` 设置 `needsClipBounds` 并在布局槽边界施加矩形布局裁剪（例如 Gallery 240 × 160 Grid 在 `RowSpacing = 16` 时三行共需 182 DIP，第 3 行仍排列在 `y = 132`、高 50，但绘制被裁到 `y = 160`）；NSH CSS grid 默认不裁剪越界网格项，因此本库显式裁剪到 Grid 边界。裁剪为矩形，不随 `corner_radius` 圆角变化；NSH 仍会为 Grid 生成覆盖越界内容的 `Overflow` 范围供原生命中测试，实际绘制由 `overflow: hidden` 裁剪。
+- **星号轨道与溢出**：星号轨道按权重分配扣除固定与 Auto 轨道后的剩余空间；权重为 `0` 不占份额。星号轨道仍受内容最小尺寸约束，内容大于 Grid 显式宽高时轨道与子元素仍按原尺寸排列，再由 Grid 根视图裁剪到 Grid 边界（与 WinUI 星号轨道按内容最小值扩张后由布局槽裁剪一致）。
 - **Auto 轨道与长文本**：`max-content` 以内容自然尺寸为轨道宽度；`TextWrapping::Wrap` 文本放在 Grid 自动宽度上下文中时保持自然单行宽度，不会被 Grid 压窄。Auto 与 Star 混合、多跨度循环依赖的复杂测量由 NSH / CSS grid 完成，可能与 WinUI `MeasureOverride` 的四组单元格顺序存在细微差异，见[已知偏差](#已知偏差)。
 - **RTL**：父容器 `LayoutDirection::Rtl` 下，列按从右到左顺序排列（逻辑第 0 列在最右侧），子元素放置索引仍是逻辑列号；行始终从上到下。
 - **背景与边框绘制**：`background` 为空时不绘制填充；设置了 `border_brush` 时边框颜色同时应用到四边，`border_brush` 为空时四边透明。`corner_radius` 同时作用于背景和四条边框。
@@ -120,6 +120,7 @@ Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab
 
 - **每定义 Min / Max 未实现**：WinUI `RowDefinition` / `ColumnDefinition` 的 `MinHeight` / `MaxHeight` / `MinWidth` / `MaxWidth` 与 `GridLength` 在同一对象上；本库的轨道仅由 `GridLength` 表示，不支持逐轨道最小 / 最大约束，星号轨道的内容最小尺寸仍由 CSS grid 自动处理。
 - **`BackgroundSizing` 未实现**：WinUI 默认 `InnerBorderEdge`，背景停在描边内侧；NSH 只支持 `border-box` 背景裁剪，本库背景绘制在描边下方（`OuterBorderEdge` 行为）。描边不透明时外观一致；描边半透明或透明时会看到背景延伸到描边区域。
+- **裁剪范围与时机**：WinUI 只在期望尺寸超过布局槽、或子元素期望尺寸超过其单元格时施加布局裁剪（例如负外边距或变换故意越出 Grid 的内容可能保留）；本库通过 CSS `overflow: hidden` 始终把 Grid 内容裁剪到根视图边界，正常的固定 / 星号 / Auto 轨道与跨界内容外观与 WinUI 一致，但负外边距、变换或子元素超出自身单元格但仍位于 Grid 内的部分也会被裁到 Grid 边界；单元格级裁剪本库未单独包裹子元素（子元素大于单元格时只由 Grid 边界裁剪，不裁到单元格边界）。裁剪为矩形，不随 `corner_radius` 变化；WinUI 布局裁剪同样是布局槽矩形，圆角内容裁剪若有差异未在原生窗口核验。
 - **定尺寸子元素的对齐**：WinUI 默认 `HorizontalAlignment` / `VerticalAlignment` 为 `Stretch`，当子元素显式设置 `Width` / `Height` 小于单元格时会在单元格中居中，超出时退回起点；NSH CSS grid 对显式尺寸子元素对齐到起点（RTL 下水平方向按 CSS 逻辑起点）。需要其他位置时请给子元素设置 `.self_center()` / `.self_start()` / `.self_end()` 等；自动尺寸子元素两边都会拉伸填满单元格。
 - **负索引与非法值归一**：负的 `Grid.Row` / `Grid.Column` 本库按 `0` 处理；负跨度按 `1`；负数、`NaN`、`±∞` 的 `GridLength` 与间距 / 内边距 / 描边 / 圆角长度按 `0` 处理，不抛异常。
 - **定义与子元素列表不可变**：`row_definitions` / `column_definitions` 与子元素列表在构造时读取，不能运行时增删改集合；需要重建元素。间距、内边距、描边、圆角、背景以及子元素的位置 / 跨度 / `ZIndex` 是响应式的。
@@ -136,23 +137,24 @@ Grid 是布局面板，本身不提供 UIA 角色、焦点、键盘操作或 Tab
 cargo test -p fluent-nsh --lib grid::tests:: --locked
 ```
 
-十五项测试覆盖：
+十六项测试覆盖：
 
 1. `settings_defaults_and_length_sanitization_follow_winui`：全部默认值；`GridLength` 默认 `1*`；像素 / 星号 / Auto 模板；负值与非有限值的清理；索引与跨度夹取；`ZIndex` 夹到 `±1,000,000`；所有链式设置方法。
-2. `gallery_pixel_grid_places_cells_with_spacing`：Gallery 240 × 160 3 × 3 像素网格、8 DIP 间距下四色块位置，Gray 背景，不裁剪，无动画项。
-3. `spans_add_gaps_between_the_tracks_they_cover`：跨三列（`166` 宽）与跨三行（`166` 高）子元素累加间距。
-4. `star_tracks_distribute_space_by_weight_and_span_the_gap_area`：`1* / 2* / 50px` 在 300 DIP 宽中的 `83.33 / 166.67 / 50` 分配与跨两列星号宽度 `250`。
-5. `auto_tracks_size_to_content_and_star_tracks_take_the_rest`：Auto 列 `80`、Auto 行 `30`，星号列 `220`、星号行 `70`；Auto 列中的长换行文本以自然单行宽度测量。
-6. `empty_grid_reports_fixed_track_and_spacing_size_but_star_tracks_size_to_zero`：无子元素固定轨道 Grid 期望 `110 × 55`，仅列时 `110 × 0`，纯星号 / Auto 与无定义空 Grid 为 `0 × 0`。
-7. `empty_definitions_shortcut_overlaps_children_and_sizes_to_the_largest`：无定义捷径按逐轴最大子元素期望 `100 × 80` 定尺寸，两个子元素重叠在同一单元格；空无定义 Grid 为 `0 × 0`。
-8. `padding_border_background_and_corner_radius_apply_around_the_grid`：10 DIP 内边距 + 1 DIP 描边后的内部单元格位置与尺寸、四角圆角、描边宽度 / 颜色、浅色与深色自适应背景，不裁剪。
-9. `null_border_brush_paints_nothing_but_still_reserves_layout_space`：无 `border_brush` 时描边透明但仍占 3 DIP 布局空间。
-10. `out_of_range_placement_clamps_to_the_effective_tracks`：负索引归 `0`、越界索引夹到末行 / 末列、跨度夹到剩余轨道、`5 × 5` 跨满全 Grid，以及 `ZIndex` 排序（负值居后、同值保持声明顺序、高值在前）。
-11. `reactive_placement_and_z_index_update_without_animation`：按压按钮后子元素位置与 `ZIndex` 响应式更新，层叠顺序改变，全程无动画项。
-12. `reactive_spacing_padding_border_corner_and_background_update_without_animation`：按压按钮后列距 / 行距、内边距、描边、圆角与自适应背景同时更新，切换深色外观后背景与描边颜色跟随，全程无动画项。
-13. `rtl_layout_mirrors_columns`：RTL 下 `30px / 70px` 两列从右向左镜像到 `270` 与 `200`。
-14. `a_missing_axis_is_one_implicit_star_track_and_zero_star_takes_no_share`：仅定义行时隐式列 `1*` 填满宽度、仅定义列时隐式行 `1*` 填满高度；`0*` 轨道不占份额。
-15. `nested_grid_lays_out_in_its_cell_and_star_content_can_overflow`：嵌套 Grid 在单元格内按 `140 × 50` 排布并计算内列距；星号轨道被 200 DIP 子元素撑出 100 DIP Grid 边界时保留溢出尺寸。
+2. `gallery_pixel_grid_places_cells_with_spacing`：Gallery 240 × 160 3 × 3 像素网格、8 DIP 间距下四色块位置，Gray 背景，Grid 边界裁剪，无动画项。
+3. `fixed_tracks_and_spacing_beyond_the_grid_are_clipped_at_the_grid_bounds`：三行 `50px` + 行距 `16`（共 `182`）放进 `160` 高 Grid 时第 3 行仍排列在 `y = 132`、高 `50`，Grid 设置边界裁剪（对应 Gallery 样例拖动滑块时红块超出 Gray 背景的回归）。
+4. `spans_add_gaps_between_the_tracks_they_cover`：跨三列（`166` 宽）与跨三行（`166` 高）子元素累加间距。
+5. `star_tracks_distribute_space_by_weight_and_span_the_gap_area`：`1* / 2* / 50px` 在 300 DIP 宽中的 `83.33 / 166.67 / 50` 分配与跨两列星号宽度 `250`。
+6. `auto_tracks_size_to_content_and_star_tracks_take_the_rest`：Auto 列 `80`、Auto 行 `30`，星号列 `220`、星号行 `70`；Auto 列中的长换行文本以自然单行宽度测量。
+7. `empty_grid_reports_fixed_track_and_spacing_size_but_star_tracks_size_to_zero`：无子元素固定轨道 Grid 期望 `110 × 55`，仅列时 `110 × 0`，纯星号 / Auto 与无定义空 Grid 为 `0 × 0`。
+8. `empty_definitions_shortcut_overlaps_children_and_sizes_to_the_largest`：无定义捷径按逐轴最大子元素期望 `100 × 80` 定尺寸，两个子元素重叠在同一单元格；空无定义 Grid 为 `0 × 0`。
+9. `padding_border_background_and_corner_radius_apply_around_the_grid`：10 DIP 内边距 + 1 DIP 描边后的内部单元格位置与尺寸、四角圆角、描边宽度 / 颜色、浅色与深色自适应背景，Grid 边界裁剪。
+10. `null_border_brush_paints_nothing_but_still_reserves_layout_space`：无 `border_brush` 时描边透明但仍占 3 DIP 布局空间。
+11. `out_of_range_placement_clamps_to_the_effective_tracks`：负索引归 `0`、越界索引夹到末行 / 末列、跨度夹到剩余轨道、`5 × 5` 跨满全 Grid，以及 `ZIndex` 排序（负值居后、同值保持声明顺序、高值在前）。
+12. `reactive_placement_and_z_index_update_without_animation`：按压按钮后子元素位置与 `ZIndex` 响应式更新，层叠顺序改变，全程无动画项。
+13. `reactive_spacing_padding_border_corner_and_background_update_without_animation`：按压按钮后列距 / 行距、内边距、描边、圆角与自适应背景同时更新，切换深色外观后背景与描边颜色跟随，全程无动画项。
+14. `rtl_layout_mirrors_columns`：RTL 下 `30px / 70px` 两列从右向左镜像到 `270` 与 `200`。
+15. `a_missing_axis_is_one_implicit_star_track_and_zero_star_takes_no_share`：仅定义行时隐式列 `1*` 填满宽度、仅定义列时隐式行 `1*` 填满高度；`0*` 轨道不占份额。
+16. `nested_grid_lays_out_in_its_cell_and_outer_overflow_is_clipped`：嵌套 Grid 在单元格内按 `140 × 50` 排布并计算内列距；星号轨道被 200 DIP 子元素撑出 100 DIP Grid 边界时保留排列尺寸并裁剪到 Grid 边界。
 
 样张 [`showcase/src/bin/grid.rs`](../../showcase/src/bin/grid.rs) 复刻 Gallery Grid 样例（3 × 3 样本、四色块与四个滑块，选项区本身使用 `Auto, Auto` Grid）并通过 `cargo build -p fluent-nsh-showcase --bin grid --locked` 编译；按用户要求未运行原生窗口。完整命令结果与未验证项见 [Windows 验证记录](../validation-windows.md#grid)。
 

@@ -333,7 +333,10 @@ impl GridBuilder {
 /// [`GridLength::Auto`] to `max-content`, which sizes to the cell content
 /// like WinUI's `Auto`. When both definition collections are empty, the grid
 /// behaves like WinUI's no-definitions shortcut: every child is measured
-/// against the inner available size and overlaps in one cell.
+/// against the inner available size and overlaps in one cell. Children that
+/// exceed the grid bounds (for example when fixed tracks and spacing are
+/// taller than an explicit height) are clipped to the grid bounds, matching
+/// WinUI's layout clip when the desired size exceeds the arranged slot.
 pub fn fluent_grid(
     settings: GridSettings,
     children: impl FnOnce(GridBuilder) -> GridBuilder,
@@ -375,6 +378,11 @@ pub fn fluent_grid(
 
     let mut grid = view()
         .grid()
+        // WinUI layout-clips a Grid to its layout slot when fixed tracks,
+        // spacing or child content make its desired size exceed the arranged
+        // size. CSS grid paints overflowing items by default, so clip to the
+        // grid bounds explicitly.
+        .overflow_hidden()
         .grid_template_columns(axis_template(&column_definitions))
         .grid_template_rows(axis_template(&row_definitions))
         .gap_x(move || px(non_negative(column_spacing.get())))
@@ -844,7 +852,62 @@ mod tests {
             Color::rgba(128, 128, 128, 255),
             "Gray background"
         );
-        assert!(!style.overflow_hidden);
+        assert!(style.overflow_hidden, "Grid clips content to its bounds");
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn OverflowingGallerySpacingSpecimen() -> impl IntoElement {
+        fluent_grid(
+            GridSettings::new()
+                .column_definitions([
+                    GridLength::pixel(50.0),
+                    GridLength::pixel(50.0),
+                    GridLength::pixel(50.0),
+                ])
+                .row_definitions([
+                    GridLength::pixel(50.0),
+                    GridLength::pixel(50.0),
+                    GridLength::pixel(50.0),
+                ])
+                .column_spacing(16.0_f32)
+                .row_spacing(16.0_f32)
+                .background(AdaptiveColor::rgb(0x808080, 0x808080)),
+            |grid| {
+                grid.child_at(
+                    2_i32,
+                    0_i32,
+                    view()
+                        .label("clipped-red")
+                        .w(px(50.0))
+                        .h(px(50.0))
+                        .bg(AdaptiveColor::rgb(0xFF0000, 0xFF0000)),
+                )
+            },
+        )
+        .label("clipped-grid")
+        .w(px(240.0))
+        .h(px(160.0))
+    }
+
+    #[test]
+    fn fixed_tracks_and_spacing_beyond_the_grid_are_clipped_at_the_grid_bounds() {
+        let mut core = test_core();
+        core.set_appearance(Appearance::Light);
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<OverflowingGallerySpacingSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        // Three 50 DIP rows and two 16 DIP gaps need 182 DIP, so row 2 is
+        // arranged at 132 with a 50 DIP slot that ends 22 DIP below the
+        // 160 DIP Grid. WinUI still arranges the child there and clips it to
+        // the Grid layout slot; NSH clips with overflow: hidden.
+        assert_frame(&tree, "clipped-grid", (0.0, 0.0, 240.0, 160.0));
+        assert_frame(&tree, "clipped-red", (0.0, 132.0, 50.0, 50.0));
+        assert!(
+            tree.style("clipped-grid").overflow_hidden,
+            "the overflowing row must be clipped to the Grid bounds"
+        );
         assert!(!tree.animated);
     }
 
@@ -1146,7 +1209,10 @@ mod tests {
                 bottom_left: Some(Points(6.0)),
             }
         );
-        assert!(!style.overflow_hidden, "Grid must not clip its children");
+        assert!(
+            style.overflow_hidden,
+            "Grid clips content to its layout bounds"
+        );
 
         core.set_appearance(Appearance::Dark);
         flush(&mut core, &mut tree);
@@ -1629,7 +1695,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_grid_lays_out_in_its_cell_and_star_content_can_overflow() {
+    fn nested_grid_lays_out_in_its_cell_and_outer_overflow_is_clipped() {
         let mut core = test_core();
         let mut tree = Tree::default();
         core.mount_root(&Root::new::<NestedAndOverflowSpecimen>(|| ()));
@@ -1642,10 +1708,11 @@ mod tests {
         assert_frame(&tree, "nested-child", (75.0, 0.0, 65.0, 50.0));
 
         // Frames are relative to each superview: the second grid sits below
-        // the first in the flex column, and its child overflows its 100 DIP
-        // width from the grid's own origin.
+        // the first in the flex column, and its child keeps its 200 DIP
+        // desired width while the Grid clips it to the 100 DIP layout bounds.
         assert_frame(&tree, "overflow-grid", (0.0, 100.0, 100.0, 20.0));
         assert_frame(&tree, "overwide", (0.0, 0.0, 200.0, 20.0));
+        assert!(tree.style("overflow-grid").overflow_hidden);
         assert!(!tree.animated);
     }
 }
