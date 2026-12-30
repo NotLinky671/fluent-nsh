@@ -245,6 +245,13 @@ impl Palette {
         }
     }
 
+    /// `SurfaceStrokeColorDefault` (`#66757575` in both light and dark, window
+    /// text in high contrast): the stroke WinUI's `TeachingTip` carries on its
+    /// content root and tail.
+    pub(crate) const fn surface_edge(self) -> AdaptiveColor {
+        self.surface_stroke()
+    }
+
     /// The default Fluent light and dark palette.
     pub const STANDARD: Self = Self {
         // `SolidBackgroundFillColorBase`, the window's own surface.
@@ -654,6 +661,15 @@ mod tests {
         assert_eq!(stroke.dark, expected);
         let contrast = FluentTheme::system().with_high_contrast_preview().palette();
         assert_eq!(contrast.surface_stroke(), contrast.ink);
+    }
+
+    #[test]
+    fn teaching_tip_uses_winui_surface_stroke() {
+        let edge = Palette::STANDARD.surface_edge();
+        assert_eq!(edge.light, grey(117.0 / 255.0, 102.0 / 255.0));
+        assert_eq!(edge.dark, grey(117.0 / 255.0, 102.0 / 255.0));
+        let contrast = FluentTheme::system().with_high_contrast_preview().palette();
+        assert_eq!(contrast.surface_edge(), contrast.ink);
     }
 
     #[test]
