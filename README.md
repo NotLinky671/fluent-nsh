@@ -61,6 +61,7 @@ See the component table below for all available `--bin` targets.
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
+| Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -75,6 +76,8 @@ See the component table below for all available `--bin` targets.
 | TeachingTip | `fluent_teaching_tip`, `fluent_teaching_tip_with_open`, `TeachingTipSettings`, `TeachingTipEvents`, `TeachingTipPlacementMode`, `TeachingTipHeroContentPlacementMode`, `TeachingTipTailVisibility`, `TeachingTipCloseReason` | [teaching-tip.md](docs/controls/teaching-tip.md) | `teaching_tip` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
+
+Canvas is WinUI's absolute-positioning panel: children are placed by `Canvas.Left`, `Canvas.Top` and `Canvas.ZIndex`, measured with unbounded space and never clipped. It reports a 0 × 0 desired size, paints an optional `Panel.Background` (transparent by default), and has no template, visual states or animation, so reactive offsets, stacking and background changes apply immediately. See [canvas.md](docs/controls/canvas.md).
 
 RatingControl draws its stars as Fluent System Icons rather than the `RatingItemFontInfo` glyphs, and `RatingItemImageInfo` is not implemented. Values are `-1` for "not rated"; `is_read_only` and `is_clear_enabled` keep WinUI's semantics. See [rating-control.md](docs/controls/rating-control.md).
 
