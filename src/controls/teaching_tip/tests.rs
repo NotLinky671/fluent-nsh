@@ -13,6 +13,7 @@ struct Tree {
     texts: HashMap<u32, String>,
     styles: HashMap<u32, (Color, Color, f32, f32, f32)>,
     frames: HashMap<u32, (f32, f32)>,
+    origins: HashMap<u32, (f32, f32)>,
 }
 impl Tree {
     fn apply(&mut self, items: &[MountItem]) {
@@ -44,6 +45,8 @@ impl Tree {
                 MountItem::Frame { id, frame } => {
                     self.frames
                         .insert(*id, (frame.size.width.0, frame.size.height.0));
+                    self.origins
+                        .insert(*id, (frame.origin.x.0, frame.origin.y.0));
                 }
                 MountItem::Delete { id } => {
                     self.labels.remove(id);
@@ -51,6 +54,7 @@ impl Tree {
                     self.texts.remove(id);
                     self.styles.remove(id);
                     self.frames.remove(id);
+                    self.origins.remove(id);
                 }
                 _ => {}
             }
@@ -324,6 +328,47 @@ fn TargetedTip() -> impl IntoElement {
             settings,
             Some(true),
             true,
+            events,
+        ))
+}
+
+#[component]
+fn MovableTargetTip() -> impl IntoElement {
+    provide_context(reduced_theme());
+    let target = element_ref();
+    let target_x = signal(40.0_f32);
+    let open = signal(true);
+    let settings = TeachingTipSettings::new()
+        .title("Movable")
+        .preferred_placement(TeachingTipPlacementMode::Right)
+        .target(&target);
+    let events = TeachingTipEvents::new().on_open_change(move |next| open.set(next));
+    view()
+        .child(
+            view()
+                .absolute()
+                .left(move || px(target_x.get()))
+                .top(px(200.0))
+                .w(px(80.0))
+                .h(px(40.0))
+                .element_ref(&target),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("MoveTarget")
+                .on_press(move || target_x.set(650.0))
+                .child(text("MoveTarget")),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("ResetTarget")
+                .on_press(move || target_x.set(40.0))
+                .child(text("ResetTarget")),
+        )
+        .child(fluent_teaching_tip_with_open(
+            settings,
+            computed(move || Some(open.get())),
+            false,
             events,
         ))
 }
@@ -748,6 +793,13 @@ fn effective_placement_rules_follow_winui() {
     assert_eq!(determine_effective_placement(&exact), (Top, true));
     let too_small = input(336.0, 100.0, None, 300.0, 400.0);
     assert_eq!(determine_effective_placement(&too_small), (Top, true));
+    // A cached placement does not bypass the untargeted fit check.
+    let mut cached_too_small = input(336.0, 100.0, None, 300.0, 400.0);
+    cached_too_small.cached = Bottom;
+    assert_eq!(
+        determine_effective_placement(&cached_too_small),
+        (Top, true)
+    );
     // Unconstrained untargeted: preferred placement, Auto -> Top.
     let mut unconstrained = input(336.0, 100.0, None, 300.0, 400.0);
     unconstrained.constrain = false;
@@ -773,9 +825,21 @@ fn effective_placement_rules_follow_winui() {
     let (placement, does_not_fit) = determine_effective_placement(&targeted);
     assert!(!does_not_fit);
     assert_eq!(placement, Right);
-    // Cached placement wins while open.
+    // Cached placement wins while open as long as it still fits.
     targeted.cached = Right;
     assert_eq!(determine_effective_placement(&targeted), (Right, false));
+    // Moving the target to the right edge invalidates the cached Right
+    // placement, so the fallback order picks Left instead.
+    targeted.preferred = Right;
+    targeted.target = Some(TipRect::new(500.0, 250.0, 80.0, 40.0));
+    assert_eq!(determine_effective_placement(&targeted), (Left, false));
+    // If no direction fits, a cached placement does not keep the tip open.
+    targeted.cached = Top;
+    targeted.target = Some(TipRect::new(290.0, 290.0, 20.0, 20.0));
+    targeted.content_width = 400.0;
+    targeted.content_height = 400.0;
+    let (_, does_not_fit) = determine_effective_placement(&targeted);
+    assert!(does_not_fit);
     // RTL swaps horizontal preferences.
     let mut rtl = input(
         336.0,
@@ -1323,4 +1387,54 @@ fn targeted_tip_opens_and_reports_opened_once() {
     assert!(tree.has_text("Targeted"));
     assert!(tree.has_text("With a tail"));
     assert!(tree.has_text("opened=1"));
+}
+
+fn tip_wrapper_x(tree: &Tree) -> Option<f32> {
+    tree.frames
+        .iter()
+        .filter(|(_, (width, height))| (*width - 336.0).abs() < 0.5 && (*height - 62.0).abs() < 0.5)
+        .filter_map(|(id, _)| tree.origins.get(id))
+        // The positioned wrapper sits at the target's vertical centre; the
+        // nested scale/content frames stay at fixed offsets around zero.
+        .find(|(_, y)| *y > 100.0)
+        .map(|(x, _)| *x)
+}
+
+#[test]
+fn cached_placement_is_revalidated_when_target_moves_or_window_resizes() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: Points(800.0),
+            height: Points(600.0),
+        },
+    );
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<MovableTargetTip>(|| ()));
+    settle(&mut core, &mut tree, 8);
+    assert!(tree.has_text("Movable"));
+    // Target at x=40, preferred Right: the tip opens to the right of it.
+    assert_eq!(tip_wrapper_x(&tree), Some(120.0));
+
+    // Moving the target to the right edge invalidates the cached Right
+    // placement; the fallback order picks Left and repositions the tip.
+    let move_target = tree.by_label("MoveTarget").expect("move target");
+    assert!(core.component_event(move_target, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree, 8);
+    assert!(tree.has_text("Movable"));
+    assert_eq!(tip_wrapper_x(&tree), Some(314.0));
+
+    // Move the target back and shrink the window until no direction fits:
+    // the cached Right placement must not keep the tip open or clipped.
+    let reset_target = tree.by_label("ResetTarget").expect("reset target");
+    assert!(core.component_event(reset_target, EventKind::Press, &EventPayload::None));
+    settle(&mut core, &mut tree, 8);
+    assert_eq!(tip_wrapper_x(&tree), Some(120.0));
+    core.set_viewport(Size {
+        width: Points(300.0),
+        height: Points(300.0),
+    });
+    settle(&mut core, &mut tree, 8);
+    assert!(!tree.has_text("Movable"));
+    assert_eq!(tip_wrapper_x(&tree), None);
 }

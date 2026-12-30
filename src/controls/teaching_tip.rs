@@ -766,7 +766,7 @@ pub fn fluent_teaching_tip_with_open(
                 }
                 return;
             }
-            if cached_placement.get_untracked() == TeachingTipPlacementMode::Auto {
+            if cached_placement.get_untracked() != placement {
                 cached_placement.set(placement);
             }
             let tail = effective_tail_placement(placement, target_present, tail_visibility_mode);
@@ -1571,9 +1571,6 @@ fn determine_effective_placement(input: &PlacementInput) -> (TeachingTipPlacemen
         }
         return (placement, false);
     }
-    if input.cached != Auto {
-        return (input.cached, false);
-    }
     if let Some(target) = input.target {
         determine_effective_placement_targeted(input, target)
     } else if input.window_height > input.content_height && input.window_width > input.content_width
@@ -1729,6 +1726,12 @@ fn determine_effective_placement_targeted(
         }
     }
 
+    // Keep the placement chosen earlier only while it is still available;
+    // resizing the window or moving the target can invalidate it, in which
+    // case rerun the fallback order below.
+    if input.cached != Auto && available[input.cached as usize] {
+        return (input.cached, false);
+    }
     let wanted = flow_adjusted(input.preferred, input.rtl);
     let priorities = placement_fallback_order(wanted);
     for mode in priorities {
