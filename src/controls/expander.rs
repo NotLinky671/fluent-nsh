@@ -350,6 +350,7 @@ fn shell(
 
     let hovered = signal(false);
     let down = signal(false);
+    let focused = signal(false);
     let pending_key = signal(None::<Key>);
     effect(move || {
         if disabled.get() {
@@ -677,8 +678,9 @@ fn shell(
         .focusable(move || !disabled.get())
         .group_named(EXPANDER_GROUP)
         .capture_keys(KeyCapture::keys(button_activation_keys()))
+        .on_focus(move || focused.set(true))
         .on_key_down(move |event: &KeyEvent| {
-            if event.repeat || disabled.get_untracked() {
+            if event.repeat || disabled.get_untracked() || !focused.get_untracked() {
                 return;
             }
             if event.default_prevented
@@ -691,6 +693,10 @@ fn shell(
         .on_key_up({
             let toggle = Rc::clone(&toggle);
             move |event: &KeyEvent| {
+                if !focused.get_untracked() {
+                    pending_key.set(None);
+                    return;
+                }
                 if let Some(key) = activation_key(event)
                     && pending_key.get_untracked() == Some(key)
                 {
@@ -699,7 +705,10 @@ fn shell(
                 }
             }
         })
-        .on_blur(move || pending_key.set(None))
+        .on_blur(move || {
+            focused.set(false);
+            pending_key.set(None);
+        })
         .element_ref(&control_ref);
 
     root = if up {

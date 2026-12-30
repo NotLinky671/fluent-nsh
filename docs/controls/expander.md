@@ -46,7 +46,7 @@ fluent_expander_with_header(
 | `change` | `impl Fn(bool) + 'static` | 激活回调，载荷是提案的展开值。禁用或目标值与当前值相同时不调用。 |
 | `content` | `impl IntoElement` | 内容卡片内的任意元素；折叠时保持挂载、隐藏且不占流内高度，因此首次展开前已知高度，折叠期间子控件状态不丢失。 |
 
-返回的原生根节点是 `Button` 角色并暴露 `ExpandCollapse` 模式：`expanded` 状态随 `is_expanded` 更新；可用时提供 `activate`、`expand`、`collapse` 三个动作，禁用时不提供动作且不可聚焦。`activate` 切换状态，`expand` / `collapse` 只提案各自目标并忽略空操作，与 WinUI `ExpanderAutomationPeer`（`ControlType.Button` + `IExpandCollapseProvider`）一致。指针和键盘只在按下后松开时提交，按下后移出或失焦则取消；Space / Enter 在抬起时激活。`ExpandDirection::Up` 把内容放在标题上方，展开时标题按布局立即移到内容下方，内容从下方滑入。
+返回的原生根节点是 `Button` 角色并暴露 `ExpandCollapse` 模式：`expanded` 状态随 `is_expanded` 更新；可用时提供 `activate`、`expand`、`collapse` 三个动作，禁用时不提供动作且不可聚焦。`activate` 切换状态，`expand` / `collapse` 只提案各自目标并忽略空操作，与 WinUI `ExpanderAutomationPeer`（`ControlType.Button` + `IExpandCollapseProvider`）一致。指针和键盘只在按下后松开时提交，按下后移出或失焦则取消；Space / Enter 在抬起时激活，且仅在根节点（标题自身）持有焦点时生效，内容区子控件（包括嵌套 Expander）获得焦点时的键盘事件沿祖先冒泡到外层时会被忽略。`ExpandDirection::Up` 把内容放在标题上方，展开时标题按布局立即移到内容下方，内容从下方滑入。
 
 ## 样式默认值
 
@@ -104,7 +104,7 @@ fluent_expander_with_header(
 
 [独立 Expander 探针](../../scripts/windows/smoke_expander.py)覆盖五个用例：
 
-- `light`：六个样张的 UI Automation 树（Button 角色、名称、`ExpandCollapse` 展开状态、禁用态、可聚焦性）、几何与圆角（标题 / 内容 / chevron 盒 / 字形）、长标题换行和高度、Theme 令牌像素、按下态 chevron 底色与高对比度边框、UIA `expand` / `collapse` 空操作与 `invoke` 切换、Space / Enter 抬起提交与模糊取消、冲突中断、旧收起完成不能隐藏重展开内容、禁用时像素零变化和动作无效、自定义标题视觉与可访问名称、初始展开像素。
+- `light`：六个样张加嵌套样例的 UI Automation 树（Button 角色、名称、`ExpandCollapse` 展开状态、禁用态、可聚焦性）、几何与圆角（标题 / 内容 / chevron 盒 / 字形）、长标题换行和高度、Theme 令牌像素、按下态 chevron 底色与高对比度边框、UIA `expand` / `collapse` 空操作与 `invoke` 切换、Space / Enter 抬起提交与模糊取消、嵌套 Expander 获得焦点时 Space / Enter 只切换内层而外层保持状态、冲突中断、旧收起完成不能隐藏重展开内容、禁用时像素零变化和动作无效、自定义标题视觉与可访问名称、初始展开像素。
 - `dark` 与 `high-contrast-preview`：主题配色与展开 / 收起完整轨迹、chevron 标记时间、最终折叠截图。
 - `reduced-motion`：减少动效下内容与 chevron 直接到终态，仍可交互。
 - `up`：向上布局、圆角与描边方向、展开与收起轨迹、标题位置与隐藏停顿（约 200 ms 的逻辑时长）。

@@ -2,9 +2,10 @@
 //!
 //! WinUI Gallery's Expander page cases: a basic down-expanding header, an
 //! upward-expanding header, a disabled header, one open on first paint, a long
-//! header and content that wrap, and a custom header visual with an explicit
-//! accessible name. Each case exposes its value and change count as a readout
-//! so the probe can verify activation, not just pixels.
+//! header and content that wrap, a custom header visual with an explicit
+//! accessible name, and nested Expanders for keyboard routing. Each case
+//! exposes its value and change count as a readout so the probe can verify
+//! activation, not just pixels.
 
 use fluent_nsh::{
     controls::{ExpanderSettings, fluent_expander, fluent_expander_with_header},
@@ -215,6 +216,41 @@ fn custom(palette: Palette) -> impl IntoElement {
         .child(readout(palette, "Custom Header Expander", expanded, changes))
 }
 
+fn nested(palette: Palette) -> impl IntoElement {
+    let outer = signal(true);
+    let outer_changes = signal(0_u32);
+    let inner = signal(false);
+    let inner_changes = signal(0_u32);
+    view()
+        .items_start()
+        .gap(px(6.0))
+        .child(view().w(px(CASE_WIDTH)).child(fluent_expander(
+            "Outer Expander",
+            outer,
+            ExpanderSettings::new(),
+            move |next| {
+                outer_changes.update(|count| *count += 1);
+                outer.set(next);
+            },
+            view().flex_col().child(fluent_expander(
+                "Inner Expander",
+                inner,
+                ExpanderSettings::new(),
+                move |next| {
+                    inner_changes.update(|count| *count += 1);
+                    inner.set(next);
+                },
+                body(
+                    palette,
+                    "Inner content heading",
+                    "Keyboard activation stays with the focused Expander, not its ancestors.",
+                ),
+            )),
+        )))
+        .child(readout(palette, "Outer Expander", outer, outer_changes))
+        .child(readout(palette, "Inner Expander", inner, inner_changes))
+}
+
 #[component]
 fn ExpanderSpecimen() -> impl IntoElement {
     let theme = specimen_theme();
@@ -234,7 +270,8 @@ fn ExpanderSpecimen() -> impl IntoElement {
                     .child(disabled(palette))
                     .child(initially_open(palette))
                     .child(long(palette))
-                    .child(custom(palette)),
+                    .child(custom(palette))
+                    .child(nested(palette)),
             )
         },
     )

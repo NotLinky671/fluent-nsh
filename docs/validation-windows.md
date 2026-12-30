@@ -1,5 +1,14 @@
 # Windows 组件库与独立样张验证记录
 
+## Expander 嵌套子控件键盘误触发修复（2026-12-30）
+
+基线：分支 `Expander` 的工作树 `.agents/worktrees/Expander`，上一提交 `7e3c1b7`；评审发现「内容区子控件的键盘操作会误触发 Expander」：键盘监听绑定在整个根节点，未判断焦点是否属于标题，而 NSH 0.11.1 会把焦点视图的键盘事件沿祖先节点分发，因此内层 Expander 或内容区控件按 Space / Enter 时，外层也会收到同一事件并切换收起。
+
+- **修复**。`src/controls/expander.rs` 增加根节点自己的 `focused` 状态：根节点收到 `Focus` 时置真，收到 `Blur` 时置假并清除待提交按键；`on_key_down` 与 `on_key_up` 仅在根节点自身持有焦点时处理 Space / Enter，内容区子控件获得焦点后外层根节点已失焦，冒泡上来的按键不再激活外层。指针、UIA 动作与 chevron 状态不变。
+- **单测回归**。`src/controls/expander/tests.rs` 新增 `nested_child_keyboard_does_not_activate_outer_expander`（外层初始展开，焦点从外层移到内层，按平台 `key_path` 顺序把 Space / Enter 同时送给内层和外层，断言内层切换两次、外层 `expanded` 保持 `true` 且变化计数为 0）与 `keyboard_activation_requires_own_focus`（无焦点时按键无效，失焦清除待提交按键）；原键盘测试补上先获得焦点。旧实现没有焦点门控，外层收到冒泡按键会激活，因此该回归用例会失败。`cargo fmt --all --check` 通过；`cargo clippy --locked -p fluent-nsh --all-targets -- -D warnings` 通过；`cargo test --locked -p fluent-nsh expander` 22 项通过（日志 `target/expander-recon/p1-tests.log`）。
+- **原生探针回归（隐藏桌面 + `--headless`）**。`showcase/src/bin/expander.rs` 新增嵌套样例（外层初始展开，内层初始折叠，各带 readout）；`scripts/windows/smoke_expander.py` 的 `light` 用例新增 `check_nested_keyboard`：用 Tab 将焦点移到内层并确认外层未聚焦，`PostMessageW` 发送 Space 与 Enter，断言只切换内层（`changes` 1 → 2）而外层保持展开且 `changes=0`。重新构建当前样张 `cargo build --locked -p fluent-nsh-showcase --bin expander`，五个用例全部通过（`light`、`dark`、`high-contrast-preview`、`reduced-motion`、`up`）；样张 SHA-256 为 `a721b1582761ae28b3c39f7e98d52b7c5b526a91d94ac364d2e717f620ee65f7`，日志 `target/expander-recon/p1-probe.log`、产物记录 `target/expander-smoke/light/artifact.json`。外层前台监视记录 `foreground changes observed: 0; own process foreground: 0`。
+- **共享探针与 Python 测试**。`PYTHONPATH=scripts/windows python -m unittest test_smoke_session test_smoke_expander -v` 共 19 项通过（日志 `target/expander-recon/p1-pytests.log`）。按用户要求只编译当前 crate 与 Expander 样张，未运行 workspace 其他 Showcase 构建、`cargo test --workspace`、`cargo doc --workspace`、`cargo deny` 或全 workspace Clippy。
+
 ## Expander（2026-12-30）
 
 基线：分支 `Expander` 的工作树 `.agents/worktrees/Expander`，基准 `a673a452`（`main`）；提交前工作区差异仅本任务文件（`src/controls/expander.rs`、`src/controls/expander/`、`src/controls.rs`、`assets/expander-chevron.svg`、`showcase/src/bin/expander.rs`、`scripts/windows/smoke_expander.py`、`scripts/windows/test_smoke_expander.py`、`scripts/windows/hidden_desktop.py` 与共享探针脚本的无窗口/隐藏桌面改动、文档）。环境：Windows 11 x64 26300、150% DPI（客户区 1350 × 1350）、NSH 0.11.1、rustc 1.98.0、cargo 1.102.0、Python 3.14.7 / Pillow 13.0.0。上游依据固定提交 `144a053c` 的 `Expander.xaml`、`Expander_themeresources.xaml`、`Expander.cpp`、`ExpanderAutomationPeer.cpp`、`AnimatedChevronUpDownSmallVisualSource.cpp` 与 `AI_AnimatedIcon.cpp`。

@@ -261,6 +261,42 @@ def readout(probe, key):
     return fields['expanded'] == 'true', int(fields['changes'])
 
 
+def named_button(probe, name):
+    matches = [
+        node for node in tree(probe)
+        if node['name'] == name and node['role'] == 'ControlType.Button'
+    ]
+    assert len(matches) == 1, f'{name!r} appears {len(matches)} times'
+    return matches[0]
+
+
+def named_readout(probe, name):
+    prefix = name + ' readout: '
+    matches = [
+        node for node in tree(probe)
+        if node['role'] == 'ControlType.Text' and node['name'].startswith(prefix)
+    ]
+    assert len(matches) == 1, f'readout for {prefix!r} appears {len(matches)} times'
+    fields = {}
+    for part in matches[0]['name'][len(prefix):].split(' '):
+        field, _, value = part.partition('=')
+        fields[field] = value
+    return fields['expanded'] == 'true', int(fields['changes'])
+
+
+def wait_named_readout(probe, name, expanded, changes, timeout=6):
+    def matches():
+        try:
+            current_expanded, current_changes = named_readout(probe, name)
+        except AssertionError:
+            return False
+        return current_expanded == expanded and current_changes == changes
+
+    eventually(matches, f'{name} readout never reached expanded={expanded} '
+                        f'changes={changes}: {named_readout(probe, name)}',
+               timeout=timeout, interval=0.04)
+
+
 def wait_readout(probe, key, expanded=None, changes=None, timeout=6):
     def matches():
         try:
@@ -1110,6 +1146,44 @@ def check_custom_and_open(probe, spec, geom):
     time.sleep(0.75)
 
 
+def check_nested_keyboard(probe, spec):
+    outer = named_button(probe, 'Outer Expander')
+    inner = named_button(probe, 'Inner Expander')
+    assert outer['expanded'] == 'Expanded', 'nested Outer should start expanded'
+    assert inner['expanded'] == 'Collapsed', 'nested Inner should start collapsed'
+    assert named_readout(probe, 'Outer Expander') == (True, 0)
+    assert named_readout(probe, 'Inner Expander') == (False, 0)
+
+    for _ in range(40):
+        if named_button(probe, 'Inner Expander')['focused']:
+            break
+        tab_key(probe.hwnd)
+        time.sleep(0.06)
+    eventually(lambda: named_button(probe, 'Inner Expander')['focused'],
+               'nested Inner never took focus', interval=0.04)
+    assert not named_button(probe, 'Outer Expander')['focused'], (
+        'nested Outer stayed focused while Inner had focus')
+
+    # Space and Enter belong to the focused Inner Expander; the Outer receives
+    # the same keys along the ancestor path and must leave its state alone.
+    key_down(probe.hwnd, 0x20)
+    time.sleep(0.08)
+    key_up(probe.hwnd, 0x20)
+    wait_named_readout(probe, 'Inner Expander', True, 1)
+    assert named_readout(probe, 'Outer Expander') == (True, 0), (
+        'Space on nested Inner changed the Outer Expander')
+    time.sleep(0.55)
+    key_down(probe.hwnd, 0x0D)
+    time.sleep(0.08)
+    key_up(probe.hwnd, 0x0D)
+    wait_named_readout(probe, 'Inner Expander', False, 2)
+    assert named_readout(probe, 'Outer Expander') == (True, 0), (
+        'Enter on nested Inner changed the Outer Expander')
+    assert named_button(probe, 'Outer Expander')['expanded'] == 'Expanded', (
+        f'{spec.key}: Outer Expander collapsed from nested keyboard input')
+    time.sleep(0.55)
+
+
 def light_case(probe):
     spec = SPECS['light']
     reader = Reader(probe.hwnd)
@@ -1130,6 +1204,7 @@ def light_case(probe):
         probe.capture('light-basic-final')
         check_disabled(probe, reader, spec, geom)
         check_custom_and_open(probe, spec, geom)
+        check_nested_keyboard(probe, spec)
         probe.capture('light-interactions')
     finally:
         reader.close()

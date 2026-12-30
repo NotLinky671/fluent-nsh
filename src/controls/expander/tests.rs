@@ -307,6 +307,42 @@ fn Controlled() -> impl IntoElement {
 }
 
 #[component]
+fn Nested() -> impl IntoElement {
+    provide_context(FluentTheme::system().with_reduced_motion());
+    let outer = signal(true);
+    let outer_changes = signal(0_u32);
+    let inner = signal(false);
+    let inner_changes = signal(0_u32);
+    view()
+        .flex_col()
+        .child(fluent_expander(
+            "Outer",
+            outer,
+            ExpanderSettings::new(),
+            move |next| {
+                outer_changes.update(|count| *count += 1);
+                outer.set(next);
+            },
+            view().flex_col().child(fluent_expander(
+                "Inner",
+                inner,
+                ExpanderSettings::new(),
+                move |next| {
+                    inner_changes.update(|count| *count += 1);
+                    inner.set(next);
+                },
+                text("Inner body"),
+            )),
+        ))
+        .child(text(move || {
+            format!("outer changes {}", outer_changes.get())
+        }))
+        .child(text(move || {
+            format!("inner changes {}", inner_changes.get())
+        }))
+}
+
+#[component]
 fn ReducedDown() -> impl IntoElement {
     provide_context(FluentTheme::system().with_reduced_motion());
     let expanded = signal(false);
@@ -703,6 +739,72 @@ fn hover_and_press_drive_chevron_poses_and_header_styles() {
 }
 
 #[test]
+fn keyboard_activation_requires_own_focus() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<ReducedDown>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let root = tree.by_label("System").expect("root");
+    let enter = key_event("Enter");
+    assert!(core.component_event(root, EventKind::KeyDown, &EventPayload::Key(enter.clone())));
+    settle(&mut core, &mut tree);
+    assert!(core.component_event(root, EventKind::KeyUp, &EventPayload::Key(enter)));
+    settle(&mut core, &mut tree);
+    let root = tree.by_label("System").expect("root");
+    assert_eq!(tree.entry(root).state.expanded, Some(false));
+    assert!(tree.has_text("changes 0"));
+
+    assert!(core.component_event(root, EventKind::Focus, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    let space = key_event(" ");
+    assert!(core.component_event(root, EventKind::KeyDown, &EventPayload::Key(space.clone())));
+    settle(&mut core, &mut tree);
+    assert!(core.component_event(root, EventKind::Blur, &EventPayload::None));
+    settle(&mut core, &mut tree);
+    assert!(core.component_event(root, EventKind::KeyUp, &EventPayload::Key(space)));
+    settle(&mut core, &mut tree);
+    let root = tree.by_label("System").expect("root");
+    assert_eq!(tree.entry(root).state.expanded, Some(false));
+    assert!(tree.has_text("changes 0"));
+}
+
+#[test]
+fn nested_child_keyboard_does_not_activate_outer_expander() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Nested>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let outer = tree.by_label("Outer").expect("outer");
+    let inner = tree.by_label("Inner").expect("inner");
+    assert_eq!(tree.entry(outer).state.expanded, Some(true));
+    assert_eq!(tree.entry(inner).state.expanded, Some(false));
+
+    assert!(core.component_event(outer, EventKind::Focus, &EventPayload::None));
+    assert!(core.component_event(outer, EventKind::Blur, &EventPayload::None));
+    assert!(core.component_event(inner, EventKind::Focus, &EventPayload::None));
+    settle(&mut core, &mut tree);
+
+    // The platform sends a focused view's keys to it and every ancestor.
+    for key in [key_event(" "), key_event("Enter")] {
+        assert!(core.component_event(inner, EventKind::KeyDown, &EventPayload::Key(key.clone())));
+        assert!(core.component_event(outer, EventKind::KeyDown, &EventPayload::Key(key.clone())));
+        settle(&mut core, &mut tree);
+        assert!(core.component_event(inner, EventKind::KeyUp, &EventPayload::Key(key.clone())));
+        assert!(core.component_event(outer, EventKind::KeyUp, &EventPayload::Key(key)));
+        settle(&mut core, &mut tree);
+    }
+
+    let outer = tree.by_label("Outer").expect("outer");
+    let inner = tree.by_label("Inner").expect("inner");
+    assert_eq!(tree.entry(outer).state.expanded, Some(true));
+    assert_eq!(tree.entry(inner).state.expanded, Some(false));
+    assert!(tree.has_text("outer changes 0"));
+    assert!(tree.has_text("inner changes 2"));
+}
+
+#[test]
 fn keyboard_activates_on_key_up_and_cancels_on_blur() {
     let mut core = test_core();
     let mut tree = Tree::default();
@@ -710,6 +812,8 @@ fn keyboard_activates_on_key_up_and_cancels_on_blur() {
     settle(&mut core, &mut tree);
 
     let root = tree.by_label("System").expect("root");
+    assert!(core.component_event(root, EventKind::Focus, &EventPayload::None));
+    settle(&mut core, &mut tree);
     let enter = key_event("Enter");
     assert!(core.component_event(root, EventKind::KeyDown, &EventPayload::Key(enter.clone())));
     settle(&mut core, &mut tree);
@@ -740,6 +844,9 @@ fn keyboard_activates_on_key_up_and_cancels_on_blur() {
     assert!(tree.has_text("changes 1"));
 
     // A repeated key down does not arm a new press.
+    let root = tree.by_label("System").expect("root");
+    assert!(core.component_event(root, EventKind::Focus, &EventPayload::None));
+    settle(&mut core, &mut tree);
     let mut repeat = key_event("Enter");
     repeat.repeat = true;
     assert!(core.component_event(root, EventKind::KeyDown, &EventPayload::Key(repeat)));
