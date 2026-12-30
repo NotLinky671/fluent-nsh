@@ -1985,18 +1985,22 @@ fn svg_paint(color: Hsla) -> (String, f32) {
 
 fn tail_markup(mode: TeachingTipPlacementMode, fill: Hsla, stroke: Hsla) -> String {
     use TeachingTipPlacementMode::*;
+    // The fill keeps the official 2 DIP overlap into the content root so it
+    // covers the card border under the tail, while the stroke stops at the
+    // outer edge of that border (8 DIP from the tip) instead of continuing
+    // into the card interior, which would leave a notch at the junction.
     let (view_box, polygon, path) = match mode {
         Top | TopRight | TopLeft | Center => {
-            ("0 0 20 10", "0,0 10,10 20,0", "M0.5 0.5 L10 9.5 L19.5 0.5")
+            ("0 0 20 10", "0,0 10,10 20,0", "M2.083 2 L10 9.5 L17.917 2")
         }
         Bottom | BottomRight | BottomLeft => {
-            ("0 0 20 10", "0,10 10,0 20,10", "M0.5 9.5 L10 0.5 L19.5 9.5")
+            ("0 0 20 10", "0,10 10,0 20,10", "M2.083 8 L10 0.5 L17.917 8")
         }
         Left | LeftTop | LeftBottom => {
-            ("0 0 10 20", "0,0 10,10 0,20", "M0.5 0.5 L9.5 10 L0.5 19.5")
+            ("0 0 10 20", "0,0 10,10 0,20", "M2 2.083 L9.5 10 L2 17.917")
         }
         Right | RightTop | RightBottom => {
-            ("0 0 10 20", "10,0 0,10 10,20", "M9.5 0.5 L0.5 10 L9.5 19.5")
+            ("0 0 10 20", "10,0 0,10 10,20", "M8 2.083 L0.5 10 L8 17.917")
         }
         Auto => return String::new(),
     };

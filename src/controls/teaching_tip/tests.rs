@@ -588,15 +588,15 @@ fn tail_markup_draws_fill_and_open_border() {
     };
     let top = tail_markup(TeachingTipPlacementMode::Top, fill, stroke);
     assert!(top.contains("points=\"0,0 10,10 20,0\""));
-    assert!(top.contains("M0.5 0.5 L10 9.5 L19.5 0.5"));
+    assert!(top.contains("M2.083 2 L10 9.5 L17.917 2"));
     assert!(top.contains("fill=\"none\""));
     let left = tail_markup(TeachingTipPlacementMode::LeftTop, fill, stroke);
     assert!(left.contains("viewBox=\"0 0 10 20\""));
     assert!(left.contains("points=\"0,0 10,10 0,20\""));
-    assert!(left.contains("M0.5 0.5 L9.5 10 L0.5 19.5"));
+    assert!(left.contains("M2 2.083 L9.5 10 L2 17.917"));
     let right = tail_markup(TeachingTipPlacementMode::RightBottom, fill, stroke);
     assert!(right.contains("points=\"10,0 0,10 10,20\""));
-    assert!(right.contains("M9.5 0.5 L0.5 10 L9.5 19.5"));
+    assert!(right.contains("M8 2.083 L0.5 10 L8 17.917"));
     assert_eq!(
         tail_markup(TeachingTipPlacementMode::Auto, fill, stroke),
         ""
