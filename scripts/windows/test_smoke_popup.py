@@ -6,10 +6,12 @@ import unittest
 BASELINE = 243
 FULL = 255
 TOP = 168
+LEFT = 200
 
 
-def frame(ms, sample, top=TOP, bg=None):
+def frame(ms, sample, top=TOP, bg=None, left=LEFT):
     record = {'ms': ms, 'top': None if sample is None else top,
+              'left': None if sample is None or top is None else left,
               'sample': None if sample is None else sample}
     if bg is not None:
         record['bg'] = bg
@@ -17,7 +19,7 @@ def frame(ms, sample, top=TOP, bg=None):
 
 
 def hidden(ms, bg=None):
-    record = {'ms': ms, 'top': None, 'sample': BASELINE}
+    record = {'ms': ms, 'top': None, 'left': None, 'sample': BASELINE}
     if bg is not None:
         record['bg'] = bg
     return record
@@ -46,6 +48,20 @@ def slide_show(direction='down'):
     for ms, top, sample in zip(times, tops, samples):
         records.append(frame(ms, sample, top))
     records.append(frame(400, 255, tops[-1]))
+    return records
+
+
+def slide_show_x(direction='right'):
+    if direction == 'right':
+        lefts = [170, 178, 185, 190, 193, 195, 197, 198]
+    else:
+        lefts = [230, 224, 218, 213, 209, 206, 203, 200]
+    samples = [245, 250, 252, 255, 255, 255, 255, 255]
+    times = [100, 115, 130, 145, 160, 180, 210, 230]
+    records = [hidden(0), hidden(30)]
+    for ms, left, sample in zip(times, lefts, samples):
+        records.append(frame(ms, sample, left=left))
+    records.append(frame(400, 255, left=lefts[-1]))
     return records
 
 
@@ -105,6 +121,12 @@ class MotionAssertionTests(unittest.TestCase):
         self.assertEqual(down['visible_travel_px'], 26)
         up = self.check_show(slide_show('up'), BASELINE, FULL, direction='up', label='up')
         self.assertEqual(up['visible_travel_px'], 20)
+        right = self.check_show(slide_show_x('right'), BASELINE, FULL, direction='right',
+                                label='right')
+        self.assertEqual(right['visible_travel_px'], 28)
+        left = self.check_show(slide_show_x('left'), BASELINE, FULL, direction='left',
+                               label='left')
+        self.assertEqual(left['visible_travel_px'], 30)
         hide = self.check_hide(hide_trace(), BASELINE, FULL, label='hide')
         self.assertEqual(hide['fade_ms'], 40.0)
         self.assertEqual(hide['gone_ms'], 110)
@@ -160,6 +182,32 @@ class MotionAssertionTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'top moved backward'):
             self.check_show(records, BASELINE, FULL, direction='down', label='back')
 
+    def test_horizontal_slide_wrong_direction_fails(self):
+        records = slide_show_x('right')
+        records[2]['left'] = 198
+        with self.assertRaisesRegex(AssertionError, 'expected a left-side starting position'):
+            self.check_show(records, BASELINE, FULL, direction='right', label='wrong-right')
+        records = slide_show_x('left')
+        records[2]['left'] = 200
+        with self.assertRaisesRegex(AssertionError, 'expected a right-side starting position'):
+            self.check_show(records, BASELINE, FULL, direction='left', label='wrong-left')
+
+    def test_horizontal_slide_moving_backward_fails(self):
+        records = slide_show_x('right')
+        records[4]['left'] = 175
+        with self.assertRaisesRegex(AssertionError, 'left moved backward'):
+            self.check_show(records, BASELINE, FULL, direction='right', label='back-x')
+
+    def test_slide_moving_sideways_fails(self):
+        records = slide_show('down')
+        records[4]['left'] = LEFT + 6
+        with self.assertRaisesRegex(AssertionError, 'slide moved horizontally'):
+            self.check_show(records, BASELINE, FULL, direction='down', label='sideways')
+        records = slide_show_x('right')
+        records[4]['top'] = TOP + 6
+        with self.assertRaisesRegex(AssertionError, 'slide moved vertically'):
+            self.check_show(records, BASELINE, FULL, direction='right', label='sideways-x')
+
     def test_slide_without_intermediate_positions_fails(self):
         records = [hidden(0), hidden(30), frame(100, 245, 190), frame(130, 252, 216),
                    frame(145, 255, 216), frame(400, 255, 216)]
@@ -193,6 +241,13 @@ class MotionAssertionTests(unittest.TestCase):
         records[4]['top'] = 175
         with self.assertRaisesRegex(AssertionError, 'hide moved the popup'):
             self.check_hide(records, BASELINE, FULL, label='move')
+
+    def test_hide_moving_sideways_fails(self):
+        records = hide_trace()
+        records[3]['left'] = LEFT + 8
+        records[4]['left'] = LEFT + 9
+        with self.assertRaisesRegex(AssertionError, 'hide moved the popup'):
+            self.check_hide(records, BASELINE, FULL, label='move-x')
 
     def test_hide_without_full_frame_fails(self):
         records = hide_trace()

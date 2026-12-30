@@ -103,7 +103,7 @@ fluent_popup_with_events(
 | 项 | 值 | 依据 |
 | --- | --- | --- |
 | 卡片 | 最小宽 240 DIP，内边距 16 DIP，列间距 8 DIP，圆角 8 DIP，1 DIP 描边 | Gallery `PopupPage.xaml` 的 `MinWidth=240`、`Padding=16`、`Spacing=8`、`OverlayCornerRadius`、`BorderThickness=1`。 |
-| 卡片背景与描边 | `p.surface` 实色、`p.section_border` 描边 | 官方示例用 `AcrylicBackgroundFillColorDefaultBrush` 与 `SurfaceStrokeColorDefaultBrush`；库中无弹层 Acrylic，用实色近似。 |
+| 卡片背景与描边 | `p.surface` 实色、`p.surface_stroke()` 描边 | 官方示例用 `AcrylicBackgroundFillColorDefaultBrush` 与 `SurfaceStrokeColorDefaultBrush`；库中无弹层 Acrylic，用实色近似背景。描边取官方 `SurfaceStrokeColorDefault`：浅/深色都是 `#66757575`（`Palette::SURFACE_STROKE_DEFAULT`），高对比度取 `SystemColorWindowTextColor`（`p.ink`）。150% DPI 实测四条直边中点：浅色 200、深色 72、高对比度 255。 |
 | 卡片内容 | 标题 `Simple Popup`（16 DIP）与 Default `Close` 按钮 | Gallery 示例。实测卡片约 240 × 95 DIP（探针容差 ±4 px）。 |
 | 遮罩 | `#4D000000`（浅/深色），高对比度 `p.surface` | `PopupLightDismissOverlayBackground` / `SmokeFillColorDefault`；`CPopup` 的 `LightDismissOverlayMode`。 |
 | 放置 | `Auto`：声明位置 + 偏移；有目标时贴目标边缘，越界翻转；全部限制在窗口内 | `Popup::SetPositionFromPlacement`；官方 `ShouldConstrainToRootBounds=true` 约束在根范围内，本库宿主为窗口内 overlay，不提供越出窗口的窗口化弹出。 |
@@ -132,12 +132,13 @@ fluent_popup_with_events(
 
 | 触发 / 起态 → 终态 | 层与属性、起止值、轴心或裁剪 | 延迟、时长、曲线 / 关键帧 | 中断策略、减少动效终态 | 上游依据、实现差异、观测量 |
 | --- | --- | --- | --- | --- |
-| 关闭 → 打开（`transition = Some`） | 子内容整体：位移 `(FromHorizontalOffset, FromVerticalOffset)` DIP → `(0,0)`；透明度 0 → 1；无缩放、无裁剪；遮罩透明度同步 0 → 1（位移 0） | 位移 367 ms，`cubic-bezier(0.1,0.9,0.2,1.0)`；透明度线性 83 ms，延迟 83 ms；在 `on_layout` 后的下一帧同时启动 | 正在关闭时重新打开：从实时位移/透明度继续到终态，透明度不再等待 83 ms 延迟；减少动效直接 `(0,0)`、`opacity=1`；`generation` 防止旧完成回调卸载新状态 | 上游 `PopupThemeTransition::CreateStoryboardImpl` 的 `TAS_SHOWPOPUP` 与 `CPopup` 关联遮罩；实测 `light` 首次可见 123.5 ms（含 83 ms 延迟与挂载/采样延迟）、淡入 71.6 ms、顶边 169→168（1 px 子像素/采样容差）；`dark` 首次可见 134.2 ms、淡入 61.1 ms；`overlay-on` 遮罩与卡片同帧出现（122.2 ms）并同帧完成（201.5 ms），淡入 79.3 ms。 |
-| 打开 → 关闭（有过渡） | 位移保持 `(0,0)`（打开中途关闭时立即落到 0）；透明度当前值 → 0；无缩放；遮罩在关闭开始即移除 | 线性 83 ms，无延迟；淡出结束后卸载 | 从当前透明度淡出；`generation` 取消旧打开任务；关闭途中重新打开按上一行处理；减少动效时下一提交直接卸载 | 上游 Unload 故事板把平移置 0 并线性淡出 83 ms；`CPopup::Close` 在关闭开始移除遮罩。实测 `light` 完整保持到 24.6 ms、样本 `255→254→252→250→249→247→245`、淡出 60.5 ms、85.1 ms 最后可见、97.1 ms 卸载，顶边保持 168；`dark` 淡出 60.0 ms、89.0 ms 最后可见、100.8 ms 卸载；`overlay-on` 背景在 35.0 ms 恢复、卡片同帧开始淡出、淡出 66.2 ms、101.2 ms 最后可见、113.8 ms 卸载。 |
-| 关闭 → 打开（`transition = None`） | 子内容直接出现在最终位置，透明度 1 | 0 ms，瞬切 | 无动画；减少动效相同 | 官方 `Popup` 默认无 `ChildTransitions`；`no-transition` 实测首可见帧 17.8 ms 即终态，关闭 0.0 ms 仍为终态、12.1 ms 前卸载，无中间透明度帧。 |
-| 打开 ↔ 关闭（减少动效，有过渡） | 与瞬切相同：打开直接终态，关闭直接卸载 | 0 ms | 无动画；运行中切换减少动效立即落到对应终态 | 减少动效时跳过位移与淡入淡出；`reduced-motion` 实测首可见帧 10.7 ms 即终态，关闭 0.0 ms 终态、12.2 ms 前卸载。 |
-| `--slide` 向下位移（`BottomEdgeAlignedLeft`，`FromVerticalOffset=-50`） | 卡片从目标侧上方 50 DIP 滑入，`y` 到 0；淡入与遮罩规则同上 | 位移 367 ms 同曲线；透明度 83 ms + 83 ms 延迟 | 同打开/关闭中断；减少动效直接终态 | `TAS_SHOWPOPUP` 以 `FromVerticalOffset` 为起点。实测首可见顶边 205 → 终态 216（向下 11 px，单调），淡入 66.6 ms，位移持续到 390.0 ms（首可见后 260.7 ms）；关闭顶边保持 216、淡出 60.0 ms、101.3 ms 卸载。 |
-| `--near-bottom` 翻转后向上位移（`TopEdgeAlignedLeft`，`FromVerticalOffset=+50`） | 卡片翻到目标上方，从目标侧下方 50 DIP 向上滑入；淡入与遮罩规则同上 | 同上 | 同上 | 实测首可见顶边 613 → 终态 602（向上 11 px，单调），淡入 60.5 ms，位移持续到 280.1 ms（首可见后 157.2 ms）；关闭顶边保持 602、淡出 60.8 ms、96.5 ms 卸载。 |
+| 关闭 → 打开（`transition = Some`） | 子内容整体：位移 `(FromHorizontalOffset, FromVerticalOffset)` DIP → `(0,0)`；透明度 0 → 1；无缩放、无裁剪；遮罩透明度同步 0 → 1（位移 0） | 位移 367 ms，`cubic-bezier(0.1,0.9,0.2,1.0)`；透明度线性 83 ms，延迟 83 ms；在 `on_layout` 后的下一帧同时启动 | 正在关闭时重新打开：从实时位移/透明度继续到终态，透明度不再等待 83 ms 延迟；减少动效直接 `(0,0)`、`opacity=1`；`generation` 防止旧完成回调卸载新状态 | 上游 `PopupThemeTransition::CreateStoryboardImpl` 的 `TAS_SHOWPOPUP` 与 `CPopup` 关联遮罩；实测 `light` 首次可见 122.8 ms（含 83 ms 延迟与挂载/采样延迟）、淡入 71.9 ms、顶边保持 168、左缘 343→354（向右 11 px 单调，位移持续到 376.8 ms）；`dark` 首次可见 133.4 ms、淡入 60.4 ms、顶边 168、左缘 343→354（向右 11 px，位移持续到 386.3 ms）；`overlay-on` 遮罩与卡片同帧首次变化（122.7 ms）并同帧达到终态（208.1 ms），淡入 85.4 ms。 |
+| 打开 → 关闭（有过渡） | 位移保持 `(0,0)`（打开中途关闭时立即落到 0）；透明度当前值 → 0；无缩放；遮罩在关闭开始即移除 | 线性 83 ms，无延迟；淡出结束后卸载 | 从当前透明度淡出；`generation` 取消旧打开任务；关闭途中重新打开按上一行处理；减少动效时下一提交直接卸载 | 上游 Unload 故事板把平移置 0 并线性淡出 83 ms；`CPopup::Close` 在关闭开始移除遮罩。实测 `light` 完整保持到 12.3 ms、样本 `255→253→252→250→248→247→245`、淡出 72.3 ms、84.6 ms 最后可见、96.9 ms 卸载，顶边保持 168；`dark` 淡出 60.3 ms、83.9 ms 最后可见、96.4 ms 卸载；`overlay-on` 背景在 12.3 ms 恢复、卡片完整保持到 24.7 ms 后淡出（相差 12.4 ms，在 15 ms 容差内）、淡出 60.8 ms、85.5 ms 最后可见、97.2 ms 卸载。 |
+| 关闭 → 打开（`transition = None`） | 子内容直接出现在最终位置，透明度 1 | 0 ms，瞬切 | 无动画；减少动效相同 | 官方 `Popup` 默认无 `ChildTransitions`；`no-transition` 实测首可见帧 29.0 ms 即终态，关闭 17.0 ms 仍为终态、28.1 ms 前卸载，无中间透明度帧。 |
+| 打开 ↔ 关闭（减少动效，有过渡） | 与瞬切相同：打开直接终态，关闭直接卸载 | 0 ms | 无动画；运行中切换减少动效立即落到对应终态 | 减少动效时跳过位移与淡入淡出；`reduced-motion` 实测首可见帧 10.9 ms 即终态，关闭 0.0 ms 终态、11.8 ms 前卸载。 |
+| 默认样张水平位移（`Auto`，`FromHorizontalOffset=-50`） | 卡片从按钮侧 50 DIP 向左的起点滑到最终位置，`x` 到 0；淡入与遮罩规则同上 | 位移 367 ms 同曲线；透明度 83 ms + 83 ms 延迟 | 同打开/关闭中断；减少动效直接终态 | `TAS_SHOWPOPUP` 以 `FromHorizontalOffset` 为起点；官方旧文档建议弹层位移 50 DIP 并从触发方向进入，样张卡片位于按钮右侧，因此从左侧滑入。`light` / `dark` 实测左缘 343→354（向右 11 px 单调），顶边保持 168。 |
+| `--slide` 向下位移（`BottomEdgeAlignedLeft`，`FromVerticalOffset=-50`） | 卡片从目标侧上方 50 DIP 滑入，`y` 到 0；淡入与遮罩规则同上 | 位移 367 ms 同曲线；透明度 83 ms + 83 ms 延迟 | 同打开/关闭中断；减少动效直接终态 | `TAS_SHOWPOPUP` 以 `FromVerticalOffset` 为起点。实测首可见顶边 204 → 终态 216（向下 12 px，单调），淡入 81.6 ms，位移持续到 404.4 ms（首可见后 275.3 ms）；关闭顶边保持 216、淡出 60.9 ms、97.7 ms 卸载。 |
+| `--near-bottom` 翻转后向上位移（`TopEdgeAlignedLeft`，`FromVerticalOffset=+50`） | 卡片翻到目标上方，从目标侧下方 50 DIP 向上滑入；淡入与遮罩规则同上 | 同上 | 同上 | 实测首可见顶边 612 → 终态 602（向上 10 px，单调），淡入 60.3 ms，位移持续到 293.3 ms（首可见后 144.6 ms）；关闭顶边保持 602、淡出 72.0 ms、99.3 ms 卸载。 |
 
 ### 实现要点与容差
 
@@ -145,10 +146,11 @@ fluent_popup_with_events(
 - 打开动画首帧先设为起始偏移与 `opacity = 0`，在 `on_layout` 得到非零尺寸后经 `request_animation_frame` 启动位移与带延迟透明度，避免布局未完成时在错误位置播放；`generation` 记录每次开合，旧异步完成回调不能覆盖新状态。
 - 关闭时先把位移 `set(0)` 再让透明度从当前值向 0；淡出结束且代号匹配才清除 `closing` / `positioned` / `mounted`。瞬关/减少动效时保留挂载到 `after_render` 回焦后再卸载，避免同一提交内焦点目标丢失。
 - 探针按 `PrintWindow` 帧记录时间与像素，时间以点击前的 `perf_counter` 为起点，受采样线程、挂载延迟与 150% DPI 像素取整影响：
-  - 打开首次可见延迟 `>= 40 ms` 用于发现 83 ms 透明延迟缺失或错位，不宣称等于 83 ms；实测 122–134 ms 包含延迟、挂载与采样阻塞。
-  - 淡入时长阈值 `40..260 ms` 且至少两个中间透明度值（官方 83 ms，实测 61–79 ms）。
-  - 位移检查方向、单调性、至少 3 个不同位置、可见位移持续到淡入完成后至少 20 ms；实测首可见时已因快启曲线走完大部分 50 DIP 行程，因此只断言方向、单调、中间位置与持续时间，不要求采到原始 50 DIP 起点。
-  - 关闭检查完整帧在前、连续挂载不闪烁、透明度非增、淡出时长 `30..260 ms`、淡出结束后 `<= 350 ms` 卸载；淡出期间位移容差 1–2 px（子像素/抗锯齿）。
+  - 打开首次可见延迟 `>= 40 ms` 用于发现 83 ms 透明延迟缺失或错位，不宣称等于 83 ms；实测 122–149 ms 包含延迟、挂载与采样阻塞。
+  - 淡入时长阈值 `40..260 ms` 且至少两个中间透明度值（官方 83 ms，实测 60–86 ms）。
+  - 探针同时沿顶边（固定列向下扫）与左边（固定行向右扫）记录位置：水平位移（`right`/`left`）检查左缘方向、单调性、至少 3 个不同位置、可见位移持续到淡入完成后至少 20 ms，且顶边漂移 `<= 1 px`；垂直位移（`down`/`up`）检查顶边方向、单调性、至少 3 个不同位置，且左缘漂移 `<= 1 px`；实测首可见时已因快启曲线走完大部分 50 DIP 行程，因此只断言方向、单调、中间位置与持续时间，不要求采到原始 50 DIP 起点。
+  - 关闭检查完整帧在前、连续挂载不闪烁、透明度非增、淡出时长 `30..260 ms`、淡出期间顶边与左缘漂移都 `<= 2 px`、淡出结束后 `<= 350 ms` 卸载。
+  - 边框检查在卡片四条直边中点（避开 8 DIP 圆角）各取 ±3 px 带，要求存在与预期值相差 `<= 2` 的像素：浅色 `200`（`#66757575` 叠白）、深色 `72`（叠 `#292929`）、高对比度 `255`（`ink`）。
   - 遮罩打开要求背景由画布色降到 `#4D000000` 合成色（浅色 243 → 170）、至少两个中间背景样本、与子内容同帧开始（±40 ms）和同帧完成（±40 ms）；关闭要求遮罩在子内容淡出前恢复且淡出期间不再变化，子内容最终卸载。
 - 未在真实 WinUI 环境逐帧采集同一操作的参考视频；上游参数来自固定提交 `144a053` 的 XAML、`Popup_Partial.cpp`、`CPopup`、`PopupThemeTransition` 与 `ThemeAnimations` 故事板。
 
@@ -175,11 +177,13 @@ fluent_popup_with_events(
 cargo run --locked -p fluent-nsh-showcase --bin popup
 ```
 
-独立样张复刻 WinUI Gallery `PopupPage.xaml`：标题 `Popup` 与说明文字，`Show Popup (using Offset)` 按钮，240 DIP 最小宽卡片（`Simple Popup` 标题、`Close` 按钮，内边距 16、间距 8、圆角 8、1 DIP 描边），以及 `IsLightDismissEnabled` 开关、`HorizontalOffset`（-100..500，步长 10，默认 200）、`VerticalOffset`（-100..100，步长 10，默认 0）滑块和 `IsOpen`、`Opened`、`Closed`、`ActualPlacement`、`HorizontalOffset`、`VerticalOffset` 读数。默认播放 Learn 示例的 `<PopupThemeTransition />`（仅淡入淡出）。参数：`--no-transition`（Gallery 的瞬切）、`--slide`（目标 `BottomEdgeAlignedLeft`、`FromVerticalOffset=-50`）、`--no-light-dismiss`、`--overlay-on`（`LightDismissOverlayMode="On"`）、`--near-bottom`（顶部留白 360 DIP 把按钮推到窗口底部附近以验证翻转与向上位移）。测试仅使用这个独立样张，不构建、不启动旧 Gallery。
+独立样张复刻 WinUI Gallery `PopupPage.xaml`：标题 `Popup` 与说明文字，`Show Popup (using Offset)` 按钮，240 DIP 最小宽卡片（`Simple Popup` 标题、`Close` 按钮，内边距 16、间距 8、圆角 8、1 DIP `SurfaceStrokeColorDefault` 描边），以及 `IsLightDismissEnabled` 开关、`HorizontalOffset`（-100..500，步长 10，默认 200）、`VerticalOffset`（-100..100，步长 10，默认 0）滑块和 `IsOpen`、`Opened`、`Closed`、`ActualPlacement`、`HorizontalOffset`、`VerticalOffset` 读数。默认播放 `PopupThemeTransition` 并从按钮侧水平滑入 50 DIP（`FromHorizontalOffset=-50`），因此浅/深色下都能看到开合动效：打开为 50 DIP 位移 + 延迟 83 ms 后 83 ms 淡入，关闭为 83 ms 淡出；`--no-transition` 为 Gallery 的瞬切。参数：`--slide`（目标 `BottomEdgeAlignedLeft`、`FromVerticalOffset=-50`）、`--no-light-dismiss`、`--overlay-on`（`LightDismissOverlayMode="On"`）、`--near-bottom`（顶部留白 360 DIP 把按钮推到窗口底部附近以验证翻转与向上位移）。测试仅使用这个独立样张，不构建、不启动旧 Gallery。
+
+控件默认仍保持 WinUI 的 `transition = None`；Gallery 示例本身没有 `ChildTransitions`，Learn 的 `AnimatedPopup` 也只写 `<PopupThemeTransition />`（默认偏移 0，仅淡入淡出）。样张为了在浅/深色下可见地展示官方故事板，显式设置 50 DIP 位移；官方文档说明弹层位移通常取 50 DIP 并从触发方向进入。
 
 ## 验证
 
-- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib popup` 覆盖：默认值、全部 13 种放置模式（LTR 与 RTL）、越界翻转与二次翻转、偏移在翻转后加入、`ActualPlacement` 事件、打开/关闭与事件次数、轻关闭外部按压消费与 Escape、焦点移入与返回、无轻关闭时不拦截、减少动效、PopupThemeTransition 常量与位移/透明曲线采样。
+- Rust 无窗口单测 `cargo test --locked -p fluent-nsh --lib popup` 覆盖：默认值、全部 13 种放置模式（LTR 与 RTL）、越界翻转与二次翻转、偏移在翻转后加入、`ActualPlacement` 事件、打开/关闭与事件次数、轻关闭外部按压消费与 Escape、焦点移入与返回、无轻关闭时不拦截、减少动效、PopupThemeTransition 常量与位移/透明曲线采样；`cargo test --locked -p fluent-nsh --lib surface_stroke` 覆盖 `SurfaceStrokeColorDefault` 浅/深色 `#66757575` 与高对比度 `ink`。
 - Windows 原生探针（不移动真实鼠标、不激活窗口，全部通过 `PostMessageW`、UIA 读取和 `PrintWindow` 窗口截图）：
 
 ```sh
@@ -188,7 +192,7 @@ python scripts/windows/smoke_popup.py \
   --out target/popup-smoke-final
 ```
 
-九个用例：`light`（初始读数、完整 show/hide 轨迹、焦点、开关禁用、几何、轻关闭外部按压/空白按压/内容按压/滑块消费/Escape、回调次数）、`dark`、`high-contrast-preview`（黑底、白 1 DIP 边框、Escape）、`reduced-motion`、`no-transition`、`slide`（目标对齐与向下位移轨迹）、`overlay-on`（遮罩与卡片同步淡入、关闭时遮罩先恢复）、`no-light-dismiss`（滑块穿透与弹层跟随偏移、Escape/空白不关闭、焦点不返回）、`near-bottom`（翻转到目标上方与向上位移轨迹）。轨迹与截图保存在 `target/popup-smoke-final/<case>/`（本地产物，不入库）。
-- 定向反例 `python scripts/windows/test_smoke_popup.py` 验证错误方向、反向位移、缺少中间位置、缺少 83 ms 延迟、缺少淡入、关闭时移动、关闭无淡出、淡出变亮、闪烁、卸载过晚、瞬切仍有淡入淡出、遮罩未出现、遮罩与子内容不同步、遮罩随子内容淡出等都能让断言失败。
+九个用例：`light`（初始读数、水平滑入/淡入与淡出轨迹、`SurfaceStrokeColorDefault` 边框像素、焦点、开关禁用、几何、轻关闭外部按压/空白按压/内容按压/滑块消费/Escape、回调次数）、`dark`（水平滑入、深色边框 72）、`high-contrast-preview`（黑底、白 1 DIP 边框、Escape）、`reduced-motion`、`no-transition`、`slide`（目标对齐与向下位移轨迹）、`overlay-on`（遮罩与卡片同步淡入、关闭时遮罩先恢复）、`no-light-dismiss`（滑块穿透与弹层跟随偏移、Escape/空白不关闭、焦点不返回）、`near-bottom`（翻转到目标上方与向上位移轨迹）。轨迹与截图保存在 `target/popup-smoke-final/<case>/`（本地产物，不入库）。
+- 定向反例 `python scripts/windows/test_smoke_popup.py` 共 30 项，验证错误方向（含水平左右）、反向位移、垂直/水平位移期间另一轴漂移、缺少中间位置、缺少 83 ms 延迟、缺少淡入、关闭时移动（含横向）、关闭无淡出、淡出变亮、闪烁、卸载过晚、瞬切仍有淡入淡出、遮罩未出现、遮罩与子内容不同步、遮罩随子内容淡出等都能让断言失败。
 
 实际环境、命令结果、动画时间和未验证项见 [Windows 验证记录](../validation-windows.md)。

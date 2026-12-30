@@ -30,6 +30,10 @@ CANVAS_LIGHT = 243
 SURFACE_LIGHT = 255
 CANVAS_DARK = 32
 SURFACE_DARK = 41
+# SurfaceStrokeColorDefault (#66757575) over the card surface.
+SURFACE_STROKE_LIGHT = 200
+SURFACE_STROKE_DARK = 72
+SURFACE_STROKE_CONTRAST = 255
 
 
 def tree(probe):
@@ -175,8 +179,30 @@ def check_geometry(probe, placement):
     return {'card': card, 'show': show_box}
 
 
+def check_border(image, card_local, expected, *, label='border'):
+    """SurfaceStrokeColorDefault on the four straight edges, clear of the corners."""
+    left, top, right, bottom = [round(value) for value in card_local]
+    mid_x = (left + right) // 2
+    mid_y = (top + bottom) // 2
+    bands = {
+        'top': [(mid_x, y) for y in range(top - 3, top + 4)],
+        'bottom': [(mid_x, y) for y in range(bottom - 4, bottom + 3)],
+        'left': [(x, mid_y) for x in range(left - 3, left + 4)],
+        'right': [(x, mid_y) for x in range(right - 4, right + 3)],
+    }
+    found = {}
+    for edge, points in bands.items():
+        samples = [image.getpixel(point)[0] for point in points]
+        matches = [value for value in samples if abs(value - expected) <= 2]
+        assert matches, (
+            f'{label}: {edge} edge has no {expected} SurfaceStrokeColorDefault pixel: {samples}'
+        )
+        found[edge] = matches[0]
+    return found
+
+
 def sample_geometry(probe, placement):
-    """A blank padding point inside the card, its scan column, and the top-edge scan band."""
+    """A blank point inside the card, its top scan, and its left-edge scan."""
     scale = probe.scale
     origin = helpers.client_origin(probe.hwnd)
     show = one(probe, SHOW, 'Button')['bounds']
@@ -184,24 +210,32 @@ def sample_geometry(probe, placement):
     top = show[1] - origin[1]
     bottom = top + show[3]
     if placement == 'auto-offset':
-        col = round(left + (200 + 14) * scale)
+        card_left = left + 200 * scale
+        col = round(card_left + 14 * scale)
         point = (col, round(top + 40 * scale))
         scan = (round(top - 30 * scale), round(top + 60 * scale))
+        row = round(top + 40 * scale)
+        scan_x = (round(card_left - 60 * scale), round(card_left + 30 * scale))
     elif placement == 'bottom-left':
         col = round(left + 14 * scale)
         point = (col, round(bottom + 40 * scale))
         scan = (round(bottom - 70 * scale), round(bottom + 60 * scale))
+        row = round(bottom + 40 * scale)
+        scan_x = (round(left - 30 * scale), round(left + 30 * scale))
     elif placement == 'top-left':
         col = round(left + 14 * scale)
         point = (col, round(top - 40 * scale))
         scan = (round(top - 130 * scale), round(top - 20 * scale))
+        row = round(top - 20 * scale)
+        scan_x = (round(left - 30 * scale), round(left + 30 * scale))
     else:
         raise AssertionError(f'unknown placement {placement}')
-    return point, col, scan
+    return point, col, scan, row, scan_x
 
 
-def frame(image, baseline, sample_point, scan_col, scan_range, bg_point=None):
-    record = {'ms': 0.0, 'top': None, 'sample': image.getpixel(sample_point)[0]}
+def frame(image, baseline, sample_point, scan_col, scan_range, *,
+          scan_row=None, scan_x=None, bg_point=None):
+    record = {'ms': 0.0, 'top': None, 'left': None, 'sample': image.getpixel(sample_point)[0]}
     if scan_range is not None:
         for y in range(*scan_range):
             pixel = image.getpixel((scan_col, y))
@@ -209,17 +243,26 @@ def frame(image, baseline, sample_point, scan_col, scan_range, bg_point=None):
             if max(abs(pixel[i] - base[i]) for i in range(3)) >= 1:
                 record['top'] = y
                 break
+    if scan_row is not None and scan_x is not None:
+        for x in range(*scan_x):
+            pixel = image.getpixel((x, scan_row))
+            base = baseline.getpixel((x, scan_row))
+            if max(abs(pixel[i] - base[i]) for i in range(3)) >= 1:
+                record['left'] = x
+                break
     if bg_point is not None:
         record['bg'] = image.getpixel(bg_point)[0]
     return record
 
 
 def record_frames(probe, action, *, baseline, sample_point, scan_col=None,
-                  scan_range=None, max_ms=800, bg_point=None, preclick=False):
+                  scan_range=None, scan_row=None, scan_x=None, max_ms=800,
+                  bg_point=None, preclick=False):
     records = []
     if preclick:
         image = capture(probe.hwnd, output_size=None)
-        record = frame(image, baseline, sample_point, scan_col, scan_range, bg_point)
+        record = frame(image, baseline, sample_point, scan_col, scan_range,
+                       scan_row=scan_row, scan_x=scan_x, bg_point=bg_point)
         records.append(record)
     started = time.perf_counter()
     action()
@@ -228,7 +271,8 @@ def record_frames(probe, action, *, baseline, sample_point, scan_col=None,
         if elapsed > max_ms:
             break
         image = capture(probe.hwnd, output_size=None)
-        record = frame(image, baseline, sample_point, scan_col, scan_range, bg_point)
+        record = frame(image, baseline, sample_point, scan_col, scan_range,
+                       scan_row=scan_row, scan_x=scan_x, bg_point=bg_point)
         record['ms'] = round(elapsed, 1)
         records.append(record)
         time.sleep(0)
@@ -266,11 +310,19 @@ def check_show(records, baseline, full, *, direction=None, label='show'):
     )
     assert first['ms'] <= 600.0, f'{label}: first paint took {first["ms"]:.1f} ms'
     tops = [record['top'] for _, record in visible]
+    lefts = [record['left'] for _, record in visible]
+    assert all(left is not None for left in lefts), f'{label}: missing left edge in frames'
     final_top = last['top']
+    final_left = last['left']
     changes = []
     if direction is None:
-        assert max(tops) - min(tops) <= 1, f'{label}: fade moved the popup: {tops}'
-    else:
+        assert max(tops) - min(tops) <= 1 and max(lefts) - min(lefts) <= 1, (
+            f'{label}: fade moved the popup: tops {tops}, lefts {lefts}'
+        )
+    elif direction in ('down', 'up'):
+        assert max(lefts) - min(lefts) <= 1, (
+            f'{label}: {direction} slide moved horizontally: {lefts}'
+        )
         if direction == 'down':
             assert first['top'] <= final_top - 3, (
                 f'{label}: expected an upper starting position, got {first["top"]} -> {final_top}'
@@ -278,19 +330,46 @@ def check_show(records, baseline, full, *, direction=None, label='show'):
             assert all(b >= a for a, b in zip(tops, tops[1:])), (
                 f'{label}: top moved backward: {tops}'
             )
-        elif direction == 'up':
+        else:
             assert first['top'] >= final_top + 3, (
                 f'{label}: expected a lower starting position, got {first["top"]} -> {final_top}'
             )
             assert all(b <= a for a, b in zip(tops, tops[1:])), (
                 f'{label}: top moved backward: {tops}'
             )
+        positions = tops
+        axis = 'top'
+    elif direction in ('right', 'left'):
+        assert max(tops) - min(tops) <= 1, (
+            f'{label}: {direction} slide moved vertically: {tops}'
+        )
+        if direction == 'right':
+            assert first['left'] <= final_left - 3, (
+                f'{label}: expected a left-side starting position, '
+                f'got {first["left"]} -> {final_left}'
+            )
+            assert all(b >= a for a, b in zip(lefts, lefts[1:])), (
+                f'{label}: left moved backward: {lefts}'
+            )
         else:
-            raise AssertionError(f'unknown direction {direction}')
-        assert len(set(tops)) >= 3, f'{label}: too few intermediate positions: {tops}'
+            assert first['left'] >= final_left + 3, (
+                f'{label}: expected a right-side starting position, '
+                f'got {first["left"]} -> {final_left}'
+            )
+            assert all(b <= a for a, b in zip(lefts, lefts[1:])), (
+                f'{label}: left moved backward: {lefts}'
+            )
+        positions = lefts
+        axis = 'left'
+    else:
+        raise AssertionError(f'unknown direction {direction}')
+    if direction is not None:
+        assert len(set(positions)) >= 3, (
+            f'{label}: too few intermediate positions: {positions}'
+        )
         changes = [
             record['ms'] for (_, previous), (_, record) in zip(visible, visible[1:])
-            if record['top'] != previous['top']
+            if record[axis] != previous[axis]
         ]
         assert changes, f'{label}: position never changed'
         assert changes[-1] - first['ms'] >= 80.0, (
@@ -320,6 +399,8 @@ def check_show(records, baseline, full, *, direction=None, label='show'):
         'delay_ms': round(first['ms'] - records[0]['ms'], 1),
         'first_top': first['top'],
         'final_top': final_top,
+        'first_left': first['left'],
+        'final_left': final_left,
         'fade_start_ms': first['ms'],
         'fade_full_ms': full_record['ms'],
         'fade_ms': round(fade_ms, 1),
@@ -333,8 +414,8 @@ def check_show(records, baseline, full, *, direction=None, label='show'):
             f'{label}: translation stopped before the fade finished'
         )
         summary.update({
-            'visible_travel_px': abs(first['top'] - final_top),
-            'last_top_change_ms': changes[-1],
+            'visible_travel_px': abs(first[axis] - last[axis]),
+            'last_move_ms': changes[-1],
         })
     return summary
 
@@ -371,8 +452,11 @@ def check_hide(records, baseline, full, *, label='hide'):
     _, fade_start = visible[first_change - 1]
     fade_visible = visible[first_change - 1:]
     fade_tops = [record['top'] for _, record in fade_visible]
-    assert max(fade_tops) - min(fade_tops) <= 2, (
-        f'{label}: hide moved the popup during the fade: {fade_tops}'
+    fade_lefts = [record['left'] for _, record in fade_visible]
+    assert all(left is not None for left in fade_lefts), f'{label}: missing left edge in frames'
+    assert max(fade_tops) - min(fade_tops) <= 2 and max(fade_lefts) - min(fade_lefts) <= 2, (
+        f'{label}: hide moved the popup during the fade: '
+        f'tops {fade_tops}, lefts {fade_lefts}'
     )
     middle = [
         record['sample'] for _, record in visible[first_change:]
@@ -573,6 +657,13 @@ def check_focus_return(probe):
     wait_focus(probe, SHOW)
 
 
+def card_local_box(probe, geometry):
+    origin = helpers.client_origin(probe.hwnd)
+    card = geometry['card']
+    return (card[0] - origin[0], card[1] - origin[1],
+            card[2] - origin[0], card[3] - origin[1])
+
+
 def light_case(probe):
     initial = state(probe)
     assert initial == {
@@ -582,54 +673,54 @@ def light_case(probe):
     toggle = one(probe, TOGGLE, 'Button')
     assert toggle['enabled'] and toggle['toggle'] == 'On', f'initial toggle: {toggle}'
 
-    baseline = baseline_of(probe)
-    point, col, scan = sample_geometry(probe, 'auto-offset')
-    show_point = point_of(probe, SHOW)
-    show_records = record_frames(
-        probe, lambda: click(probe.hwnd, *show_point),
-        baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=800,
-    )
-    show_summary = check_show(show_records, CANVAS_LIGHT, SURFACE_LIGHT, direction=None,
-                              label='light-show')
+    (show_records, show_summary, baseline, point, col, scan, row, scan_x,
+     opened, closed) = record_slide_show(probe, 'auto-offset', 'right', 'light-show')
     save_trace(probe.out / 'show-trace.json', show_records, show_summary)
 
-    wait_state(probe, open=True, opened=1, closed=0, placement='Auto')
+    wait_state(probe, open=True, opened=opened, closed=closed, placement='Auto')
     geometry = check_geometry(probe, 'auto-offset')
     assert focused_names(probe) == [], f'light-dismiss popup did not take focus: {focused_names(probe)}'
     assert not one(probe, TOGGLE, 'Button')['enabled'], 'toggle must be disabled while open'
     image = capture(probe.hwnd, output_size=None)
     assert image.getpixel((20, 20)) == (CANVAS_LIGHT,) * 3, 'Auto overlay must not dim the window'
     assert image.getpixel(point) == (SURFACE_LIGHT,) * 3, f'card sample {image.getpixel(point)}'
+    border = check_border(image, card_local_box(probe, geometry), SURFACE_STROKE_LIGHT,
+                          label='light')
     image.save(probe.out / 'light-open.png')
 
     close_point = point_of(probe, CLOSE)
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=400, preclick=True,
+        scan_row=row, scan_x=scan_x, max_ms=400, preclick=True,
     )
     hide_summary = check_hide(hide_records, CANVAS_LIGHT, SURFACE_LIGHT, label='light-hide')
     save_trace(probe.out / 'hide-trace.json', hide_records, hide_summary)
-    wait_state(probe, open=False, opened=1, closed=1, placement='Auto')
+    closed += 1
+    wait_state(probe, open=False, opened=opened, closed=closed, placement='Auto')
     check_focus_return(probe)
     assert one(probe, TOGGLE, 'Button')['enabled'], 'toggle must re-enable after closing'
 
     # An outside press is consumed: clicking Show while open closes the popup
-    # without opening it again (Opened stays 2).
-    open_and_settle(probe, opened=2, closed=1)
+    # without opening it again (Opened stays the same).
+    opened += 1
+    open_and_settle(probe, opened=opened, closed=closed)
     click_node(probe, SHOW)
-    wait_state(probe, open=False, opened=2, closed=2)
+    closed += 1
+    wait_state(probe, open=False, opened=opened, closed=closed)
     check_focus_return(probe)
 
     # A press on blank window content closes the popup.
-    open_and_settle(probe, opened=3, closed=2)
+    opened += 1
+    open_and_settle(probe, opened=opened, closed=closed)
     click(probe.hwnd, 20, 20)
-    wait_state(probe, open=False, opened=3, closed=3)
+    closed += 1
+    wait_state(probe, open=False, opened=opened, closed=closed)
     check_focus_return(probe)
 
     # A press on the popup content itself does not dismiss it.
-    open_and_settle(probe, opened=4, closed=3)
+    opened += 1
+    open_and_settle(probe, opened=opened, closed=closed)
     click_node(probe, HEADING, 'Text')
     time.sleep(0.3)
     assert state(probe)['open'], 'a press inside the popup content dismissed it'
@@ -641,50 +732,52 @@ def light_case(probe):
     click(probe.hwnd,
           round(slider[0] + slider[2] * 0.9 - origin[0]),
           round(slider[1] + slider[3] / 2 - origin[1]))
-    wait_state(probe, open=False, opened=4, closed=4)
+    closed += 1
+    wait_state(probe, open=False, opened=opened, closed=closed)
     assert state(probe)['horizontal'] == 200, 'press went through to the slider'
     check_focus_return(probe)
 
     # Escape closes the light-dismiss popup.
-    open_and_settle(probe, opened=5, closed=4)
+    opened += 1
+    open_and_settle(probe, opened=opened, closed=closed)
     key(probe.hwnd, 0x1B)
-    wait_state(probe, open=False, opened=5, closed=5)
+    closed += 1
+    wait_state(probe, open=False, opened=opened, closed=closed)
     check_focus_return(probe)
-    return {'geometry': geometry, 'show': show_summary, 'hide': hide_summary}
+    return {'geometry': geometry, 'show': show_summary, 'hide': hide_summary,
+            'border': border}
 
 
 def dark_case(probe):
     initial = state(probe)
     assert not initial['open'] and initial['opened'] == 0, f'initial: {initial}'
-    baseline = baseline_of(probe)
-    point, col, scan = sample_geometry(probe, 'auto-offset')
-    show_point = point_of(probe, SHOW)
-    show_records = record_frames(
-        probe, lambda: click(probe.hwnd, *show_point),
-        baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=800,
+    (show_records, show_summary, baseline, point, col, scan, row, scan_x,
+     opened, closed) = record_slide_show(
+        probe, 'auto-offset', 'right', 'dark-show',
+        baseline_color=CANVAS_DARK, full_color=SURFACE_DARK,
     )
-    show_summary = check_show(show_records, CANVAS_DARK, SURFACE_DARK, direction=None,
-                              label='dark-show')
     save_trace(probe.out / 'show-trace.json', show_records, show_summary)
-    wait_state(probe, open=True, opened=1, closed=0, placement='Auto')
+    wait_state(probe, open=True, opened=opened, closed=closed, placement='Auto')
     geometry = check_geometry(probe, 'auto-offset')
     image = capture(probe.hwnd, output_size=None)
     assert image.getpixel((20, 20)) == (CANVAS_DARK,) * 3, f'dark background {image.getpixel((20, 20))}'
     assert image.getpixel(point) == (SURFACE_DARK,) * 3, f'dark card sample {image.getpixel(point)}'
+    border = check_border(image, card_local_box(probe, geometry), SURFACE_STROKE_DARK,
+                          label='dark')
     image.save(probe.out / 'dark-open.png')
 
     close_point = point_of(probe, CLOSE)
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=400, preclick=True,
+        scan_row=row, scan_x=scan_x, max_ms=400, preclick=True,
     )
     hide_summary = check_hide(hide_records, CANVAS_DARK, SURFACE_DARK, label='dark-hide')
     save_trace(probe.out / 'hide-trace.json', hide_records, hide_summary)
-    wait_state(probe, open=False, opened=1, closed=1, placement='Auto')
+    wait_state(probe, open=False, opened=opened, closed=closed + 1, placement='Auto')
     check_focus_return(probe)
-    return {'geometry': geometry, 'show': show_summary, 'hide': hide_summary}
+    return {'geometry': geometry, 'show': show_summary, 'hide': hide_summary,
+            'border': border}
 
 
 def contrast_case(probe):
@@ -693,34 +786,27 @@ def contrast_case(probe):
     time.sleep(0.6)
     geometry = check_geometry(probe, 'auto-offset')
     image = capture(probe.hwnd, output_size=None)
-    origin = helpers.client_origin(probe.hwnd)
-    card = geometry['card']
-    card_local = (card[0] - origin[0], card[1] - origin[1], card[2] - origin[0], card[3] - origin[1])
+    card_local = card_local_box(probe, geometry)
     assert image.getpixel((20, 20)) == (0, 0, 0), 'high contrast canvas must be black'
-    center_x = round((card_local[0] + card_local[2]) / 2)
+    border = check_border(image, card_local, SURFACE_STROKE_CONTRAST, label='high-contrast')
     center_y = round((card_local[1] + card_local[3]) / 2)
-    top = round(card_local[1])
-    border = [
-        image.getpixel((center_x, y)) for y in range(top - 3, top + 4)
-    ]
-    assert (255, 255, 255) in border, f'high contrast card border is not ink: {border}'
     interior = image.getpixel((round(card_local[0] + 8 * probe.scale), center_y))
     assert interior == (0, 0, 0), f'high contrast card interior {interior}'
     image.save(probe.out / 'high-contrast-open.png')
     key(probe.hwnd, 0x1B)
     wait_state(probe, open=False, opened=1, closed=1, placement='Auto')
     check_focus_return(probe)
-    return {'geometry': geometry}
+    return {'geometry': geometry, 'border': border}
 
 
 def instant_case(probe, label):
     baseline = baseline_of(probe)
-    point, col, scan = sample_geometry(probe, 'auto-offset')
+    point, col, scan, row, scan_x = sample_geometry(probe, 'auto-offset')
     show_point = point_of(probe, SHOW)
     show_records = record_frames(
         probe, lambda: click(probe.hwnd, *show_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=500,
+        scan_row=row, scan_x=scan_x, max_ms=500,
     )
     show_summary = check_instant_show(show_records, CANVAS_LIGHT, SURFACE_LIGHT,
                                       label=f'{label}-show')
@@ -731,7 +817,7 @@ def instant_case(probe, label):
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=300, preclick=True,
+        scan_row=row, scan_x=scan_x, max_ms=300, preclick=True,
     )
     hide_summary = check_instant_hide(hide_records, CANVAS_LIGHT, SURFACE_LIGHT,
                                       label=f'{label}-hide')
@@ -749,22 +835,23 @@ def no_transition_case(probe):
     return instant_case(probe, 'no-transition')
 
 
-def record_slide_show(probe, placement, direction, label):
+def record_slide_show(probe, placement, direction, label, *,
+                      baseline_color=CANVAS_LIGHT, full_color=SURFACE_LIGHT):
     """Record the opening slide, retrying once if capture missed its start."""
     opened = 0
     closed = 0
     for attempt in range(2):
         baseline = baseline_of(probe)
-        point, col, scan = sample_geometry(probe, placement)
+        point, col, scan, row, scan_x = sample_geometry(probe, placement)
         show_point = point_of(probe, SHOW)
         records = record_frames(
             probe, lambda: click(probe.hwnd, *show_point),
             baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-            max_ms=800,
+            scan_row=row, scan_x=scan_x, max_ms=800,
         )
         opened += 1
         try:
-            summary = check_show(records, CANVAS_LIGHT, SURFACE_LIGHT,
+            summary = check_show(records, baseline_color, full_color,
                                  direction=direction, label=label)
         except AssertionError:
             if attempt == 1:
@@ -774,12 +861,13 @@ def record_slide_show(probe, placement, direction, label):
             closed += 1
             check_focus_return(probe)
             continue
-        return records, summary, baseline, point, col, scan, opened, closed
+        return (records, summary, baseline, point, col, scan, row, scan_x,
+                opened, closed)
     raise AssertionError(f'{label}: no usable trace')
 
 
 def slide_case(probe):
-    (show_records, show_summary, baseline, point, col, scan,
+    (show_records, show_summary, baseline, point, col, scan, row, scan_x,
      opened, closed) = record_slide_show(probe, 'bottom-left', 'down', 'slide-show')
     save_trace(probe.out / 'show-trace.json', show_records, show_summary)
     wait_state(probe, open=True, opened=opened, closed=closed,
@@ -793,7 +881,7 @@ def slide_case(probe):
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=400, preclick=True,
+        scan_row=row, scan_x=scan_x, max_ms=400, preclick=True,
     )
     hide_summary = check_hide(hide_records, CANVAS_LIGHT, SURFACE_LIGHT, label='slide-hide')
     save_trace(probe.out / 'hide-trace.json', hide_records, hide_summary)
@@ -805,13 +893,13 @@ def slide_case(probe):
 
 def overlay_case(probe):
     baseline = baseline_of(probe)
-    point, col, scan = sample_geometry(probe, 'auto-offset')
+    point, col, scan, row, scan_x = sample_geometry(probe, 'auto-offset')
     bg_point = (20, 20)
     show_point = point_of(probe, SHOW)
     show_records = record_frames(
         probe, lambda: click(probe.hwnd, *show_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=800, bg_point=bg_point,
+        scan_row=row, scan_x=scan_x, max_ms=800, bg_point=bg_point,
     )
     show_summary = check_overlay_show(
         show_records, CANVAS_LIGHT, SMOKE_BG_LIGHT, CANVAS_LIGHT, SURFACE_LIGHT,
@@ -831,7 +919,7 @@ def overlay_case(probe):
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=400, preclick=True, bg_point=bg_point,
+        scan_row=row, scan_x=scan_x, max_ms=400, preclick=True, bg_point=bg_point,
     )
     hide_summary = check_overlay_hide(
         hide_records, CANVAS_LIGHT, SMOKE_BG_LIGHT, CANVAS_LIGHT, SURFACE_LIGHT,
@@ -890,7 +978,7 @@ def no_light_dismiss_case(probe):
 
 
 def near_bottom_case(probe):
-    (show_records, show_summary, baseline, point, col, scan,
+    (show_records, show_summary, baseline, point, col, scan, row, scan_x,
      opened, closed) = record_slide_show(probe, 'top-left', 'up', 'near-bottom-show')
     save_trace(probe.out / 'show-trace.json', show_records, show_summary)
     wait_state(probe, open=True, opened=opened, closed=closed,
@@ -904,7 +992,7 @@ def near_bottom_case(probe):
     hide_records = record_frames(
         probe, lambda: click(probe.hwnd, *close_point),
         baseline=baseline, sample_point=point, scan_col=col, scan_range=scan,
-        max_ms=400, preclick=True,
+        scan_row=row, scan_x=scan_x, max_ms=400, preclick=True,
     )
     hide_summary = check_hide(hide_records, CANVAS_LIGHT, SURFACE_LIGHT, label='near-bottom-hide')
     save_trace(probe.out / 'hide-trace.json', hide_records, hide_summary)

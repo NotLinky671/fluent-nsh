@@ -4,12 +4,14 @@
 //! a 240 DIP card with the "Simple Popup" heading and a Close button, and the
 //! `IsLightDismissEnabled`, `HorizontalOffset` and `VerticalOffset` options.
 //! The Gallery page sets no `ChildTransitions`; this specimen plays the Learn
-//! sample's `<PopupThemeTransition />` (a fade) unless `--no-transition` asks
-//! for the Gallery's instant open, and `--slide` demonstrates a placement
-//! target with `FromVerticalOffset="-50"`. `--no-light-dismiss` starts with
-//! light dismiss off, `--overlay-on` shows the smoke overlay
-//! (`LightDismissOverlayMode="On"`), and `--near-bottom` pushes the sample to
-//! the bottom edge to check the flip of a placement that does not fit.
+//! sample's `<PopupThemeTransition />` with a 50 DIP slide from the trigger
+//! side (`FromHorizontalOffset="-50"`) so the open is visible in both themes,
+//! unless `--no-transition` asks for the Gallery's instant open. `--slide`
+//! demonstrates a placement target with `FromVerticalOffset` instead.
+//! `--no-light-dismiss` starts with light dismiss off, `--overlay-on` shows
+//! the smoke overlay (`LightDismissOverlayMode="On"`), and `--near-bottom`
+//! pushes the sample to the bottom edge to check the flip of a placement that
+//! does not fit.
 
 use fluent_nsh::{
     controls::*,
@@ -18,6 +20,10 @@ use fluent_nsh::{
 };
 use fluent_nsh_showcase::{specimen, specimen_theme};
 use nsh_core::prelude::*;
+
+/// WinUI's `PopupThemeTransition` slide distance used by the Flyout and picker
+/// overlays.
+const SLIDE_DISTANCE: f32 = 50.0;
 
 fn example() -> impl IntoElement {
     let p = FluentTheme::current().palette();
@@ -45,13 +51,15 @@ fn example() -> impl IntoElement {
         // the popup opens below the target, upward when it flips above it.
         Some(
             PopupThemeTransition::new().from_vertical_offset(if near_bottom {
-                50.0
+                SLIDE_DISTANCE
             } else {
-                -50.0
+                -SLIDE_DISTANCE
             }),
         )
     } else {
-        Some(PopupThemeTransition::new())
+        // The card sits 200 DIP right of the Show button; slide it in from
+        // the button's side.
+        Some(PopupThemeTransition::new().from_horizontal_offset(-SLIDE_DISTANCE))
     };
     let settings = PopupSettings::new()
         .placement_target(if slide { Some(show) } else { None })
@@ -88,7 +96,7 @@ fn example() -> impl IntoElement {
                 .p(px(16.0))
                 .bg(p.surface)
                 .border(px(1.0))
-                .border_color(p.section_border)
+                .border_color(p.surface_stroke())
                 .rounded(px(8.0))
                 .flex_col()
                 .gap(px(8.0))
