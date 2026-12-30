@@ -61,6 +61,7 @@ See the component table below for all available `--bin` targets.
 | RatingControl | `fluent_rating_control`, `RatingControlSettings` | [rating-control.md](docs/controls/rating-control.md) | `rating_control` |
 | ToggleSwitch | `fluent_toggle_switch`, `fluent_toggle_switch_with_content` | [toggle-switch.md](docs/controls/toggle-switch.md) | `toggle_switch` |
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
+| Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -76,6 +77,8 @@ See the component table below for all available `--bin` targets.
 | Border | `fluent_border`, `fluent_border_empty`, `BorderSettings`, `BackgroundSizing`, `BrushTransition` | [border.md](docs/controls/border.md) | `border` |
 
 Slider `Ticks` start at the lower bound and keep the maximum reachable even with a short last interval. The default `StepValues` grid remains zero-based.
+
+Canvas is WinUI's absolute-positioning panel: children are placed by `Canvas.Left`, `Canvas.Top` and `Canvas.ZIndex`, measured with unbounded space and never clipped. It reports a 0 × 0 desired size, paints an optional `Panel.Background` (transparent by default), and has no template, visual states or animation, so reactive offsets, stacking and background changes apply immediately. See [canvas.md](docs/controls/canvas.md).
 
 RatingControl draws its stars as Fluent System Icons rather than the `RatingItemFontInfo` glyphs, and `RatingItemImageInfo` is not implemented. Values are `-1` for "not rated"; `is_read_only` and `is_clear_enabled` keep WinUI's semantics. See [rating-control.md](docs/controls/rating-control.md).
 
@@ -116,7 +119,7 @@ For DropDownButton, SplitButton and ToggleSplitButton, `on_open_change` is a req
 Standalone targets: `dialog`, `text_input` and `carousel`.
 
 - **NavigationView** ([`src/navigation_view.rs`](src/navigation_view.rs)): Nested destination groups, responsive three-mode pane layout, search, back history, native accessibility, and `navigation_view_with_content_background` with `Palette::content_layer()` to reveal the window backdrop; floating panes use in-app Acrylic with solid accessibility fallbacks.
-- **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native NSH modal container with 250 ms scale/fade motion, reduced motion and keyboard focus cycling. Each opening focuses the Default cancel button; the primary action uses Accent. After unmount, `on_focus_return` reports a focus attempt, not success. Observe `trigger.on_focus_in` for actual keyboard focus.
+- **Dialog** ([`src/dialog.rs`](src/dialog.rs)): Native modal dialog following the WinUI `ContentDialog` template and `ContentDialogOpenCloseThemeTransition`: card 320–548 × 184–756 DIP, radius 8, 1 DIP border, 24 DIP padding, with `ContentDialogTopOverlay` and a 1 DIP separator. Open scales 1.05→1.0 over 250 ms `cubic-bezier(0,0,0,1)`, close 1.0→1.05 over 167 ms on the same curve, and the card and smoke layer fade linearly over 83 ms; reduced motion is instant. `fluent_dialog` focuses the primary default action (Accent, leftmost, equal width with Cancel) on every opening; `fluent_dialog_with_settings` with `DialogSettings` / `ContentDialogButton` can hide the primary or Close button and set the default to `None` / `Primary` / `Close`, where `None` uses the Default style for every button and focuses the first command button. A lone button occupies the right half, and hiding both collapses the command area. Escape and back close it, while clicking the smoke layer does not. Hit testing is disabled during exit without disabling the buttons. After unmount, `on_focus_return` reports a focus attempt, not success. Observe `trigger.on_focus_in` for actual keyboard focus. See [Dialog](docs/controls/dialog.md) for the comparison and deviations.
 - **TextInput** ([`src/text_input.rs`](src/text_input.rs)): Native single-line editor with controlled value, UTF-16 selection, submission, readonly/disabled states, and password masking (the specimen binds `F2` while focused).
 - **Carousel** ([`src/carousel.rs`](src/carousel.rs)): Side previews, arrow-key wrapping, direction reversal and reduced motion. Two or more slides show Default buttons and a counter. The UIA group names the current slide without exposing duplicate previews.
 - **Form** ([`src/form.rs`](src/form.rs)): `Field`, `Label`, and `Textarea` validation building blocks.

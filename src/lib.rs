@@ -16,5 +16,8 @@ pub mod window;
 use theme::FluentTheme;
 
 pub use carousel::{CarouselSlide, carousel};
-pub use dialog::{fluent_dialog, fluent_dialog_with_focus_return};
+pub use dialog::{
+    ContentDialogButton, DialogSettings, fluent_dialog, fluent_dialog_with_focus_return,
+    fluent_dialog_with_settings,
+};
 pub use text_input::{TextInputOptions, text_input, text_input_in_field, text_input_with_focus};

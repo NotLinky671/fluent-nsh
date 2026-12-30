@@ -7,6 +7,7 @@ mod border;
 mod button;
 mod calendar_date_picker;
 mod calendar_view;
+mod canvas;
 pub use self::calendar_date_picker::{
     CalendarDatePickerSettings, fluent_calendar_date_picker, fluent_calendar_date_picker_with_open,
 };
@@ -14,6 +15,7 @@ pub use self::calendar_view::{
     CalendarDate, CalendarIdentifier, CalendarLanguage, CalendarSelectionMode,
     CalendarViewSettings, fluent_calendar_view,
 };
+pub use self::canvas::{CanvasBuilder, CanvasSettings, fluent_canvas};
 mod checkbox;
 mod color_picker;
 mod combo_box;
