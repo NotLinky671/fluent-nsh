@@ -63,6 +63,7 @@ See the component table below for all available `--bin` targets.
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
 | Grid | `fluent_grid`, `GridSettings`, `GridBuilder`, `GridLength` | [grid.md](docs/controls/grid.md) | `grid` |
+| RelativePanel | `fluent_relative_panel`, `RelativePanelSettings`, `RelativePanelBuilder`, `RelativeConstraints` | [relative-panel.md](docs/controls/relative-panel.md) | `relative_panel` |
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -83,6 +84,8 @@ Slider `Ticks` start at the lower bound and keep the maximum reachable even with
 Canvas is WinUI's absolute-positioning panel: children are placed by `Canvas.Left`, `Canvas.Top` and `Canvas.ZIndex`, measured with unbounded space and never clipped. It reports a 0 × 0 desired size, paints an optional `Panel.Background` (transparent by default), and has no template, visual states or animation, so reactive offsets, stacking and background changes apply immediately. See [canvas.md](docs/controls/canvas.md).
 
 Grid is WinUI's row and column panel: `RowDefinitions` / `ColumnDefinitions` take `Auto`, star and pixel `GridLength` values, `RowSpacing` / `ColumnSpacing`, padding, border brush and thickness, `CornerRadius` and `Background` style it, and each child carries reactive zero-based `row`, `column`, `row_span`, `column_span` and `z_index` placement. Definitions become NSH CSS grid tracks and every child receives explicit grid lines. Empty definitions overlap children in one cell, clamping follows WinUI, and Grid has no template, visual states or animation. See [grid.md](docs/controls/grid.md).
+
+RelativePanel is WinUI's constraint-based panel: named children are placed with `RightOf` / `LeftOf` / `Above` / `Below`, edge and centre alignments with siblings or the panel, reactive padding, border brush and thickness, `CornerRadius` and `Background`, plus a `z_index` stacking extension. It ports WinUI's `RPGraph` / `RPNode` solver, grows an auto-sized axis from the solved desired extent while bounded axes wrap and clip children to their slots, and has no template, visual states or animation. See [relative-panel.md](docs/controls/relative-panel.md).
 
 RatingControl draws its stars as Fluent System Icons rather than the `RatingItemFontInfo` glyphs, and `RatingItemImageInfo` is not implemented. Values are `-1` for "not rated"; `is_read_only` and `is_clear_enabled` keep WinUI's semantics. See [rating-control.md](docs/controls/rating-control.md).
 

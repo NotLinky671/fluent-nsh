@@ -63,6 +63,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
 | Grid | `fluent_grid`, `GridSettings`, `GridBuilder`, `GridLength` | [grid.md](docs/controls/grid.md) | `grid` |
+| RelativePanel | `fluent_relative_panel`, `RelativePanelSettings`, `RelativePanelBuilder`, `RelativeConstraints` | [relative-panel.md](docs/controls/relative-panel.md) | `relative_panel` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -83,6 +84,8 @@ Slider 的 `Ticks` 模式从较小端点起算，末段不足一格时仍可到�
 Canvas 是 WinUI 的绝对定位面板：子元素按 `Canvas.Left`、`Canvas.Top` 与 `Canvas.ZIndex` 放置，以无限可用空间测量且不被裁剪；自身期望尺寸恒为 0 × 0，可绘制可选的 `Panel.Background`（默认透明），没有模板、视觉状态或动画，因此偏移、层叠与背景的响应式变化即时生效。见 [canvas.md](docs/controls/canvas.md)。
 
 Grid 是 WinUI 的行列布局面板：`RowDefinitions` / `ColumnDefinitions` 接收 `Auto`、星号与像素 `GridLength`，`RowSpacing` / `ColumnSpacing`、内边距、描边颜色与宽度、`CornerRadius`、`Background` 控制外观，每个子元素带可响应式的零基 `row`、`column`、`row_span`、`column_span` 与 `z_index` 放置。定义映射为 NSH CSS grid 轨道，并给每个子元素写入显式网格线；两轴定义都为空时子元素重叠在单格，索引与跨度按 WinUI 规则夹取。Grid 没有模板、视觉状态或动画。见 [grid.md](docs/controls/grid.md)。
+
+RelativePanel 是 WinUI 的相对约束面板：具名子元素通过 `RightOf` / `LeftOf` / `Above` / `Below`、与兄弟或面板的边 / 中心对齐约束定位，可设置响应式的内边距、描边颜色与宽度、`CornerRadius`、`Background`，并提供 `z_index` 层叠扩展。它移植 WinUI `RPGraph` / `RPNode` 求解器：自动尺寸轴按求解出的期望范围撑开，受约束轴限制子元素并让换行文本按剩余宽度换行，没有模板、视觉状态或动画。见 [relative-panel.md](docs/controls/relative-panel.md)。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 

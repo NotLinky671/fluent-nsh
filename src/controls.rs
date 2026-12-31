@@ -36,6 +36,7 @@ mod picker;
 mod popup;
 mod radio;
 mod rating_control;
+mod relative_panel;
 mod rich_edit_box;
 mod rich_edit_math;
 mod rich_edit_math_edit;
@@ -91,6 +92,9 @@ pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };
 pub use self::rating_control::{RatingControlSettings, fluent_rating_control};
+pub use self::relative_panel::{
+    RelativeConstraints, RelativePanelBuilder, RelativePanelSettings, fluent_relative_panel,
+};
 pub use self::rich_edit_box::{
     RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_delete_selection,
     rich_edit_get_latex, rich_edit_get_mathml, rich_edit_get_unicode_math, rich_edit_insert_math,
