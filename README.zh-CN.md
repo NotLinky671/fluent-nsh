@@ -66,6 +66,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | Viewbox | `fluent_viewbox`, `fluent_viewbox_empty`, `ViewboxSettings`, `Stretch`, `StretchDirection` | [viewbox.md](docs/controls/viewbox.md) | `viewbox` |
 | StackPanel | `fluent_stack_panel`, `StackPanelSettings`, `StackPanelBuilder`, `StackPanelOrientation` | [stack-panel.md](docs/controls/stack-panel.md) | `stack_panel` |
 | VariableSizedWrapGrid | `fluent_variable_sized_wrap_grid`, `VariableSizedWrapGridSettings`, `VariableSizedWrapGridBuilder`, `VariableSizedWrapGridOrientation`, `HorizontalChildrenAlignment`, `VerticalChildrenAlignment` | [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md) | `variable_sized_wrap_grid` |
+| RelativePanel | `fluent_relative_panel`, `RelativePanelSettings`, `RelativePanelBuilder`, `RelativeConstraints` | [relative-panel.md](docs/controls/relative-panel.md) | `relative_panel` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -92,6 +93,8 @@ Viewbox 是 WinUI 的内容缩放装饰器：以无限可用空间测量单个�
 StackPanel 是 WinUI 的单线堆叠面板：`Orientation`（默认 `Vertical`）把子元素从上到下或从起点到终点排列，`Spacing`（默认 `0`，允许负值重叠）分隔相邻可见子元素，`Padding`、描边颜色与宽度、`CornerRadius`、`Background` 控制外观。子元素沿堆叠轴保持期望尺寸、不会收缩，超出面板边界的内容被裁剪，隐藏子元素不占空间也不占间距，StackPanel 没有模板、视觉状态或动画。见 [stack-panel.md](docs/controls/stack-panel.md)。
 
 VariableSizedWrapGrid 是 WinUI 的可变尺寸换行面板：子元素沿 `Orientation`（默认 `Vertical`）通过稀疏占用图填进固定尺寸瓦片（`ItemWidth` / `ItemHeight`，默认取第一个子元素的期望尺寸），支持附加属性 `RowSpan` / `ColumnSpan`、`MaximumRowsOrColumns`（默认 `-1`）、`HorizontalChildrenAlignment` / `VerticalChildrenAlignment`（默认 `Left` / `Top`）与可选的 `Panel.Background`。子元素默认 `Stretch`，显式尺寸较小时在跨行跨列的瓦片中居中；超出瓦片与面板边界的内容被裁剪，无法放入占用图的子元素被隐藏；VariableSizedWrapGrid 没有模板、视觉状态或动画。见 [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md)。
+
+RelativePanel 是 WinUI 的相对约束面板：具名子元素通过 `RightOf` / `LeftOf` / `Above` / `Below`、与兄弟或面板的边 / 中心对齐约束定位，可设置响应式的内边距、描边颜色与宽度、`CornerRadius`、`Background`，并提供 `z_index` 层叠扩展。它移植 WinUI `RPGraph` / `RPNode` 求解器：自动尺寸轴按求解出的期望范围撑开，受约束轴限制子元素并让换行文本按剩余宽度换行，没有模板、视觉状态或动画。见 [relative-panel.md](docs/controls/relative-panel.md)。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 
