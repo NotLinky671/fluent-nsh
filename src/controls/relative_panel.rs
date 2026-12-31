@@ -1201,16 +1201,18 @@ fn calculate_desired(constraints: &[AxisConstraints], desired: &[f32]) -> f32 {
         );
         total = total.max(accumulator.max - accumulator.min);
     }
-    if total.is_finite() {
+    let combined: f64 = desired
+        .iter()
+        .map(|&extent| non_negative(extent) as f64)
+        .sum();
+    // Repeatedly re-centering through a shared conflicting chain doubles the
+    // running extent without bound. A non-repeating traversal can cover at
+    // most twice the children's combined extent (symmetric around a center),
+    // so anything larger is that numeric runaway: use the combined extent
+    // instead of a huge (or overflowing) panel.
+    if total.is_finite() && total as f64 <= combined * 2.0 {
         non_negative(total)
     } else {
-        // A conflicting centered chain can double the running extent until
-        // it overflows `f32`; falling back to the children's combined extent
-        // keeps the auto-sized panel finite instead of collapsing it to 0.
-        let combined: f64 = desired
-            .iter()
-            .map(|&extent| non_negative(extent) as f64)
-            .sum();
         combined.min(f32::MAX as f64) as f32
     }
 }
@@ -3153,6 +3155,29 @@ mod tests {
         assert_frame(&tree, "green", (250.0, 0.0, 50.0, 50.0));
         assert_frame(&tree, "yellow", (250.0, 58.0, 50.0, 50.0));
         assert!(!tree.animated);
+    }
+
+    #[test]
+    fn centered_shared_chain_stays_within_combined_extent() {
+        let widths = [
+            20.0_f32, 59.0, 63.0, 15.0, 43.0, 75.0, 72.0, 61.0, 48.0, 71.0,
+        ];
+        for n in 6..=widths.len() {
+            let mut constraints = vec![AxisConstraints::default(); n];
+            constraints[0].center_with_panel = true;
+            for (i, constraint) in constraints.iter_mut().enumerate().skip(2) {
+                constraint.start_with = Some(i - 1);
+                constraint.end_with = Some(i - 2);
+            }
+            let desired = &widths[..n];
+            let combined: f32 = desired.iter().sum();
+            let result = calculate_desired(&constraints, desired);
+            assert!(result.is_finite() && result > 0.0, "n={n} result={result}");
+            assert!(
+                result <= combined * 2.0,
+                "n={n} result={result} exceeds twice combined {combined}"
+            );
+        }
     }
 
     #[component]

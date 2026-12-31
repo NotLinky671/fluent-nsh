@@ -101,7 +101,7 @@ let panel = fluent_relative_panel(RelativePanelSettings::new(), |panel| {
 
 - **图求解**：每个子元素在水平、垂直两轴各有一个 `AxisConstraints`：起点锚（`AlignLeftWithPanel` / `AlignLeftWith` / 水平中心 / `RightOf`）、终点锚（`AlignRightWithPanel` / `AlignRightWith` / 水平中心 / `LeftOf`）。单侧锚定按 `desired` 放置（起点、终点或居中），两侧都锚定（含面板两侧或与兄弟元素两侧）时槽位拉伸到 measure rect 全宽；不等高 / 不等宽的情况下只锚定一侧时槽位取子元素期望尺寸，超过 measure rect 时由 measure rect 裁剪。
 - **测量与排列**：`solve_slots` 与 WinUI `RPGraph::MeasureNode` / `CalculateMeasureRect*` / `CalculateArrangeRect*` 一致：按 `position_before`、`position_after`、`start_with`、`end_with`、`center_with` 的深度优先顺序计算每个节点的 measure rect 与 arrange rect；期望尺寸不足时用子元素的期望尺寸；单侧终点锚定从 measure rect 末尾向前回退，居中锚定按中心对齐。
-- **期望尺寸**：`calculate_desired` 移植 `RPGraph::CalculateDesiredSize`：把不是其他节点依赖目标的节点标为叶子，再在正、反两个方向累加偏移与期望尺寸，取最大跨度；它只依赖子元素期望尺寸与约束，不依赖可用尺寸。共享依赖的子图会按节点缓存正 / 反向遍历对应的 min/max 变换，再以常量时间应用到各条依赖链，避免指数级重复递归；含面板居中且无兄弟居中的分支仍走与 WinUI 同构的逐节点遍历，并按键 `(节点, 方向, 位置, 累加器, 封顶标志)` 缓存该遍历的状态转移，避免相同子问题重复计算，保持结果一致。若不同宽度的居中共享链使 WinUI 递归累加的期望跨度溢出为非有限值，则回退为所有子元素期望尺寸之和（`f64` 求和并夹到 `f32` 上限），避免面板被归零。面板期望尺寸为子元素图期望尺寸加 `padding` 与 `border_thickness`，由隐藏的流内尺寸占位（不可见、不绘制、不命中）撑开自动尺寸的根视图。
+- **期望尺寸**：`calculate_desired` 移植 `RPGraph::CalculateDesiredSize`：把不是其他节点依赖目标的节点标为叶子，再在正、反两个方向累加偏移与期望尺寸，取最大跨度；它只依赖子元素期望尺寸与约束，不依赖可用尺寸。共享依赖的子图会按节点缓存正 / 反向遍历对应的 min/max 变换，再以常量时间应用到各条依赖链，避免指数级重复递归；含面板居中且无兄弟居中的分支仍走与 WinUI 同构的逐节点遍历，并按键 `(节点, 方向, 位置, 累加器, 封顶标志)` 缓存该遍历的状态转移，避免相同子问题重复计算，保持结果一致。若不同宽度的居中共享链使 WinUI 递归累加的期望跨度反复倍增，超过所有子元素期望尺寸之和的两倍（非重复遍历在面板居中时最多覆盖这一范围），则回退为该合并期望尺寸（`f64` 求和并夹到 `f32` 上限），既不产生异常巨大的布局尺寸，也避免非有限值使面板归零。面板期望尺寸为子元素图期望尺寸加 `padding` 与 `border_thickness`，由隐藏的流内尺寸占位（不可见、不绘制、不命中）撑开自动尺寸的根视图。
 - **可用尺寸与自动轴**：面板通过测量自身外框尺寸判断每个轴是否受外部约束。外框尺寸与“求解出的期望尺寸 + 内边距 + 描边”不同（显式 `.w(...)` / `.h(...)` 或父容器拉伸）时，该轴是受约束轴，求解与子元素共同受实际可用空间限制；相等时该轴视为自动尺寸，子元素按求解出的期望尺寸排列，但不再用 measure rect 夹取子元素，因此换行文本等内容可以撑大面板。这是 NSH 单次 CSS 布局下对 WinUI 先测后排的近似，差异见[已知偏差](#已知偏差)。
 - **单侧锚定与定宽**：受约束轴上非拉伸槽位的宽度写成确定的 `min(desired, measure rect width)`，而非 `auto` + `max-width`，因为 NSH 网格在 `auto` 轨道按 `max-content` 测文本时不会在最大宽度处重新换行；高度保持 `auto` + `max-height`，使换行内容能撑开高度并获得正确的期望高度。自动尺寸轴上两侧锚定（含 `AlignLeftWith` + `AlignRightWith` 同一兄弟）求出的拉伸宽度同样保留，使未指定宽度的子元素填满该跨度；未被约束的轴不写宽度 / 高度上限。
 - **换行文本**：放在受约束面板里时，位于兄弟一侧（如 `RightOf` 70 DIP 元素）的换行文本按 measure rect 剩余宽度换行，文本高度驱动面板自动高度；见单测 `wrapping_text_is_constrained_by_the_measure_rect_and_grows_the_panel`。受约束轴上的槽位是 `flex_col` 容器（横轴拉伸自动宽度子元素）；垂直拉伸的槽位使用单格 `1fr / 1fr` 网格，让无显式高度的子元素在 WinUI `Arrange` 语义下同时填满槽位宽高（如 `AlignTopWithPanel` + `AlignBottomWithPanel`）。
@@ -132,7 +132,7 @@ RelativePanel 是布局面板，本身不提供 UIA 角色、焦点、键盘操�
 
 - **非法与循环约束**：WinUI 在名字不存在、约束自引用或形成循环时抛出异常；本库把名字不存在 / 空名 / 自引用当作未设置，按固定边顺序清除循环中的回边，剩余约束继续布局。单测 `unknown_self_and_cyclic_constraints_are_ignored_without_failing_layout` 固定了这些输入的结果。
 - **可用尺寸是面板外框而非父容器测量约束**：WinUI `MeasureOverride` 接收父容器给出的 `availableSize`；本库的可用轴判定来自面板自身测量出的外框与求解期望尺寸是否相等。自动尺寸的 RelativePanel 嵌套在有限父容器中时不会读取父容器的可用宽度 / 高度（与 Grid / Canvas 的 NSH 布局限制相同），而是按内容期望尺寸布局；要使用父容器空间或触发换行拉伸，请显式设置面板尺寸或让父容器拉伸它（例如 `.w_full()` / `.h_full()` 或固定宽高）。当面板外框恰好等于求解期望尺寸时按自动轴处理，此时不会把子元素夹到面板边界。
-- **期望尺寸溢出回退**：宽度不同的居中共享依赖链在 WinUI 的递归累加中会把跨度反复倍增；`f32` 溢出为非有限值时本库回退为所有子元素期望尺寸之和，而不是把面板宽度归零或保留无限大尺寸，因此这类冲突约束的期望尺寸与 WinUI 的 `f32` 溢出结果不同。单测 `varied_width_centered_shared_chain_keeps_a_finite_panel` 固定 16 个不同宽度子元素的可见性。
+- **期望尺寸倍增回退**：宽度不同的居中共享依赖链在 WinUI 的递归累加中会把跨度反复倍增，在 `f32` 溢出之前就可能达到异常巨大的数值；当结果超过所有子元素期望尺寸之和的两倍时，本库回退为该合并期望尺寸，而不是保留指数级尺寸或把面板宽度归零，因此这类冲突约束的期望尺寸与 WinUI 的倍增结果不同。单测 `centered_shared_chain_stays_within_combined_extent` 与 `varied_width_centered_shared_chain_keeps_a_finite_panel` 固定这一边界与可见性。
 - **求解是跨提交的反馈**：WinUI 在一个 `MeasureOverride` / `ArrangeOverride` 内同步测完并排完；本库依赖 NSH 测量回调与提交轮次，子元素尺寸、换行、面板外框与约束变化要通过多轮提交收敛。NSH 提交同步最多 8 轮，极端深的依赖链或尺寸反复依赖可能留有一轮延迟，未在真实窗口中验证超过同步轮数的行为。
 - **拉伸轴上的期望尺寸**：两侧锚定拉伸的子元素在槽位内被拉伸后，其自身期望尺寸沿用拉伸前或上一次自然测量的值，用于面板期望尺寸与兄弟定位，不参与拉伸槽位大小；WinUI 在每次测量中按新槽位重新测量子元素。
 - **槽位布局方式**：水平 / 垂直均非拉伸的槽位用 `flex_col` 承载，垂直拉伸槽位用单格网格；槽位布局在面板构造时按初始约束选择。之后响应式地把某子元素改为垂直拉伸（如通过 `Prop<bool>` 打开 `align_top_with_panel` / `align_bottom_with_panel`）时，槽位固定高度会生效，但自动高度子元素不会像初始即垂直拉伸那样拉满，而是停在槽位起点。需要动态切换垂直拉伸时，请重建面板或给子元素显式高度。
@@ -151,7 +151,7 @@ RelativePanel 是布局面板，本身不提供 UIA 角色、焦点、键盘操�
 cargo test -p fluent-nsh --lib relative_panel::tests:: --locked
 ```
 
-十七项测试覆盖：
+十八项测试覆盖：
 
 1. `solver_gallery_slots_match_winui_measure_and_arrange`：Gallery 约束直接求解：期望尺寸均为 `108`；300 DIP 宽水平槽位原点 / 上限为 `0/300`、`50/250`、`250/300`、`250/50`；108 DIP 高垂直槽位与无限可用宽度退化为未约束槽位。
 2. `solver_anchors_center_and_stretch`：单侧起点 / 两端锚定拉伸 / 单侧终点 / 面板居中 / 兄弟居中及可用尺寸为 `0` 等边界槽位。
@@ -170,6 +170,7 @@ cargo test -p fluent-nsh --lib relative_panel::tests:: --locked
 15. `auto_sized_panel_keeps_double_edge_stretch_width`：自动宽度面板中 A 宽 200，B 位于 A 下方并同时 `AlignLeftWith` / `AlignRightWith` A，面板与 B 宽均为 200（修复前 B 宽 0）。
 16. `panel_centered_shared_dependency_chain_solves_in_linear_time`：首元素改为 `AlignHorizontalCenterWithPanel`、其余节点对齐前两个节点的 36 节点共享依赖链，结果 `10`，Debug 下求解耗时低于 250 ms；验证面板居中回退路径的状态缓存不会重新出现指数级遍历。
 17. `varied_width_centered_shared_chain_keeps_a_finite_panel`：16 个宽度 `20..35` 的子元素、首元素水平居中、后续与之前两个元素的左右边缘对齐的自动尺寸面板，期望累加溢出时回退为有限宽度 `440`、高度 `10`，所有子元素帧有限且位于面板内，无动画项。
+18. `centered_shared_chain_stays_within_combined_extent`：宽度不同的 6–10 节点居中共享链落在合并期望尺寸的两倍以内，不会在 `f32` 溢出之前产生指数级巨大期望尺寸。
 
 样张 [`showcase/src/bin/relative_panel.rs`](../../showcase/src/bin/relative_panel.rs) 复刻 Gallery RelativePanel 示例（300 DIP 面板与 Red / Blue / Green / Yellow 四色块）并通过 `cargo build -p fluent-nsh-showcase --bin relative_panel --locked` 编译；按用户要求未运行原生窗口。完整命令结果与未验证项见 [Windows 验证记录](../validation-windows.md#relativepanel)。
 
