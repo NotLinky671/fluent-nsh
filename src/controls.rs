@@ -43,6 +43,7 @@ mod rich_text_block;
 mod selection_pill;
 mod slider;
 mod split_button;
+mod split_view;
 mod switch;
 mod teaching_tip;
 mod text_block;
@@ -117,6 +118,10 @@ pub use self::slider::{
 };
 pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
+};
+pub use self::split_view::{
+    SplitViewDisplayMode, SplitViewEvents, SplitViewPanePlacement, SplitViewSettings,
+    fluent_split_view, fluent_split_view_with_events,
 };
 pub use self::switch::fluent_switch;
 pub use self::teaching_tip::{
