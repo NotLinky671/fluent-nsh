@@ -371,9 +371,20 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             width: non_negative(content.width * scale.width),
             height: non_negative(content.height * scale.height),
         };
+        // NSH rounds every frame's edges to device pixels in the layout
+        // root's coordinates, so the natural size a child reports depends on
+        // the fractional part of its containing block's position. A
+        // fractional alignment offset feeds that rounding back into the
+        // natural size: a 14 DIP text (16.8 DIP tall before rounding) reports
+        // 16 or 17 DIP tall depending on where the stage lands, which moves
+        // the centered offset and flips the height again on the next layout
+        // round. Snapping the offset to whole device pixels keeps the stage's
+        // fractional position fixed across slot changes, so the natural size
+        // settles instead of oscillating.
+        let snap = |value: f32| round_to_nearest_pixel(px(value)).0;
         let offset = Size {
-            width: alignment_offset(observed.width, scaled.width),
-            height: alignment_offset(observed.height, scaled.height),
+            width: snap(alignment_offset(observed.width, scaled.width)),
+            height: snap(alignment_offset(observed.height, scaled.height)),
         };
 
         if sizer_width.get_untracked() != scaled.width {
@@ -452,10 +463,13 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controls::{TextBlockSettings, TextWrapping, fluent_text_block};
+    use crate::controls::{
+        BorderSettings, TextAlignment, TextBlockSettings, TextWrapping, fluent_border,
+        fluent_text_block,
+    };
     use nsh_core::{
         ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, Transform,
-        TransformKind, TransformOrigin, element::Root,
+        TransformKind, TransformOrigin, element::ImageSrc, element::Root,
     };
     use std::collections::HashMap;
 
@@ -1308,5 +1322,291 @@ mod tests {
         // centered vertically at y = 50 regardless of text direction.
         assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
         assert_rect(&tree, stage, (0.0, 50.0, 100.0, 50.0), "RTL stage");
+    }
+
+    #[component]
+    fn ResizingBoxSpecimen() -> impl IntoElement {
+        let side = signal(200.0_f64);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(100.0)).h(px(50.0)),
+                )
+                .w(move || px(side.get() as f32))
+                .h(move || px(side.get() as f32)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Resize box")
+                    .on_press(move || side.set(20.0)),
+            )
+    }
+
+    #[test]
+    fn resizing_the_slot_does_not_oscillate() {
+        // The Gallery sample drives Width/Height from a slider; every step
+        // changes the explicit box. The viewbox must settle on the box size
+        // with the matching scale and never bounce between two states.
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<ResizingBoxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 200.0), "initial box");
+        assert_eq!(stage_scale(&tree, tree.stage_of("art")), (2.0, 2.0));
+
+        // Resize to a small box: Uniform scale 0.2, scaled 20 × 10.
+        press(&mut core, &mut tree, "Resize box");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 20.0, 20.0), "resized box");
+        assert_eq!(stage_scale(&tree, stage), (0.2, 0.2));
+        assert_rect(&tree, stage, (0.0, 5.0, 100.0, 50.0), "resized stage");
+        assert_rect(
+            &tree,
+            tree.sizer_of(root),
+            (0.0, 0.0, 20.0, 10.0),
+            "resized sizer",
+        );
+        // Extra settle passes must leave the same settled layout (no
+        // ping-pong between two candidate states).
+        for _ in 0..4 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            while let Some(batch) = core.commit() {
+                tree.apply(&batch.items);
+            }
+        }
+        let root = tree.root_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 20.0, 20.0), "stable box");
+        assert_eq!(stage_scale(&tree, tree.stage_of("art")), (0.2, 0.2));
+    }
+
+    const SLICES_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><rect width="90" height="90" fill="#f4f4f4"/><circle cx="45" cy="45" r="34" fill="#ffb347"/></svg>"##;
+
+    /// The Gallery sample's content: a 15 DIP bordered Border around a column
+    /// with four 40 × 10 colour rectangles, a 90 × 90 image and a caption.
+    #[component]
+    fn GalleryContentSpecimen() -> impl IntoElement {
+        let side = signal(200.0_f64);
+        let content = fluent_border(
+            BorderSettings::new()
+                .border_brush(AdaptiveColor::rgb(0x808080, 0x808080))
+                .border_thickness_all(15.0_f32),
+            view()
+                .flex_col()
+                .bg(AdaptiveColor::rgb(0xA9A9A9, 0xA9A9A9))
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            view()
+                                .label("blue")
+                                .w(px(40.0))
+                                .h(px(10.0))
+                                .bg(AdaptiveColor::rgb(0x0000FF, 0x0000FF)),
+                        )
+                        .child(
+                            view()
+                                .label("green")
+                                .w(px(40.0))
+                                .h(px(10.0))
+                                .bg(AdaptiveColor::rgb(0x008000, 0x008000)),
+                        )
+                        .child(
+                            view()
+                                .label("red")
+                                .w(px(40.0))
+                                .h(px(10.0))
+                                .bg(AdaptiveColor::rgb(0xFF0000, 0xFF0000)),
+                        )
+                        .child(
+                            view()
+                                .label("yellow")
+                                .w(px(40.0))
+                                .h(px(10.0))
+                                .bg(AdaptiveColor::rgb(0xFFFF00, 0xFFFF00)),
+                        ),
+                )
+                .child(
+                    image(ImageSrc::svg_markup(SLICES_SVG))
+                        .label("Slices image")
+                        .w(px(90.0))
+                        .h(px(90.0)),
+                )
+                .child(
+                    fluent_text_block(
+                        "This is text.",
+                        TextBlockSettings::new().alignment(TextAlignment::Center),
+                    )
+                    .w_full(),
+                ),
+        );
+        view()
+            .flex_row()
+            .items_start()
+            .child(
+                fluent_viewbox(ViewboxSettings::new(), content)
+                    .w(move || px(side.get() as f32))
+                    .h(move || px(side.get() as f32))
+                    .self_start(),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Step")
+                    .on_press(move || side.update(|v| *v -= 10.0)),
+            )
+    }
+
+    /// Walks up from a labelled descendant to the Viewbox root: the parent
+    /// whose children are the transparent sizer and the stage.
+    fn viewbox_root_of(tree: &Tree, label: &str) -> u32 {
+        let mut node = tree.id(label);
+        loop {
+            let parent = tree.parent_of(node);
+            if let Some(children) = tree.children.get(&parent)
+                && children.iter().any(|id| tree.style_of(*id).opacity == 0.0)
+            {
+                return parent;
+            }
+            node = parent;
+        }
+    }
+
+    fn stage_of_root(tree: &Tree, root: u32) -> u32 {
+        let sizer = tree.sizer_of(root);
+        tree.children[&root]
+            .iter()
+            .copied()
+            .find(|id| *id != sizer)
+            .expect("stage is the root's other child")
+    }
+
+    fn resize_gallery_at_pixel_ratio(ratio: f32) {
+        let mut core = test_core();
+        core.set_environment(nsh_core::element::Environment {
+            pixel_ratio: ratio,
+            ..Default::default()
+        });
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<GalleryContentSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = viewbox_root_of(&tree, "blue");
+        let stage = stage_of_root(&tree, root);
+        let natural = tree.frame_of(stage).size;
+        let text_heights = |tree: &Tree| {
+            let mut ids = tree.text_nodes.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.into_iter()
+                .map(|id| tree.frame_of(id).size.height.0)
+                .collect::<Vec<_>>()
+        };
+        let initial_text_heights = text_heights(&tree);
+        assert_eq!(initial_text_heights.len(), 1, "one caption");
+        assert!(!tree.animated, "Viewbox must not emit animation items");
+
+        // The Gallery slider drives Width and Height from 200 down to 20 in
+        // steps of 10. Every step must settle in one commit without running
+        // the virtual-round budget (the pixel-rounding feedback loop ran 72+
+        // layouts and dozens of mount items per step), keep the natural size
+        // and text height constant, and land on the matching scale.
+        for step in 0..18 {
+            let side = 190.0 - 10.0 * step as f32;
+            let id = tree.id("Step");
+            assert!(core.component_event(id, EventKind::Press, &EventPayload::None));
+            let before = core.work_counts();
+            let mut batches = 0;
+            loop {
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                let Some(batch) = core.commit() else {
+                    break;
+                };
+                batches += 1;
+                tree.apply(&batch.items);
+            }
+            let after = core.work_counts();
+            assert_eq!(
+                batches, 1,
+                "step {step} (side {side}) must settle in one commit batch"
+            );
+            assert!(
+                after.layouts - before.layouts <= 32,
+                "step {step} (side {side}) ran {} layouts; a pixel-rounding feedback loop would run the full virtual-round budget",
+                after.layouts - before.layouts
+            );
+            assert!(
+                after.mount_items - before.mount_items <= 12,
+                "step {step} (side {side}) emitted {} mount items",
+                after.mount_items - before.mount_items
+            );
+            assert!(
+                core.commit().is_none(),
+                "step {step} (side {side}) left a pending commit"
+            );
+
+            let root = viewbox_root_of(&tree, "blue");
+            let stage = stage_of_root(&tree, root);
+            let root_frame = xywh(&tree.frame_of(root));
+            assert!(
+                (root_frame.2 - side).abs() <= 1.0 && (root_frame.3 - side).abs() <= 1.0,
+                "step {step}: slot {root_frame:?} vs side {side}"
+            );
+            // The stage's layout frame is the natural size; layout rounding
+            // must not make it move from step to step.
+            let stage_size = tree.frame_of(stage).size;
+            assert!(
+                (stage_size.width.0 - natural.width.0).abs() <= 0.01
+                    && (stage_size.height.0 - natural.height.0).abs() <= 0.01,
+                "step {step}: natural size moved to {:?} from {natural:?}",
+                stage_size
+            );
+            let heights = text_heights(&tree);
+            assert!(
+                heights
+                    .iter()
+                    .all(|height| (height - initial_text_heights[0]).abs() <= 0.01),
+                "step {step}: caption height flipped to {heights:?} from {initial_text_heights:?}"
+            );
+
+            let (sx, sy) = stage_scale(&tree, stage);
+            let expected_scale = root_frame.2 / natural.width.0;
+            assert!(
+                (sx - expected_scale).abs() <= 0.005 && (sy - expected_scale).abs() <= 0.005,
+                "step {step}: scale ({sx}, {sy}) vs expected {expected_scale}"
+            );
+            let stage_frame = xywh(&tree.frame_of(stage));
+            let scaled_height = natural.height.0 * sy;
+            let centered_y = (root_frame.3 - scaled_height) / 2.0;
+            assert!(
+                (stage_frame.1 - centered_y).abs() <= 0.5 / ratio + 0.01,
+                "step {step}: offset y {} vs centered {centered_y}",
+                stage_frame.1
+            );
+            assert!(
+                stage_frame.0.abs() <= 0.01,
+                "step {step}: stage x {} must stay at the left edge",
+                stage_frame.0
+            );
+            let sizer = xywh(&tree.frame_of(tree.sizer_of(root)));
+            assert!(
+                (sizer.2 - root_frame.2).abs() <= 1.0 && (sizer.3 - scaled_height).abs() <= 1.0,
+                "step {step}: sizer {sizer:?} vs scaled {root_frame:?} × {scaled_height}"
+            );
+        }
+        assert!(!tree.animated, "resizing must not animate");
+    }
+
+    #[test]
+    fn resizing_gallery_content_settles_without_relayout_feedback() {
+        resize_gallery_at_pixel_ratio(1.0);
+        resize_gallery_at_pixel_ratio(1.25);
     }
 }

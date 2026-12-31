@@ -73,7 +73,7 @@ let scaled = fluent_viewbox(
 - **无限测量**：子元素放在一个绝对定位、单格 `max-content` 的舞台（stage）中测量，因此获得无限可用宽高，保持自己的自然尺寸；换行文本不会被 Viewbox 的宽度压窄。舞台的缩放 transform 不改变舞台的布局帧。
 - **比例计算**：`compute_scale_factor(available, content, stretch, direction)` 逐行复刻官方 `CViewbox::ComputeScaleFactor`。只有有限（被约束）的轴参与比例；`Stretch::None` 或两轴都无限时比例为 `1 × 1`；内容宽或高接近 `0`（`<= 1e-5`）时该轴比例为 `0`；只约束一个轴时另一轴复制该轴比例；两轴都约束时 `Uniform` 取两轴比例的较小值、`UniformToFill` 取较大值、`Fill` 保留各自比例；最后 `UpOnly` 把比例夹到 `>= 1`，`DownOnly` 夹到 `<= 1`。非有限比例回退到 `1`。
 - **期望尺寸**：根视图里放一个参与文档流的内部 sizer，尺寸等于 `自然尺寸 × 比例`，因此自动尺寸的 Viewbox（或自动轴）按缩放后的尺寸向父级报告；父容器拉伸或显式 `.w()` / `.h()` 则决定布局槽尺寸。
-- **排列与居中**：默认对齐方式（`Stretch`）下，缩放后的尺寸小于槽时在槽中居中（`(槽 − 缩放后尺寸) / 2`），大于槽时退化为左上角偏移 `0` 并被裁剪。舞台以左上角为缩放原点（`transform-origin: top-left`），位置等于上述偏移。
+- **排列与居中**：默认对齐方式（`Stretch`）下，缩放后的尺寸小于槽时在槽中居中（`(槽 − 缩放后尺寸) / 2`），大于槽时退化为左上角偏移 `0` 并被裁剪。舞台以左上角为缩放原点（`transform-origin: top-left`），位置等于上述偏移，并吸附到整设备像素（`round_to_nearest_pixel`，与 NSH 的帧边缘取整一致）。NSH 在布局根坐标中按设备像素取整每一帧的边缘，子元素的自然尺寸会受其容器位置的亚像素部分影响：若把居中偏移的亚像素值原样交给舞台，子元素（例如 14 DIP、取整前 16.8 DIP 高的文本）的自然尺寸会在 16 与 17 DIP 之间来回变化，反过来改变居中偏移，在 `watch_measure` → `effect` → 重排之间形成反馈环并耗尽每轮提交的虚拟布局轮次（表现为调整 `Width`/`Height` 时持续闪烁）。吸附后舞台的亚像素位置在槽尺寸变化时保持稳定，自然尺寸、比例与偏移在每轮提交内直接收敛。
 - **裁剪**：根视图设置 `overflow: hidden`，把超出槽的缩放内容裁剪到布局槽边界，对应 WinUI 的布局裁剪（例如 `UniformToFill` 在窄槽中溢出，或 `UpOnly` 在大自然尺寸小槽中不缩小）。裁剪为矩形。
 - **约束轴识别**：NSH 的布局没有公开的 `MeasureOverride` / 可用尺寸回调。本库用 `watch_measure` 观察舞台的自然尺寸与根视图的实际布局槽，再与上一轮布局使用的 sizer 尺寸比较：某轴槽尺寸与 sizer 相差超过 1 DIP 即标记该轴被约束（粘性标记，之后不会因取整或恰好填满而退回自动轴），未标记的轴按无限可用长度参与比例计算。然后通过 `effect` 把新的 sizer 尺寸、缩放比例与偏移写回信号，下一轮布局收敛。
 - **RTL**：缩放原点、居中偏移与裁剪都按物理左上角计算，不随 `LayoutDirection::Rtl` 镜像。
@@ -90,7 +90,7 @@ Viewbox 继承 `FrameworkElement` 而非 `Control`，本身不提供 UIA 角色�
 
 本库不添加淡入、缩放补间或隐式过渡。`Stretch`、`StretchDirection`、子元素自然尺寸、布局槽与显式宽高变化都在下一次提交直接落到新的比例、偏移与布局；减少动效开关不会改变行为，因为本来就没有动画分支。无窗口测试在首次挂载与响应式更新（含按钮按压触发的 `Stretch` / `StretchDirection` 切换与子元素尺寸变化）后检查 `MountBatch`，断言没有 `LayoutAnimation`、`Animation` 或 `AnimationBindings` 项。
 
-按用户不启动窗口、不占用鼠标的要求，本轮没有在原生窗口上逐帧采样 Viewbox 变化；验证方式与未验证项见[验证记录](../validation-windows.md#viewbox)。
+按用户不启动窗口、不占用鼠标的要求，没有在原生窗口上逐帧采样 Viewbox 变化；验证方式与未验证项见[验证记录](../validation-windows.md#viewbox)。修复 `Width`/`Height` 调整闪烁时，无窗口回归测试以布局次数、挂载项数量、自然尺寸 / 文本高度稳定性与比例 / 偏移断言代替真实窗口帧序列，同样未在原生窗口上逐帧复核。
 
 ## 已知偏差
 
@@ -98,7 +98,8 @@ Viewbox 继承 `FrameworkElement` 而非 `Control`，本身不提供 UIA 角色�
 - **约束轴为启发式识别**：官方在 `MeasureOverride` / `ArrangeOverride` 直接拿到 `availableSize` 与 `finalSize`；本库只能比较布局槽与 sizer，超过 1 DIP 容差才判为约束，并保持粘性。父容器恰好把自动轴拉伸到与 sizer 相同尺寸时该轴会被当作自动轴（比例 `1`，与“拉伸到同尺寸”结果相同）；显式宽高与父级拉伸的正常情况由测试覆盖，更复杂的嵌套约束未逐例对照 WinUI。
 - **内部节点**：根视图下多出不可见 sizer 与绝对定位舞台两个无标签节点；子元素在 NSH 树中比官方 `Border` 容器多一层舞台。
 - **裁剪为矩形**：始终把内容裁剪到根视图布局槽，对应 WinUI 的布局裁剪；与 WinUI 一样不随圆角变化。
-- **布局取整**：NSH 将布局结果取整到整点，高 DPI 下位置可能有 1 像素以内的差异；约束轴判定因此使用 1 DIP 容差。
+- **布局取整与对齐偏移吸附**：NSH 将布局结果取整到设备像素，高 DPI 下位置可能有 1 像素以内的差异；约束轴判定因此使用 1 DIP 容差。居中偏移吸附到整设备像素后，与官方 `ComputeAlignmentOffset` 的连续偏移相比最多相差半个设备像素（1× DPI 下 0.5 DIP，高 DPI 下更小），用于换取自然尺寸与比例的稳定收敛。
+- **命中测试不随缩放变换**：NSH 的指针命中与 `press_at` 按布局帧判断，不应用舞台的 `ScaleTransform`；缩放后的子元素点击区域仍对应其未缩放的布局帧，而不是视觉上的缩放后区域。WinUI 的命中测试会跟随 `ScaleTransform`。本库未提供命中代理或缩放后的命中覆盖层，含交互子元素的 Viewbox 需由调用方评估这一偏差；该差异未被自动化探针覆盖。
 - **单子元素与不可变内容**：只提供构造时的单个子元素与 `fluent_viewbox_empty`；没有运行时替换 `Child` 的集合 API，需要换内容时重建 Viewbox。`Stretch`、`StretchDirection` 与子元素自身属性仍可响应式变化。
 - **没有 `Image` / `Rectangle` 专用类型**：子元素可以是任意 `Element + Styled`；图片、形状与文本分别使用 NSH `image` 与本库 `fluent_text_block` 等。
 - **原生层未核验**：按用户要求未启动原生窗口或探针，因此未在原生 UIA 树、DPI / 文本缩放、真实高对比度或减少动效、触摸命中、RTL 系统、窄窗口与 macOS 上复验 Viewbox 及内部 sizer / 舞台；这些项目仍是待验证项。
@@ -111,7 +112,7 @@ Viewbox 继承 `FrameworkElement` 而非 `Control`，本身不提供 UIA 角色�
 cargo test -p fluent-nsh --lib viewbox::tests:: --locked
 ```
 
-八项测试覆盖：
+十项测试覆盖：
 
 1. `settings_and_scale_factor_follow_winui`：`Stretch` / `StretchDirection` 默认值与链式设置；`compute_scale_factor` 在 `None` / `Fill` / `Uniform` / `UniformToFill`、单轴约束复制比例、双轴无限不缩放、`UpOnly` / `DownOnly` 夹取、零内容与 `UpOnly` 提升零比例下的结果；`alignment_offset` 的居中与溢出退化。
 2. `uniform_scales_child_into_an_explicit_box_and_centers_it`：400 × 100 子元素在 200 × 200 显式盒中 `Uniform` 比例 0.5、缩放后 200 × 50 居中于 `y = 75`；舞台缩放原点为左上角；sizer 透明但仍参与布局；根视图裁剪；无动画项。
@@ -121,6 +122,8 @@ cargo test -p fluent-nsh --lib viewbox::tests:: --locked
 6. `child_natural_size_changes_are_reactive_while_the_slot_stays_fixed`：按钮触发子元素 400 × 100 → 100 × 100 后，200 × 200 固定槽中的比例由 0.5 变为 2.0、sizer 变为 200 × 200；无动画项。
 7. `empty_viewbox_is_safe_and_reports_zero_scaled_size`：`fluent_viewbox_empty` 在 100 × 100 槽中根视图 100 × 100、sizer 与比例均为 0，无动画项。
 8. `alignment_offsets_stay_physical_in_rtl_layout`：`LayoutDirection::Rtl` 下 100 × 50 子元素在 200 × 200 槽中比例 2、居中偏移 `y = 50` 不镜像。
+9. `resizing_the_slot_does_not_oscillate`：200 × 200 显式盒中 100 × 50 子元素按按钮缩到 20 × 20，比例 0.2、舞台居中 `y = 5`、sizer 20 × 10；额外多轮提交保持同一终态，不来回弹跳。
+10. `resizing_gallery_content_settles_without_relayout_feedback`：复刻 Gallery 子树（Gray 15 DIP 描边 Border、DarkGray 面板、四色 40 × 10 矩形、90 × 90 图像与居中 “This is text.” 文本），在 `pixel_ratio = 1.0` 与 `1.25` 下连续把 `Width`/`Height` 从 200 每次减 10 调到 20：每步只产生一个提交批次、布局次数不超过 32、挂载项不超过 12、无待提交；舞台自然尺寸与文本高度（1× 下 17 DIP、1.25× 下 16.8 DIP）全程不变；比例等于 `槽宽 / 自然宽度`、居中偏移与设备像素吸附误差在半个设备像素内、sizer 报告缩放后尺寸；全程无动画项。该测试在去掉偏移吸附后会失败（首步即跑满 8 轮虚拟布局、72 次布局与 60 个挂载项），用于回归本次闪烁修复。
 
 样张 [`showcase/src/bin/viewbox.rs`](../../showcase/src/bin/viewbox.rs) 复刻 Gallery Viewbox 样例（`Width/Height` 滑块、`Stretch` 与 `StretchDirection` 单选组、Gray 描边 Border 内的四色矩形行、图像与居中文本）并通过 `cargo build -p fluent-nsh-showcase --bin viewbox --locked` 编译；按用户要求未运行原生窗口。完整命令结果与未验证项见 [Windows 验证记录](../validation-windows.md#viewbox)。
 
