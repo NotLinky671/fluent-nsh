@@ -17,7 +17,8 @@
 //! auto axes, the natural size on constrained axes, and the fit size asked
 //! for by the other axis when a maximum first clamped the slot below the
 //! sizer, so the parent's constraint stays visible in the root's slot and
-//! can be relaxed later.
+//! can be relaxed later. When both axes were clamped at once, both report
+//! the natural size so relaxing both maxima can restore the natural fit.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -439,24 +440,34 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
         // constraint grows the slot). When a maximum first clamped the slot
         // below the sizer, it reports the fit target derived from the other
         // axis instead, so the slot stays at the maximum and follows it when
-        // relaxed. An unconstrained axis reports the scaled size, so an
-        // auto-sized Viewbox takes the size WinUI's MeasureOverride would
-        // return.
+        // relaxed. If both axes were clamped at once, deriving each from the
+        // other would feed the shrunk slot back into both targets and keep
+        // them at the old maximum; report the natural size on both instead
+        // so relaxing both maxima can grow the slot back to the natural size.
+        // An unconstrained axis reports the scaled size, so an auto-sized
+        // Viewbox takes the size WinUI's MeasureOverride would return.
+        let both_use_fit_target = width_use_fit_target && height_use_fit_target;
+        let width_report = if both_use_fit_target {
+            content.width
+        } else if width_use_fit_target {
+            non_negative(content.width * free_width_scale)
+        } else if width_constrained {
+            content.width
+        } else {
+            scaled.width
+        };
+        let height_report = if both_use_fit_target {
+            content.height
+        } else if height_use_fit_target {
+            non_negative(content.height * free_height_scale)
+        } else if height_constrained {
+            content.height
+        } else {
+            scaled.height
+        };
         let reported = Size {
-            width: if width_use_fit_target {
-                non_negative(content.width * free_width_scale)
-            } else if width_constrained {
-                content.width
-            } else {
-                scaled.width
-            },
-            height: if height_use_fit_target {
-                non_negative(content.height * free_height_scale)
-            } else if height_constrained {
-                content.height
-            } else {
-                scaled.height
-            },
+            width: width_report,
+            height: height_report,
         };
         // NSH rounds every frame's edges to device pixels in the layout
         // root's coordinates, so the natural size a child reports depends on
@@ -2360,6 +2371,73 @@ mod tests {
             assert_rect(&tree, stage, (0.0, 0.0, 100.0, 50.0), "relaxed stage");
             assert!(!tree.animated, "constraint changes must not animate");
         }
+    }
+
+    #[component]
+    fn RelaxBothAxesSpecimen() -> impl IntoElement {
+        let max_width = signal(200.0_f32);
+        let max_height = signal(50.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(400.0)).h(px(100.0)),
+                )
+                .max_w(move || px(max_width.get()))
+                .max_h(move || px(max_height.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Relax both")
+                    .on_press(move || {
+                        max_width.set(400.0);
+                        max_height.set(100.0);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Tighten both")
+                    .on_press(move || {
+                        max_width.set(200.0);
+                        max_height.set(50.0);
+                    }),
+            )
+    }
+
+    #[test]
+    fn relaxing_both_maxima_restores_the_natural_size() {
+        // Natural 400 x 100 under MaxWidth 200 and MaxHeight 50: both axes
+        // are clamped at once and must still grow back to 400 x 100 (scale
+        // 1.0) when both maxima relax, instead of locking each fit target to
+        // the other axis's shrunk slot (scale 0.5).
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<RelaxBothAxesSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "clamped root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "clamped stage");
+
+        press(&mut core, &mut tree, "Relax both");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 400.0, 100.0), "relaxed root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "relaxed stage");
+
+        press(&mut core, &mut tree, "Tighten both");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "tightened root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "tightened stage");
+        assert!(!tree.animated, "constraint changes must not animate");
     }
 
     #[test]
