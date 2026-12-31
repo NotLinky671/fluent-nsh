@@ -44,6 +44,7 @@ mod rich_text_block;
 mod selection_pill;
 mod slider;
 mod split_button;
+mod stack_panel;
 mod switch;
 mod teaching_tip;
 mod text_block;
@@ -52,6 +53,8 @@ mod text_field;
 mod time_picker;
 mod toggle_input;
 mod toggle_switch;
+mod variable_sized_wrap_grid;
+mod viewbox;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
@@ -122,6 +125,9 @@ pub use self::slider::{
 pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
 };
+pub use self::stack_panel::{
+    StackPanelBuilder, StackPanelOrientation, StackPanelSettings, fluent_stack_panel,
+};
 pub use self::switch::fluent_switch;
 pub use self::teaching_tip::{
     TeachingTipCloseReason, TeachingTipEvents, TeachingTipHeroContentPlacementMode,
@@ -138,5 +144,12 @@ pub use self::time_picker::{
     fluent_time_picker_with_open,
 };
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
+pub use self::variable_sized_wrap_grid::{
+    HorizontalChildrenAlignment, VariableSizedWrapGridBuilder, VariableSizedWrapGridOrientation,
+    VariableSizedWrapGridSettings, VerticalChildrenAlignment, fluent_variable_sized_wrap_grid,
+};
+pub use self::viewbox::{
+    Stretch, StretchDirection, ViewboxSettings, fluent_viewbox, fluent_viewbox_empty,
+};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
