@@ -1,5 +1,15 @@
 # Windows 组件库与独立样张验证记录
 
+## VariableSizedWrapGrid 放宽 MaxWidth 后重新换行修复（2026-12-31）
+
+基线：分支 `VariableSizedWrapGrid` 的工作树 `.agents/worktrees/VariableSizedWrapGrid`，上一提交 `acf54b2`；用户报告的 P1「放宽 MaxWidth 后无法重新换行」——根 `effect` 把受约束后的期望尺寸写回内部 sizer，外部 `MaxWidth` 放宽后根槽仍保持旧宽度，`watch_measure` 不触发，面板停在旧布局。环境：Windows 11 x64 10.0.26300、150% DPI、NSH 0.12.0、rustc 1.98.0、cargo 1.102.0、Python 3.14.7。
+
+- **修复**。`src/controls/variable_sized_wrap_grid.rs` 的 `effect` 在受约束轴（宽度与高度对称）把 sizer 写为去掉该轴约束后的自然期望尺寸（`compute_layout` 以该轴 `INFINITY`、另一轴保留当前可用空间重算并取对应轴 `desired`），排列仍使用当前根槽作为可用空间；`LayoutRequest` 增加 `Clone, Copy` 以便复用。于是 `Horizontal` 8 个 `100 × 100` 子元素在 `.max_w(200)` 下为 2 列 × 4 行、面板 `200 × 400`，`MaxWidth` 响应式放宽到 `400` 后根槽随内容增长到 `400`、重新计算为 4 列 × 2 行、面板 `400 × 200`，再收紧回 `200` 恢复 2 列 × 4 行；`Vertical` 方向的 `.max_h(200)` ↔ `400` 同样在 `400 × 200` ↔ `200 × 400` 间回流。布局公式、公开 API、样张、探针断言与动画行为未变，无动画项。
+- **回归单测**。`src/controls/variable_sized_wrap_grid.rs` 新增 `relaxing_max_width_reflows_auto_sized_panel`（按钮切换响应式 `max_w` 200 ↔ 400，断言面板与 `w0` / `w1` / `w2` / `w3` / `w4` / `w7` 帧及无动画项）与 `relaxing_max_height_reflows_auto_sized_panel`（按钮切换响应式 `max_h` 200 ↔ 400，断言面板与 `t0` / `t1` / `t2` / `t3` / `t4` / `t7` 帧及无动画项）；修复前该路径会把受约束后的期望尺寸写回 sizer、放宽后根槽不增长，两项新增用例修复后通过。`cargo test --locked -p fluent-nsh --lib` **561 项通过、0 失败**（基线 559 + 新增 2）。
+- **工程验证（只编译当前库与 `variable_sized_wrap_grid` 样张）**。`cargo fmt --all -- --check` 退出 0；`cargo clippy --locked -p fluent-nsh --all-targets -- -D warnings` 退出 0；`cargo clippy --locked -p fluent-nsh-showcase --bin variable_sized_wrap_grid -- -D warnings` 退出 0；`RUSTDOCFLAGS="-D warnings" cargo doc --locked -p fluent-nsh --no-deps` 退出 0；`cargo build --locked -p fluent-nsh-showcase --bin variable_sized_wrap_grid` 退出 0（产物 sha256 `fa5d77d798e1750e9f82d4349a2a77e421b37ca128703a4bf9735dfc90f79d21`）。
+- **原生探针回归**。`python scripts/windows/smoke_variable_sized_wrap_grid.py` 在私有隐藏桌面（不占用鼠标、不聚焦或激活窗口，`PostMessageW` 点击、UIA 读取、`PrintWindow` 截图）`light`、`dark`、`high-contrast-preview` 三用例全部通过，几何与颜色与上一节相同（纵向 Red `(54,172,120,238)`、Blue `(54,244,120,364)`、Green `(126,172,246,238)`、Yellow `(126,244,246,364)`；横向 Red `(54,172,120,238)`、Blue `(120,178,186,298)`、Green `(60,304,180,370)`、Yellow `(60,376,180,496)`），日志 `target/variable-sized-wrap-grid-logs/probe-fix.log`。
+- **文档**。更新 [`docs/controls/variable-sized-wrap-grid.md`](controls/variable-sized-wrap-grid.md) 的尺寸约束检测、动效与已知偏差段落，并补充两项回归测试说明；未改其他控件或公开 API；未运行全 workspace 构建 / 测试、其他 Showcase 二进制与 `cargo deny`。
+
 ## NSH 0.12.0 升级（2026-12-31）
 
 - 主库与 Showcase 统一使用 crates.io 的 NSH 0.12.0。六组浮层测试改用 `nsh_core::keymap::OVERLAY_ESCAPE`，Border 文档示例在响应式运行时内构建。Windows 工作区测试（含 530 项库测试）、格式、Clippy、独立样张构建与 `cargo deny --locked check` 通过。

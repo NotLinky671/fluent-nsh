@@ -534,8 +534,40 @@ pub fn fluent_variable_sized_wrap_grid(
         };
         let layout = compute_layout(&request);
 
-        let desired_width = non_negative(layout.desired.width);
-        let desired_height = non_negative(layout.desired.height);
+        // On a constrained axis the sizer reports the panel's natural
+        // (unbounded) desired size rather than the size clamped to the current
+        // slot. An auto-sized panel whose external limit relaxes (MaxWidth
+        // growing, a wider parent) then grows with its content and re-runs
+        // this effect instead of staying at the old constrained size. The
+        // layout above still arranges against the current slot.
+        let natural_width = if width_constrained {
+            compute_layout(&LayoutRequest {
+                available: Size {
+                    width: f32::INFINITY,
+                    height: available.height,
+                },
+                ..request
+            })
+            .desired
+            .width
+        } else {
+            layout.desired.width
+        };
+        let natural_height = if height_constrained {
+            compute_layout(&LayoutRequest {
+                available: Size {
+                    width: available.width,
+                    height: f32::INFINITY,
+                },
+                ..request
+            })
+            .desired
+            .height
+        } else {
+            layout.desired.height
+        };
+        let desired_width = non_negative(natural_width);
+        let desired_height = non_negative(natural_height);
         if sizer_width.get_untracked() != desired_width {
             sizer_width.set(desired_width);
         }
@@ -937,6 +969,7 @@ struct SlotRect {
     height: f32,
 }
 
+#[derive(Clone, Copy)]
 struct LayoutRequest<'a> {
     orientation: VariableSizedWrapGridOrientation,
     item_width: f32,
@@ -2354,6 +2387,132 @@ mod tests {
         assert_frame(&tree, "span-panel", (0.0, 0.0, 200.0, 100.0));
         assert_frame(&tree, "span0", (0.0, 0.0, 100.0, 100.0));
         assert_frame(&tree, "span1", (100.0, 0.0, 100.0, 100.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn MaxWidthReflowSpecimen() -> impl IntoElement {
+        let max_width = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .child(
+                fluent_variable_sized_wrap_grid(
+                    VariableSizedWrapGridSettings::new()
+                        .horizontal()
+                        .item_width(100.0_f32)
+                        .item_height(100.0_f32),
+                    eight_squares(["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]),
+                )
+                .label("max-width-panel")
+                .max_w(move || px(max_width.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Widen max width")
+                    .on_press(move || {
+                        max_width.set(if max_width.get_untracked() == 200.0 {
+                            400.0
+                        } else {
+                            200.0
+                        });
+                    }),
+            )
+    }
+
+    #[test]
+    fn relaxing_max_width_reflows_auto_sized_panel() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MaxWidthReflowSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        // Constrained to 200 DIP: two tiles per row, four rows, panel height
+        // from the grid's own desired size.
+        assert_frame(&tree, "max-width-panel", (0.0, 0.0, 200.0, 400.0));
+        assert_frame(&tree, "w0", (0.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "w1", (100.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "w2", (0.0, 100.0, 100.0, 100.0));
+        assert_frame(&tree, "w7", (100.0, 300.0, 100.0, 100.0));
+        assert!(!tree.animated);
+
+        let widen = tree.id("Widen max width");
+        assert!(core.component_event(widen, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        // Relaxed to 400 DIP: four tiles per row, two rows; the panel grows
+        // to 400 × 200 instead of keeping the old constrained size.
+        assert_frame(&tree, "max-width-panel", (0.0, 0.0, 400.0, 200.0));
+        assert_frame(&tree, "w3", (300.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "w4", (0.0, 100.0, 100.0, 100.0));
+        assert_frame(&tree, "w7", (300.0, 100.0, 100.0, 100.0));
+        assert!(!tree.animated);
+
+        assert!(core.component_event(widen, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        assert_frame(&tree, "max-width-panel", (0.0, 0.0, 200.0, 400.0));
+        assert_frame(&tree, "w7", (100.0, 300.0, 100.0, 100.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn MaxHeightReflowSpecimen() -> impl IntoElement {
+        let max_height = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .child(
+                fluent_variable_sized_wrap_grid(
+                    VariableSizedWrapGridSettings::new()
+                        .item_width(100.0_f32)
+                        .item_height(100.0_f32),
+                    eight_squares(["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"]),
+                )
+                .label("max-height-panel")
+                .max_h(move || px(max_height.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Heighten max height")
+                    .on_press(move || {
+                        max_height.set(if max_height.get_untracked() == 200.0 {
+                            400.0
+                        } else {
+                            200.0
+                        });
+                    }),
+            )
+    }
+
+    #[test]
+    fn relaxing_max_height_reflows_auto_sized_panel() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MaxHeightReflowSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        // Vertical orientation constrained to a 200 DIP height: two rows per
+        // column, four columns.
+        assert_frame(&tree, "max-height-panel", (0.0, 0.0, 400.0, 200.0));
+        assert_frame(&tree, "t0", (0.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "t1", (0.0, 100.0, 100.0, 100.0));
+        assert_frame(&tree, "t2", (100.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "t7", (300.0, 100.0, 100.0, 100.0));
+        assert!(!tree.animated);
+
+        let heighten = tree.id("Heighten max height");
+        assert!(core.component_event(heighten, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        // Relaxed to 400 DIP: four rows per column, two columns.
+        assert_frame(&tree, "max-height-panel", (0.0, 0.0, 200.0, 400.0));
+        assert_frame(&tree, "t3", (0.0, 300.0, 100.0, 100.0));
+        assert_frame(&tree, "t4", (100.0, 0.0, 100.0, 100.0));
+        assert_frame(&tree, "t7", (100.0, 300.0, 100.0, 100.0));
+        assert!(!tree.animated);
+
+        assert!(core.component_event(heighten, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        assert_frame(&tree, "max-height-panel", (0.0, 0.0, 400.0, 200.0));
+        assert_frame(&tree, "t7", (300.0, 100.0, 100.0, 100.0));
         assert!(!tree.animated);
     }
 
