@@ -20,6 +20,8 @@ use fluent_nsh_showcase::{specimen, specimen_theme};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+const MAX_SIZE: f32 = 300.0;
+
 /// Stand-in for the Gallery's `Slices.png` (90 × 90): a simple slice-of-citrus
 /// mark so the specimen does not depend on gallery assets.
 const SLICES_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90">
@@ -128,7 +130,9 @@ fn ViewboxSpecimen() -> impl IntoElement {
                 .child(fluent_slider(
                     "Width/Height",
                     size,
-                    SliderSettings::new().range(20.0, 300.0).step(1.0),
+                    SliderSettings::new()
+                        .range(20.0, f64::from(MAX_SIZE))
+                        .step(1.0),
                     move |next| size.set(next),
                 ))
                 .child(fluent_radio_buttons(
@@ -175,7 +179,8 @@ fn ViewboxSpecimen() -> impl IntoElement {
                             .flex_row()
                             .items_start()
                             .gap(px(32.0))
-                            .child(sample)
+                            // Keep the slider's pointer coordinates stable while the preview resizes.
+                            .child(view().w(px(MAX_SIZE)).flex_none().child(sample))
                             .child(options),
                     ),
             )

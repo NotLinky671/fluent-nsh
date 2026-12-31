@@ -1,5 +1,11 @@
 # Windows 组件库与独立样张验证记录
 
+## Viewbox Slider
+
+基于 ViewBox 分支 1aaaced，在 Windows 隐藏桌面以 150% DPI、浅色、Uniform / Both 验证。滑块从 200 起向左移动 45 步，每步 3 物理像素。旧样张的预览宽度改变滑块位置，左侧蓝条在 45 帧中反向增宽 22 次，松手值 300。固定预览列宽后反向增宽 0 次，松手值 62。对照帧在本地 target/drag-before 和 target/drag-after。
+
+新样张通过 `python scripts/windows/smoke_viewbox.py --exe target/debug/viewbox.exe` 的 48 步往返拖动检查。Viewbox 20 项无窗口测试、样张 Clippy 和格式检查通过。未改变共享控件或动效。
+
 ## NSH 0.12.0 升级（2026-12-31）
 
 - 主库与 Showcase 统一使用 crates.io 的 NSH 0.12.0。六组浮层测试改用 `nsh_core::keymap::OVERLAY_ESCAPE`，Border 文档示例在响应式运行时内构建。Windows 工作区测试（含 530 项库测试）、格式、Clippy、独立样张构建与 `cargo deny --locked check` 通过。

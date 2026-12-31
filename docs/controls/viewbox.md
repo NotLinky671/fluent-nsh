@@ -90,7 +90,7 @@ Viewbox 继承 `FrameworkElement` 而非 `Control`，本身不提供 UIA 角色�
 
 本库不添加淡入、缩放补间或隐式过渡。`Stretch`、`StretchDirection`、子元素自然尺寸、布局槽与显式宽高变化都在下一次提交直接落到新的比例、偏移与布局；减少动效开关不会改变行为，因为本来就没有动画分支。无窗口测试在首次挂载与响应式更新（含按钮按压触发的 `Stretch` / `StretchDirection` 切换与子元素尺寸变化）后检查 `MountBatch`，断言没有 `LayoutAnimation`、`Animation` 或 `AnimationBindings` 项。
 
-按用户不启动窗口、不占用鼠标的要求，没有在原生窗口上逐帧采样 Viewbox 变化；验证方式与未验证项见[验证记录](../validation-windows.md#viewbox)。修复 `Width`/`Height` 调整闪烁时，无窗口回归测试以布局次数、挂载项数量、自然尺寸 / 文本高度稳定性与比例 / 偏移断言代替真实窗口帧序列，同样未在原生窗口上逐帧复核。
+样张为左侧预览预留滑块最大值对应的 300 DIP 宽度。拖动只改变预览内部的 Viewbox，右侧滑块的屏幕坐标保持不变。控件没有新增动画。
 
 ## 已知偏差
 
@@ -102,7 +102,7 @@ Viewbox 继承 `FrameworkElement` 而非 `Control`，本身不提供 UIA 角色�
 - **命中测试不随缩放变换**：NSH 的指针命中与 `press_at` 按布局帧判断，不应用舞台的 `ScaleTransform`；缩放后的子元素点击区域仍对应其未缩放的布局帧，而不是视觉上的缩放后区域。WinUI 的命中测试会跟随 `ScaleTransform`。本库未提供命中代理或缩放后的命中覆盖层，含交互子元素的 Viewbox 需由调用方评估这一偏差；该差异未被自动化探针覆盖。
 - **单子元素与不可变内容**：只提供构造时的单个子元素与 `fluent_viewbox_empty`；没有运行时替换 `Child` 的集合 API，需要换内容时重建 Viewbox。`Stretch`、`StretchDirection` 与子元素自身属性仍可响应式变化。
 - **没有 `Image` / `Rectangle` 专用类型**：子元素可以是任意 `Element + Styled`；图片、形状与文本分别使用 NSH `image` 与本库 `fluent_text_block` 等。
-- **原生层未核验**：按用户要求未启动原生窗口或探针，因此未在原生 UIA 树、DPI / 文本缩放、真实高对比度或减少动效、触摸命中、RTL 系统、窄窗口与 macOS 上复验 Viewbox 及内部 sizer / 舞台；这些项目仍是待验证项。
+- **原生验证范围**：已在 Windows 隐藏桌面验证 150% DPI 下样张的滑块拖动。未覆盖其他 DPI、系统高对比度、触摸、RTL 系统、窄窗口和 macOS。
 
 ## 验证
 
@@ -137,7 +137,7 @@ cargo test -p fluent-nsh --lib viewbox::tests:: --locked
 
 约束轴与尺寸反馈相关的回归（第 11–20 项）覆盖 `MaxWidth` / `MaxHeight` / `MinWidth` 放宽与收紧、固定高度 + `MaxWidth` / 固定宽度 + `MaxHeight` 的混合约束放大与动态放宽（含 `MaxWidth` 从等于 / 小于自然宽度放宽）、双轴最大值同时放宽与收紧、恰好等于自然尺寸的显式轴，以及含文本的 Gallery 子树动态 `MaxWidth` 切换；它们与第 9、10 项共同确保修复约束恢复时不会重新引入调整尺寸的闪烁反馈环。
 
-样张 [`showcase/src/bin/viewbox.rs`](../../showcase/src/bin/viewbox.rs) 复刻 Gallery Viewbox 样例（`Width/Height` 滑块、`Stretch` 与 `StretchDirection` 单选组、Gray 描边 Border 内的四色矩形行、图像与居中文本）并通过 `cargo build -p fluent-nsh-showcase --bin viewbox --locked` 编译；按用户要求未运行原生窗口。完整命令结果与未验证项见 [Windows 验证记录](../validation-windows.md#viewbox)。
+运行 `python scripts/windows/smoke_viewbox.py` 在隐藏桌面验证往返拖动时的滑块位置、数值方向和终值，见 [Windows 验证记录](../validation-windows.md#viewbox-slider)。
 
 ## 相关
 
