@@ -1,0 +1,1312 @@
+//! WinUI's `Viewbox`: scales its single child to fit the space available to
+//! it, according to `Stretch` and `StretchDirection`.
+//!
+//! `Viewbox` derives from `FrameworkElement`, not `Control`: it has no
+//! template, visual states, focus handling or animation of its own. It
+//! measures its child with unbounded space, computes a scale factor from the
+//! fit between that natural size and its own available space, and draws the
+//! child through a `ScaleTransform` anchored at the top-left corner. The
+//! scaled result is centered in a larger slot and clipped at the top-left of
+//! a smaller one.
+//!
+//! NSH's layout is CSS/Taffy based and does not expose a measure/arrange
+//! override. This module measures the child in an out-of-flow `max-content`
+//! grid layer, observes the layer's natural size and the root's laid-out slot
+//! through `watch_measure`, and applies the resulting scale as a top-left
+//! transform over an in-flow sizer that reports the scaled size to the
+//! parent.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use nsh_core::element::{AnyElement, Element, Styled, element_ref, watch_measure};
+use nsh_core::prelude::*;
+
+/// Layout rounding tolerance, in DIPs, when deciding whether an axis of the
+/// laid-out slot took the size reported by the sizer or was constrained by
+/// its parent or an explicit size. NSH rounds layout to device pixels, which
+/// is at most half a DIP at common scale factors; one DIP also absorbs the
+/// star-track rounding seen in other controls.
+const LAYOUT_TOLERANCE: f32 = 1.0;
+
+/// Content length close enough to zero for WinUI's `IsCloseReal(content, 0)`.
+const ZERO_CONTENT_EPSILON: f32 = 1e-5;
+
+/// How the child is scaled to fill the Viewbox's available space.
+///
+/// Matches WinUI's `Stretch`; the default is `Uniform`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Stretch {
+    /// Draw the child at its natural size, without scaling.
+    None,
+    /// Scale width and height independently to fill the available space.
+    Fill,
+    /// Scale uniformly so the whole child fits (the default).
+    #[default]
+    Uniform,
+    /// Scale uniformly so the child fills the available space, cropping the
+    /// overflow along the axis that does not fit.
+    UniformToFill,
+}
+
+/// Whether the Viewbox may scale its child up, down, or both.
+///
+/// Matches WinUI's `StretchDirection`; the default is `Both`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StretchDirection {
+    /// Scale in both directions (the default).
+    #[default]
+    Both,
+    /// Only scale the child up (`scale >= 1`).
+    UpOnly,
+    /// Only scale the child down (`scale <= 1`).
+    DownOnly,
+}
+
+/// Settings of a [`fluent_viewbox`].
+///
+/// `Stretch` and `StretchDirection` are reactive and can be driven by
+/// signals. `Child` is the element passed to [`fluent_viewbox`]; pass `None`
+/// through [`fluent_viewbox_empty`] for the null child of WinUI's default.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewboxSettings {
+    /// `Stretch`: how the child is fitted. Default `Uniform`.
+    pub stretch: Prop<Stretch>,
+    /// `StretchDirection`: which scaling directions are allowed. Default
+    /// `Both`.
+    pub stretch_direction: Prop<StretchDirection>,
+}
+
+impl Default for ViewboxSettings {
+    fn default() -> Self {
+        Self {
+            stretch: Prop::from(Stretch::Uniform),
+            stretch_direction: Prop::from(StretchDirection::Both),
+        }
+    }
+}
+
+impl ViewboxSettings {
+    /// The default settings: `Stretch = Uniform`, `StretchDirection = Both`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets `Stretch`. Reactive.
+    pub fn stretch(mut self, stretch: impl Into<Prop<Stretch>>) -> Self {
+        self.stretch = stretch.into();
+        self
+    }
+
+    /// Sets `StretchDirection`. Reactive.
+    pub fn stretch_direction(mut self, direction: impl Into<Prop<StretchDirection>>) -> Self {
+        self.stretch_direction = direction.into();
+        self
+    }
+}
+
+/// WinUI's `Viewbox` around one child.
+///
+/// The child is measured with unbounded space (its natural size), then scaled
+/// by `Stretch` / `StretchDirection` to fit the size of the returned element.
+/// The returned element is a normal `impl Element + Styled`: give it an
+/// explicit `.w()` / `.h()` (like the Gallery sample's size sliders), let a
+/// parent stretch it, or leave it auto to take the scaled natural size.
+///
+/// ```ignore
+/// use fluent_nsh::controls::{Stretch, ViewboxSettings, fluent_viewbox};
+///
+/// let scaled = fluent_viewbox(
+///     ViewboxSettings::new().stretch(Stretch::Uniform),
+///     view().w(px(400.0)).h(px(100.0)),
+/// )
+/// .w(px(200.0))
+/// .h(px(200.0));
+/// ```
+pub fn fluent_viewbox(
+    settings: ViewboxSettings,
+    child: impl Element + Styled,
+) -> impl Element + Styled {
+    build_viewbox(settings, Some(child.into_element()))
+}
+
+/// WinUI `Viewbox` with a null child.
+///
+/// It reports `0 × 0` natural content with no child to paint, while still
+/// laying out as an empty scaler with the requested `Stretch` and
+/// `StretchDirection`.
+pub fn fluent_viewbox_empty(settings: ViewboxSettings) -> impl Element + Styled {
+    build_viewbox(settings, None)
+}
+
+/// The official `CViewbox::ComputeScaleFactor`.
+///
+/// `available` uses infinite lengths for unconstrained axes (WinUI's
+/// `availableSize`), and `content` is the child's natural desired size.
+fn compute_scale_factor(
+    available: Size<f32>,
+    content: Size<f32>,
+    stretch: Stretch,
+    direction: StretchDirection,
+) -> Size<f32> {
+    let mut scale_x = 1.0_f32;
+    let mut scale_y = 1.0_f32;
+    let width_constrained = available.width.is_finite();
+    let height_constrained = available.height.is_finite();
+    if stretch != Stretch::None && (width_constrained || height_constrained) {
+        scale_x = if content.width.abs() <= ZERO_CONTENT_EPSILON {
+            0.0
+        } else {
+            available.width / content.width
+        };
+        scale_y = if content.height.abs() <= ZERO_CONTENT_EPSILON {
+            0.0
+        } else {
+            available.height / content.height
+        };
+        if !width_constrained {
+            scale_x = scale_y;
+        } else if !height_constrained {
+            scale_y = scale_x;
+        } else {
+            match stretch {
+                Stretch::Uniform => {
+                    let scale = scale_x.min(scale_y);
+                    scale_x = scale;
+                    scale_y = scale;
+                }
+                Stretch::UniformToFill => {
+                    let scale = scale_x.max(scale_y);
+                    scale_x = scale;
+                    scale_y = scale;
+                }
+                Stretch::Fill | Stretch::None => {}
+            }
+        }
+        match direction {
+            StretchDirection::UpOnly => {
+                scale_x = scale_x.max(1.0);
+                scale_y = scale_y.max(1.0);
+            }
+            StretchDirection::DownOnly => {
+                scale_x = scale_x.min(1.0);
+                scale_y = scale_y.min(1.0);
+            }
+            StretchDirection::Both => {}
+        }
+    }
+    // WinUI asserts that the computed scale is finite. Guard against a
+    // non-finite or zero-ish content measurement from an unusual layout.
+    let finite = |value: f32, fallback: f32| {
+        if value.is_finite() { value } else { fallback }
+    };
+    Size {
+        width: finite(scale_x, 1.0),
+        height: finite(scale_y, 1.0),
+    }
+}
+
+/// Non-finite or negative lengths rest at `0` before scaling.
+fn content_length(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// Finite non-negative length for a style value.
+fn non_negative(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// Alignment offset of the scaled child inside the Viewbox's slot.
+///
+/// WinUI's default `HorizontalAlignment` / `VerticalAlignment` is `Stretch`.
+/// `ComputeAlignmentOffset` centers the returned ink size in the client slot,
+/// and degenerates `Stretch` to left/top when the ink overflows the slot.
+fn alignment_offset(client: f32, ink: f32) -> f32 {
+    if ink > client {
+        0.0
+    } else {
+        (client - ink) / 2.0
+    }
+}
+
+/// Tracks how the measured slot relates to the sizer reported to the parent.
+#[derive(Default)]
+struct LayoutState {
+    last_natural: Size<f32>,
+    last_frame: Size<f32>,
+    width_constrained: bool,
+    height_constrained: bool,
+}
+
+fn size_of_points(size: Size<Points>) -> Size<f32> {
+    Size {
+        width: size.width.0,
+        height: size.height.0,
+    }
+}
+
+fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl Element + Styled {
+    let root_ref = element_ref();
+    let stage_ref = element_ref();
+
+    let natural = signal(Size {
+        width: px(0.0),
+        height: px(0.0),
+    });
+    let frame = signal(Size {
+        width: px(0.0),
+        height: px(0.0),
+    });
+    let sizer_width = signal(0.0_f32);
+    let sizer_height = signal(0.0_f32);
+    let scale_x = signal(1.0_f32);
+    let scale_y = signal(1.0_f32);
+    let offset_x = signal(0.0_f32);
+    let offset_y = signal(0.0_f32);
+    let state = Rc::new(RefCell::new(LayoutState::default()));
+    // The sizer dimensions the style bindings last applied, for the next
+    // layout pass. A watch handler's effect can update the target sizer
+    // before the next layout, so the target signals alone cannot tell us what
+    // produced an observed frame.
+    let applied_sizer_width = Rc::new(Cell::new(0.0_f32));
+    let applied_sizer_height = Rc::new(Cell::new(0.0_f32));
+
+    // The sizer values the layout pass that produced the root frame used.
+    // Measure watches run after layout, and a watch handler's effect may
+    // update the sizer for the next pass, so the root watch snapshots the
+    // applied values before any watch in the round triggers a style update.
+    let observed_sizer_width = Rc::new(Cell::new(0.0_f32));
+    let observed_sizer_height = Rc::new(Cell::new(0.0_f32));
+
+    // The root's own frame is the layout slot the parent (or an explicit
+    // width / height) gave the Viewbox. Registered before the stage watch so
+    // it sees the sizer values that pass used.
+    let snapshot_width = observed_sizer_width.clone();
+    let snapshot_height = observed_sizer_height.clone();
+    let applied_width_watch = applied_sizer_width.clone();
+    let applied_height_watch = applied_sizer_height.clone();
+    watch_measure(
+        move || root_ref.node(),
+        move |measurement: &Measurement, _root: Size<Points>| {
+            let size = measurement.frame.size;
+            snapshot_width.set(applied_width_watch.get());
+            snapshot_height.set(applied_height_watch.get());
+            if frame.get_untracked() != size {
+                frame.set(size);
+            }
+        },
+    );
+    // The stage holds the child in a max-content grid cell, so the child is
+    // measured with unbounded space and keeps its natural desired size. Its
+    // scale transform does not affect its layout frame.
+    watch_measure(
+        move || stage_ref.node(),
+        move |measurement: &Measurement, _root: Size<Points>| {
+            let size = measurement.frame.size;
+            if natural.get_untracked() != size {
+                natural.set(size);
+            }
+        },
+    );
+
+    let applied_width_effect = observed_sizer_width.clone();
+    let applied_height_effect = observed_sizer_height.clone();
+    effect(move || {
+        let content = size_of_points(natural.get());
+        let observed = size_of_points(frame.get());
+        let stretch = settings.stretch.get();
+        let direction = settings.stretch_direction.get();
+        let applied_width = applied_width_effect.get();
+        let applied_height = applied_height_effect.get();
+        let content = Size {
+            width: content_length(content.width),
+            height: content_length(content.height),
+        };
+
+        let (width_constrained, height_constrained) = {
+            let mut state = state.borrow_mut();
+            // A CSS/Taffy layout has no separate available-size pass here:
+            // an axis that the parent stretches (or an explicit width /
+            // height on the root) gives the root a size different from the
+            // sizer used by the pass that produced the frame; an auto axis
+            // makes the root exactly the sizer's size (up to layout
+            // rounding). Sticky flags remember an axis once observed
+            // constrained, so it is not misread when a rounded size or a
+            // fully filled slot happens to equal the sizer.
+            if observed != state.last_frame || content != state.last_natural {
+                if (observed.width - applied_width).abs() > LAYOUT_TOLERANCE {
+                    state.width_constrained = true;
+                }
+                if (observed.height - applied_height).abs() > LAYOUT_TOLERANCE {
+                    state.height_constrained = true;
+                }
+                state.last_frame = observed;
+                state.last_natural = content;
+            }
+            (state.width_constrained, state.height_constrained)
+        };
+
+        let available = Size {
+            width: if width_constrained {
+                observed.width
+            } else {
+                f32::INFINITY
+            },
+            height: if height_constrained {
+                observed.height
+            } else {
+                f32::INFINITY
+            },
+        };
+        let scale = compute_scale_factor(available, content, stretch, direction);
+        let scaled = Size {
+            width: non_negative(content.width * scale.width),
+            height: non_negative(content.height * scale.height),
+        };
+        let offset = Size {
+            width: alignment_offset(observed.width, scaled.width),
+            height: alignment_offset(observed.height, scaled.height),
+        };
+
+        if sizer_width.get_untracked() != scaled.width {
+            sizer_width.set(scaled.width);
+        }
+        if sizer_height.get_untracked() != scaled.height {
+            sizer_height.set(scaled.height);
+        }
+        if scale_x.get_untracked() != scale.width {
+            scale_x.set(scale.width);
+        }
+        if scale_y.get_untracked() != scale.height {
+            scale_y.set(scale.height);
+        }
+        if offset_x.get_untracked() != offset.width {
+            offset_x.set(offset.width);
+        }
+        if offset_y.get_untracked() != offset.height {
+            offset_y.set(offset.height);
+        }
+    });
+
+    // In-flow sizer: reports the scaled child size to the parent so an
+    // auto-sized Viewbox takes the scaled size. It is hidden: laid out, not
+    // painted, hit or announced.
+    let applied_width_style = applied_sizer_width.clone();
+    let applied_height_style = applied_sizer_height.clone();
+    let sizer = view()
+        .flex_none()
+        .w(move || {
+            let value = non_negative(sizer_width.get());
+            applied_width_style.set(value);
+            px(value)
+        })
+        .h(move || {
+            let value = non_negative(sizer_height.get());
+            applied_height_style.set(value);
+            px(value)
+        })
+        .opacity(0.0)
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true);
+
+    // Out-of-flow stage: natural child size, scaled around the top-left
+    // corner, placed at the alignment offset inside the root slot.
+    let stage = view()
+        .absolute()
+        .left(move || px(non_negative(offset_x.get())))
+        .top(move || px(non_negative(offset_y.get())))
+        .grid()
+        .grid_template_columns("max-content")
+        .grid_template_rows("max-content")
+        .items_start()
+        .app_class(Some("justify-items-start".into()))
+        .origin_top_left()
+        .scale_x(move || scale_x.get())
+        .scale_y(move || scale_y.get())
+        .element_ref(&stage_ref);
+    let stage = if let Some(child) = child {
+        stage.child(child)
+    } else {
+        stage
+    };
+
+    // The root clips to its layout slot, matching WinUI's layout clip when
+    // the scaled child overflows (for example `UniformToFill`).
+    view()
+        .relative()
+        .flex_none()
+        .overflow_hidden()
+        .element_ref(&root_ref)
+        .child(sizer)
+        .child(stage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controls::{TextBlockSettings, TextWrapping, fluent_text_block};
+    use nsh_core::{
+        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size, Transform,
+        TransformKind, TransformOrigin, element::Root,
+    };
+    use std::collections::HashMap;
+
+    #[derive(Clone, Copy)]
+    struct StyleSample {
+        opacity: f32,
+        overflow_hidden: bool,
+        hidden: bool,
+        transform: Transform,
+        transform_origin: TransformOrigin,
+    }
+
+    impl Default for StyleSample {
+        fn default() -> Self {
+            Self {
+                opacity: 1.0,
+                overflow_hidden: false,
+                hidden: false,
+                transform: Transform::IDENTITY,
+                transform_origin: TransformOrigin::CENTER,
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Tree {
+        labels: HashMap<u32, String>,
+        frames: HashMap<u32, Bounds<Points>>,
+        styles: HashMap<u32, StyleSample>,
+        parents: HashMap<u32, u32>,
+        children: HashMap<u32, Vec<u32>>,
+        text_nodes: Vec<u32>,
+        animated: bool,
+    }
+
+    impl Tree {
+        fn apply(&mut self, items: &[MountItem]) {
+            for item in items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = &props.accessibility.label {
+                            self.labels.insert(*id, label.to_string());
+                        }
+                    }
+                    MountItem::AccessibilityLabel {
+                        id,
+                        label: Some(label),
+                    } => {
+                        self.labels.insert(*id, label.to_string());
+                    }
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(*id, *frame);
+                    }
+                    MountItem::Text { id, .. } => self.text_nodes.push(*id),
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(
+                            *id,
+                            StyleSample {
+                                opacity: style.opacity,
+                                overflow_hidden: style.overflow_hidden,
+                                hidden: style.hidden,
+                                transform: style.transform,
+                                transform_origin: style.transform_origin,
+                            },
+                        );
+                    }
+                    MountItem::Insert {
+                        parent,
+                        child,
+                        before,
+                    } => {
+                        if let Some(old) = self.parents.insert(*child, *parent)
+                            && old != *parent
+                            && let Some(list) = self.children.get_mut(&old)
+                        {
+                            list.retain(|c| c != child);
+                        }
+                        let siblings = self.children.entry(*parent).or_default();
+                        siblings.retain(|c| c != child);
+                        if let Some(before) = *before
+                            && let Some(pos) = siblings.iter().position(|c| c == &before)
+                        {
+                            siblings.insert(pos, *child);
+                        } else {
+                            siblings.push(*child);
+                        }
+                    }
+                    MountItem::Remove { id } | MountItem::Delete { id } => {
+                        if let Some(parent) = self.parents.remove(id)
+                            && let Some(list) = self.children.get_mut(&parent)
+                        {
+                            list.retain(|c| c != id);
+                        }
+                    }
+                    MountItem::LayoutAnimation(_)
+                    | MountItem::Animation(_)
+                    | MountItem::AnimationBindings { .. } => self.animated = true,
+                    _ => {}
+                }
+            }
+        }
+
+        fn id(&self, label: &str) -> u32 {
+            self.labels
+                .iter()
+                .find_map(|(id, current)| (current == label).then_some(*id))
+                .unwrap_or_else(|| panic!("missing labelled node `{label}`"))
+        }
+
+        fn frame_of(&self, id: u32) -> Bounds<Points> {
+            *self
+                .frames
+                .get(&id)
+                .unwrap_or_else(|| panic!("missing frame for node {id:?}"))
+        }
+
+        fn style_of(&self, id: u32) -> StyleSample {
+            self.styles.get(&id).copied().unwrap_or_default()
+        }
+
+        fn parent_of(&self, id: u32) -> u32 {
+            *self
+                .parents
+                .get(&id)
+                .unwrap_or_else(|| panic!("node {id:?} has no parent"))
+        }
+
+        /// child -> stage (max-content grid layer) -> Viewbox root.
+        fn stage_of(&self, label: &str) -> u32 {
+            self.parent_of(self.id(label))
+        }
+
+        fn root_of(&self, label: &str) -> u32 {
+            self.parent_of(self.stage_of(label))
+        }
+
+        /// The hidden in-flow sizer is the root's other child.
+        fn sizer_of(&self, root: u32) -> u32 {
+            let children = self
+                .children
+                .get(&root)
+                .unwrap_or_else(|| panic!("root {root:?} has no children"));
+            assert_eq!(children.len(), 2, "root must have sizer and stage");
+            children
+                .iter()
+                .copied()
+                .find(|id| self.style_of(*id).opacity == 0.0)
+                .expect("sizer is the transparent root child")
+        }
+    }
+
+    fn xywh(frame: &Bounds<Points>) -> (f32, f32, f32, f32) {
+        (
+            frame.origin.x.0,
+            frame.origin.y.0,
+            frame.size.width.0,
+            frame.size.height.0,
+        )
+    }
+
+    fn assert_rect(tree: &Tree, id: u32, expected: (f32, f32, f32, f32), what: &str) {
+        let actual = xywh(&tree.frame_of(id));
+        let close = |a: f32, b: f32| (a - b).abs() <= 1.0;
+        assert!(
+            close(actual.0, expected.0)
+                && close(actual.1, expected.1)
+                && close(actual.2, expected.2)
+                && close(actual.3, expected.3),
+            "{what}: {actual:?} vs {expected:?}"
+        );
+    }
+
+    fn stage_scale(tree: &Tree, stage: u32) -> (f32, f32) {
+        let mut sx = 1.0;
+        let mut sy = 1.0;
+        for op in tree.style_of(stage).transform.ops() {
+            match op.kind {
+                TransformKind::Scale => {
+                    sx = op.value;
+                    sy = op.value;
+                }
+                TransformKind::ScaleX => sx = op.value,
+                TransformKind::ScaleY => sy = op.value,
+                _ => {}
+            }
+        }
+        (sx, sy)
+    }
+
+    fn settle(core: &mut Core<ApproxTextEngine>, tree: &mut Tree) {
+        for _ in 0..8 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            let mut batches = 0;
+            while let Some(batch) = core.commit() {
+                batches += 1;
+                tree.apply(&batch.items);
+            }
+            if batches == 0 {
+                break;
+            }
+        }
+    }
+
+    fn test_core() -> Core<ApproxTextEngine> {
+        Core::new(
+            ApproxTextEngine,
+            Size {
+                width: Points(420.0),
+                height: Points(420.0),
+            },
+        )
+    }
+
+    fn origin_is_top_left(origin: TransformOrigin) -> bool {
+        let rem = px(16.0);
+        let base = AbsoluteLength::Points(Points(100.0));
+        origin.x.to_points(base, rem) == Points(0.0) && origin.y.to_points(base, rem) == Points(0.0)
+    }
+
+    #[test]
+    fn settings_and_scale_factor_follow_winui() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let defaults = ViewboxSettings::new();
+        assert_eq!(defaults.stretch.get_untracked(), Stretch::Uniform);
+        assert_eq!(
+            defaults.stretch_direction.get_untracked(),
+            StretchDirection::Both
+        );
+        assert_eq!(Stretch::default(), Stretch::Uniform);
+        assert_eq!(StretchDirection::default(), StretchDirection::Both);
+
+        let settings = ViewboxSettings::new()
+            .stretch(Stretch::UniformToFill)
+            .stretch_direction(StretchDirection::UpOnly);
+        assert_eq!(settings.stretch.get_untracked(), Stretch::UniformToFill);
+        assert_eq!(
+            settings.stretch_direction.get_untracked(),
+            StretchDirection::UpOnly
+        );
+
+        let content = Size {
+            width: 400.0,
+            height: 100.0,
+        };
+        let frame_box = Size {
+            width: 200.0,
+            height: 100.0,
+        };
+        let both =
+            |stretch| compute_scale_factor(frame_box, content, stretch, StretchDirection::Both);
+        assert_eq!(
+            both(Stretch::None),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+        assert_eq!(
+            both(Stretch::Fill),
+            Size {
+                width: 0.5,
+                height: 1.0
+            }
+        );
+        assert_eq!(
+            both(Stretch::Uniform),
+            Size {
+                width: 0.5,
+                height: 0.5
+            }
+        );
+        assert_eq!(
+            both(Stretch::UniformToFill),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+
+        // One constrained axis copies its scale to the unconstrained one.
+        let width_only = Size {
+            width: 200.0,
+            height: f32::INFINITY,
+        };
+        assert_eq!(
+            compute_scale_factor(width_only, content, Stretch::Fill, StretchDirection::Both),
+            Size {
+                width: 0.5,
+                height: 0.5
+            }
+        );
+        let height_only = Size {
+            width: f32::INFINITY,
+            height: 100.0,
+        };
+        assert_eq!(
+            compute_scale_factor(height_only, content, Stretch::Fill, StretchDirection::Both),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+        // Neither axis constrained: no scaling at all.
+        let unconstrained = Size {
+            width: f32::INFINITY,
+            height: f32::INFINITY,
+        };
+        assert_eq!(
+            compute_scale_factor(
+                unconstrained,
+                content,
+                Stretch::Uniform,
+                StretchDirection::UpOnly
+            ),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+
+        // StretchDirection clamps after the stretch factor is chosen.
+        let small = Size {
+            width: 200.0,
+            height: 50.0,
+        };
+        assert_eq!(
+            compute_scale_factor(small, content, Stretch::Uniform, StretchDirection::UpOnly),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+        let large = Size {
+            width: 800.0,
+            height: 200.0,
+        };
+        assert_eq!(
+            compute_scale_factor(large, content, Stretch::Uniform, StretchDirection::DownOnly),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+
+        // Zero-size content uses WinUI's close-to-zero branch; UpOnly can
+        // still lift a zero factor to 1.
+        let zero = Size {
+            width: 0.0,
+            height: 100.0,
+        };
+        assert_eq!(
+            compute_scale_factor(frame_box, zero, Stretch::Fill, StretchDirection::Both),
+            Size {
+                width: 0.0,
+                height: 1.0
+            }
+        );
+        assert_eq!(
+            compute_scale_factor(frame_box, zero, Stretch::Uniform, StretchDirection::UpOnly),
+            Size {
+                width: 1.0,
+                height: 1.0
+            }
+        );
+
+        assert_eq!(alignment_offset(200.0, 100.0), 50.0);
+        assert_eq!(alignment_offset(200.0, 200.0), 0.0);
+        assert_eq!(alignment_offset(100.0, 200.0), 0.0);
+    }
+
+    #[component]
+    fn ExplicitBoxSpecimen() -> impl IntoElement {
+        fluent_viewbox(
+            ViewboxSettings::new(),
+            view().label("art").w(px(400.0)).h(px(100.0)),
+        )
+        .w(px(200.0))
+        .h(px(200.0))
+    }
+
+    #[test]
+    fn uniform_scales_child_into_an_explicit_box_and_centers_it() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<ExplicitBoxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let stage = tree.stage_of("art");
+        let root = tree.root_of("art");
+        let sizer = tree.sizer_of(root);
+
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 200.0), "Viewbox root");
+        assert_rect(&tree, stage, (0.0, 75.0, 400.0, 100.0), "stage");
+        assert_rect(&tree, sizer, (0.0, 0.0, 200.0, 50.0), "sizer");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert!(
+            origin_is_top_left(tree.style_of(stage).transform_origin),
+            "scale must be anchored at the top-left corner"
+        );
+        assert_eq!(
+            tree.style_of(sizer).opacity,
+            0.0,
+            "the in-flow sizer must not paint"
+        );
+        assert!(!tree.style_of(sizer).hidden);
+        assert!(
+            tree.style_of(root).overflow_hidden,
+            "the root clips the scaled child to its layout slot"
+        );
+        assert!(
+            !tree.animated,
+            "Viewbox must not emit animation mount items"
+        );
+    }
+
+    #[component]
+    fn StretchReactiveSpecimen() -> impl IntoElement {
+        let stretch = signal(Stretch::Uniform);
+        let direction = signal(StretchDirection::Both);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new()
+                        .stretch(stretch)
+                        .stretch_direction(direction),
+                    view().label("art").w(px(200.0)).h(px(100.0)),
+                )
+                .w(px(300.0))
+                .h(px(300.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Fill")
+                    .on_press(move || stretch.set(Stretch::Fill)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("UniformToFill")
+                    .on_press(move || stretch.set(Stretch::UniformToFill)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("None")
+                    .on_press(move || stretch.set(Stretch::None)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Uniform")
+                    .on_press(move || stretch.set(Stretch::Uniform)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("DownOnly")
+                    .on_press(move || direction.set(StretchDirection::DownOnly)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("UpOnly")
+                    .on_press(move || direction.set(StretchDirection::UpOnly)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Both")
+                    .on_press(move || direction.set(StretchDirection::Both)),
+            )
+    }
+
+    fn press(core: &mut Core<ApproxTextEngine>, tree: &mut Tree, label: &str) {
+        let id = tree.id(label);
+        assert!(core.component_event(id, EventKind::Press, &EventPayload::None));
+        settle(core, tree);
+    }
+
+    #[test]
+    fn stretch_and_direction_are_reactive_without_animation() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<StretchReactiveSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (0.0, 75.0, 200.0, 100.0), "Uniform stage");
+        assert_eq!(stage_scale(&tree, stage), (1.5, 1.5));
+        let sizer = tree.sizer_of(tree.root_of("art"));
+        assert_rect(&tree, sizer, (0.0, 0.0, 300.0, 150.0), "Uniform sizer");
+        assert!(!tree.animated);
+
+        press(&mut core, &mut tree, "Fill");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (0.0, 0.0, 200.0, 100.0), "Fill stage");
+        assert_eq!(stage_scale(&tree, stage), (1.5, 3.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(tree.root_of("art")),
+            (0.0, 0.0, 300.0, 300.0),
+            "Fill sizer",
+        );
+
+        press(&mut core, &mut tree, "UniformToFill");
+        let stage = tree.stage_of("art");
+        assert_rect(
+            &tree,
+            stage,
+            (0.0, 0.0, 200.0, 100.0),
+            "UniformToFill stage",
+        );
+        assert_eq!(stage_scale(&tree, stage), (3.0, 3.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(tree.root_of("art")),
+            (0.0, 0.0, 600.0, 300.0),
+            "UniformToFill sizer",
+        );
+
+        press(&mut core, &mut tree, "None");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (50.0, 100.0, 200.0, 100.0), "None stage");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(tree.root_of("art")),
+            (0.0, 0.0, 200.0, 100.0),
+            "None sizer",
+        );
+
+        press(&mut core, &mut tree, "Uniform");
+        // DownOnly clamps the 1.5 Uniform factor to 1: natural size,
+        // centered in the 300 × 300 slot.
+        press(&mut core, &mut tree, "DownOnly");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (50.0, 100.0, 200.0, 100.0), "DownOnly stage");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+
+        // UpOnly leaves the 1.5 factor of a larger slot alone.
+        press(&mut core, &mut tree, "UpOnly");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (0.0, 75.0, 200.0, 100.0), "UpOnly stage");
+        assert_eq!(stage_scale(&tree, stage), (1.5, 1.5));
+
+        press(&mut core, &mut tree, "Both");
+        let stage = tree.stage_of("art");
+        assert_eq!(stage_scale(&tree, stage), (1.5, 1.5));
+        assert!(
+            !tree.animated,
+            "reactive stretch and direction changes must not animate"
+        );
+    }
+
+    #[component]
+    fn WidthStretchSpecimen() -> impl IntoElement {
+        view().flex_col().w(px(300.0)).child(fluent_viewbox(
+            ViewboxSettings::new(),
+            view().label("art").w(px(100.0)).h(px(50.0)),
+        ))
+    }
+
+    #[component]
+    fn UpOnlySmallBoxSpecimen() -> impl IntoElement {
+        fluent_viewbox(
+            ViewboxSettings::new().stretch_direction(StretchDirection::UpOnly),
+            view().label("art").w(px(100.0)).h(px(50.0)),
+        )
+        .w(px(50.0))
+        .h(px(50.0))
+    }
+
+    #[component]
+    fn WidthExplicitAutoHeightSpecimen() -> impl IntoElement {
+        fluent_viewbox(
+            ViewboxSettings::new(),
+            view().label("art").w(px(100.0)).h(px(50.0)),
+        )
+        .w(px(300.0))
+    }
+
+    #[component]
+    fn HeightStretchSpecimen() -> impl IntoElement {
+        view().flex_row().h(px(200.0)).child(fluent_viewbox(
+            ViewboxSettings::new(),
+            view().label("art").w(px(100.0)).h(px(100.0)),
+        ))
+    }
+
+    #[component]
+    fn GridSlotSpecimen() -> impl IntoElement {
+        view()
+            .grid()
+            .w(px(300.0))
+            .h(px(300.0))
+            .child(fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("art").w(px(400.0)).h(px(100.0)),
+            ))
+    }
+
+    #[test]
+    fn one_constrained_axis_copies_its_scale_and_stretched_slots_are_fitted() {
+        // A flex-column parent stretches width; height stays auto and follows
+        // the scaled natural height: 100 × 50 -> 300 × 150 (scale 3).
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<WidthStretchSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+        let root = tree.root_of("art");
+        assert_rect(
+            &tree,
+            root,
+            (0.0, 0.0, 300.0, 150.0),
+            "width-stretched root",
+        );
+        assert_eq!(stage_scale(&tree, tree.stage_of("art")), (3.0, 3.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(root),
+            (0.0, 0.0, 300.0, 150.0),
+            "width-stretched sizer",
+        );
+        assert!(!tree.animated);
+
+        // A narrow slot clamps UpOnly back to 1: natural 100 × 50 in a
+        // 50 × 50 explicit box with Uniform + UpOnly stays 100 × 50, clipped
+        // at the top-left, not shrunk to 50 × 25.
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<UpOnlySmallBoxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 50.0, 50.0), "up-only root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 100.0, 50.0), "up-only stage");
+        assert_rect(
+            &tree,
+            tree.sizer_of(root),
+            (0.0, 0.0, 100.0, 50.0),
+            "up-only sizer",
+        );
+
+        // Explicit Width with auto height: same fit along the constrained
+        // width and auto height.
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<WidthExplicitAutoHeightSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+        let root = tree.root_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 300.0, 150.0), "explicit-width root");
+        assert_eq!(stage_scale(&tree, tree.stage_of("art")), (3.0, 3.0));
+
+        // A flex-row parent stretches height; width is auto and follows the
+        // scaled natural width: 100 × 100 -> 200 × 200 (scale 2).
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<HeightStretchSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+        let root = tree.root_of("art");
+        assert_rect(
+            &tree,
+            root,
+            (0.0, 0.0, 200.0, 200.0),
+            "height-stretched root",
+        );
+        assert_eq!(stage_scale(&tree, tree.stage_of("art")), (2.0, 2.0));
+
+        // A Grid cell stretches both axes: 400 × 100 in 300 × 300 is
+        // Uniform scale 0.75, scaled 300 × 75, centered at y = 112.5.
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<GridSlotSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 300.0, 300.0), "grid-slot root");
+        assert_eq!(stage_scale(&tree, stage), (0.75, 0.75));
+        assert_rect(
+            &tree,
+            tree.sizer_of(root),
+            (0.0, 0.0, 300.0, 75.0),
+            "grid-slot sizer",
+        );
+        assert_rect(&tree, stage, (0.0, 112.5, 400.0, 100.0), "grid-slot stage");
+    }
+
+    #[component]
+    fn AutoAndLongTextSpecimen() -> impl IntoElement {
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(12.0))
+            .child(view().flex_row().items_start().child(fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("auto-art").w(px(100.0)).h(px(50.0)),
+            )))
+            .child(view().flex_row().items_start().child(fluent_viewbox(
+                ViewboxSettings::new(),
+                fluent_text_block(
+                    "A long wrapping sentence that should not be constrained by the viewbox width",
+                    TextBlockSettings::new().wrapping(TextWrapping::Wrap),
+                ),
+            )))
+    }
+
+    #[test]
+    fn auto_sized_viewboxes_use_their_natural_size_and_measure_text_unbounded() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<AutoAndLongTextSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("auto-art");
+        assert_rect(&tree, root, (0.0, 0.0, 100.0, 50.0), "auto root");
+        assert_eq!(stage_scale(&tree, tree.stage_of("auto-art")), (1.0, 1.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(root),
+            (0.0, 0.0, 100.0, 50.0),
+            "auto sizer",
+        );
+
+        let text = *tree.text_nodes.last().expect("text node");
+        let (_, _, width, height) = xywh(&tree.frame_of(text));
+        assert!(
+            width > 300.0,
+            "wrapping text must be measured at its natural width, got {width}"
+        );
+        assert!(
+            height < 40.0,
+            "wrapping text must stay on one line, got height {height}"
+        );
+        // The auto Viewbox follows the text's natural (unscaled) size.
+        let text_stage = tree.parent_of(text);
+        let text_root = tree.parent_of(text_stage);
+        let (_, _, rw, rh) = xywh(&tree.frame_of(text_root));
+        assert!(rw > 300.0, "auto Viewbox width follows its text, got {rw}");
+        assert!((rh - height).abs() <= 1.0, "height {rh} vs text {height}");
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn ReactiveChildSizeSpecimen() -> impl IntoElement {
+        let art_width = signal(400.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view()
+                        .label("art")
+                        .w(move || px(art_width.get()))
+                        .h(px(100.0)),
+                )
+                .w(px(200.0))
+                .h(px(200.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Resize child")
+                    .on_press(move || art_width.set(100.0)),
+            )
+    }
+
+    #[test]
+    fn child_natural_size_changes_are_reactive_while_the_slot_stays_fixed() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<ReactiveChildSizeSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, stage, (0.0, 75.0, 400.0, 100.0), "initial stage");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+
+        press(&mut core, &mut tree, "Resize child");
+        let stage = tree.stage_of("art");
+        // 100 × 100 natural in 200 × 200: Uniform scale 2, fills the box.
+        assert_rect(&tree, stage, (0.0, 0.0, 100.0, 100.0), "resized stage");
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+        assert_rect(
+            &tree,
+            tree.sizer_of(tree.root_of("art")),
+            (0.0, 0.0, 200.0, 200.0),
+            "resized sizer",
+        );
+        assert!(
+            !tree.animated,
+            "a child natural-size change must not animate"
+        );
+    }
+
+    #[component]
+    fn EmptySpecimen() -> impl IntoElement {
+        view().label("host").w(px(100.0)).h(px(100.0)).child(
+            fluent_viewbox_empty(ViewboxSettings::new())
+                .w(px(100.0))
+                .h(px(100.0)),
+        )
+    }
+
+    #[test]
+    fn empty_viewbox_is_safe_and_reports_zero_scaled_size() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<EmptySpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let host = tree.id("host");
+        let root = tree.children[&host][0];
+        assert_rect(&tree, root, (0.0, 0.0, 100.0, 100.0), "empty root");
+        let sizer = tree.sizer_of(root);
+        assert_rect(&tree, sizer, (0.0, 0.0, 0.0, 0.0), "empty sizer");
+        let stage = tree.children[&root]
+            .iter()
+            .copied()
+            .find(|id| *id != sizer)
+            .expect("stage");
+        assert_eq!(stage_scale(&tree, stage), (0.0, 0.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn RtlSpecimen() -> impl IntoElement {
+        view()
+            .direction(LayoutDirection::Rtl)
+            .w(px(300.0))
+            .h(px(300.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(100.0)).h(px(50.0)),
+                )
+                .w(px(200.0))
+                .h(px(200.0)),
+            )
+    }
+
+    #[test]
+    fn alignment_offsets_stay_physical_in_rtl_layout() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<RtlSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let stage = tree.stage_of("art");
+        // 100 × 50 natural in 200 × 200: scale 2, scaled 200 × 100,
+        // centered vertically at y = 50 regardless of text direction.
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+        assert_rect(&tree, stage, (0.0, 50.0, 100.0, 50.0), "RTL stage");
+    }
+}

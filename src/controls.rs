@@ -51,6 +51,7 @@ mod text_field;
 mod time_picker;
 mod toggle_input;
 mod toggle_switch;
+mod viewbox;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
@@ -134,5 +135,8 @@ pub use self::time_picker::{
     fluent_time_picker_with_open,
 };
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
+pub use self::viewbox::{
+    Stretch, StretchDirection, ViewboxSettings, fluent_viewbox, fluent_viewbox_empty,
+};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
