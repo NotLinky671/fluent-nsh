@@ -65,6 +65,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | Grid | `fluent_grid`, `GridSettings`, `GridBuilder`, `GridLength` | [grid.md](docs/controls/grid.md) | `grid` |
 | Viewbox | `fluent_viewbox`, `fluent_viewbox_empty`, `ViewboxSettings`, `Stretch`, `StretchDirection` | [viewbox.md](docs/controls/viewbox.md) | `viewbox` |
 | StackPanel | `fluent_stack_panel`, `StackPanelSettings`, `StackPanelBuilder`, `StackPanelOrientation` | [stack-panel.md](docs/controls/stack-panel.md) | `stack_panel` |
+| VariableSizedWrapGrid | `fluent_variable_sized_wrap_grid`, `VariableSizedWrapGridSettings`, `VariableSizedWrapGridBuilder`, `VariableSizedWrapGridOrientation`, `HorizontalChildrenAlignment`, `VerticalChildrenAlignment` | [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md) | `variable_sized_wrap_grid` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -89,6 +90,8 @@ Grid 是 WinUI 的行列布局面板：`RowDefinitions` / `ColumnDefinitions` �
 Viewbox 是 WinUI 的内容缩放装饰器：以无限可用空间测量单个子元素的自然尺寸，再按 `Stretch`（`None` / `Fill` / `Uniform` / `UniformToFill`）与 `StretchDirection`（`Both` / `UpOnly` / `DownOnly`）缩放并放入自身布局槽。缩放结果在更大的槽中居中、在更小的槽中从左上角裁剪，并通过参与文档流的 sizer 报告缩放后的尺寸，使自动尺寸 Viewbox 跟随缩放结果。它继承 `FrameworkElement` 而非 `Control`，没有模板、视觉状态或动画。见 [viewbox.md](docs/controls/viewbox.md)。
 
 StackPanel 是 WinUI 的单线堆叠面板：`Orientation`（默认 `Vertical`）把子元素从上到下或从起点到终点排列，`Spacing`（默认 `0`，允许负值重叠）分隔相邻可见子元素，`Padding`、描边颜色与宽度、`CornerRadius`、`Background` 控制外观。子元素沿堆叠轴保持期望尺寸、不会收缩，超出面板边界的内容被裁剪，隐藏子元素不占空间也不占间距，StackPanel 没有模板、视觉状态或动画。见 [stack-panel.md](docs/controls/stack-panel.md)。
+
+VariableSizedWrapGrid 是 WinUI 的可变尺寸换行面板：子元素沿 `Orientation`（默认 `Vertical`）通过稀疏占用图填进固定尺寸瓦片（`ItemWidth` / `ItemHeight`，默认取第一个子元素的期望尺寸），支持附加属性 `RowSpan` / `ColumnSpan`、`MaximumRowsOrColumns`（默认 `-1`）、`HorizontalChildrenAlignment` / `VerticalChildrenAlignment`（默认 `Left` / `Top`）与可选的 `Panel.Background`。子元素默认 `Stretch`，显式尺寸较小时在跨行跨列的瓦片中居中；超出瓦片与面板边界的内容被裁剪，无法放入占用图的子元素被隐藏；VariableSizedWrapGrid 没有模板、视觉状态或动画。见 [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md)。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 
