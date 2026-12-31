@@ -1201,7 +1201,18 @@ fn calculate_desired(constraints: &[AxisConstraints], desired: &[f32]) -> f32 {
         );
         total = total.max(accumulator.max - accumulator.min);
     }
-    non_negative(total)
+    if total.is_finite() {
+        non_negative(total)
+    } else {
+        // A conflicting centered chain can double the running extent until
+        // it overflows `f32`; falling back to the children's combined extent
+        // keeps the auto-sized panel finite instead of collapsing it to 0.
+        let combined: f64 = desired
+            .iter()
+            .map(|&extent| non_negative(extent) as f64)
+            .sum();
+        combined.min(f32::MAX as f64) as f32
+    }
 }
 
 /// `RPNode::UnmarkNeighborsAsHorizontalOrVerticalLeaves` for one axis.
@@ -3141,6 +3152,63 @@ mod tests {
         assert_frame(&tree, "blue", (58.0, 0.0, 50.0, 50.0));
         assert_frame(&tree, "green", (250.0, 0.0, 50.0, 50.0));
         assert_frame(&tree, "yellow", (250.0, 58.0, 50.0, 50.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn VariedCenterChainSpecimen() -> impl IntoElement {
+        const LABELS: [&str; 16] = [
+            "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13",
+            "v14", "v15",
+        ];
+        view().flex_row().items_start().child(
+            fluent_relative_panel(RelativePanelSettings::new(), |panel| {
+                let mut panel = panel
+                    .child(LABELS[0], view().label(LABELS[0]).w(px(20.0)).h(px(10.0)))
+                    .align_horizontal_center_with_panel(true);
+                panel = panel.child(LABELS[1], view().label(LABELS[1]).w(px(21.0)).h(px(10.0)));
+                for index in 2..LABELS.len() {
+                    panel = panel
+                        .child(
+                            LABELS[index],
+                            view()
+                                .label(LABELS[index])
+                                .w(px(20.0 + index as f32))
+                                .h(px(10.0)),
+                        )
+                        .align_left_with(LABELS[index - 1])
+                        .align_right_with(LABELS[index - 2]);
+                }
+                panel
+            })
+            .label("varied-center-chain"),
+        )
+    }
+
+    #[test]
+    fn varied_width_centered_shared_chain_keeps_a_finite_panel() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<VariedCenterChainSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        let panel = tree.frame("varied-center-chain");
+        assert!(panel.size.width.0.is_finite() && panel.size.width.0 > 0.0);
+        assert_eq!(panel.size.height.0, 10.0);
+        for index in 0..16 {
+            let label = format!("v{index}");
+            let frame = tree.frame(&label);
+            let left = frame.origin.x.0;
+            let right = left + frame.size.width.0;
+            assert!(
+                left.is_finite() && right.is_finite(),
+                "{label} frame is finite"
+            );
+            assert!(
+                left >= 0.0 && right <= panel.size.width.0,
+                "{label} stays visible"
+            );
+        }
         assert!(!tree.animated);
     }
 
