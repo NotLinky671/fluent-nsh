@@ -865,7 +865,11 @@ fn compute_layout(
                             .map(|max| desired_widths[index].min(max))
                     })
                 } else {
-                    None
+                    // An auto-sized axis still stretches a child anchored on
+                    // both sides to the span the solver found (e.g. aligned
+                    // with both edges of a sibling); only the measure-rect
+                    // bound is dropped so wrapped content can grow the panel.
+                    horizontal.fixed_size
                 },
                 height: vertical.fixed_size,
                 max_width: if constrained_x {
@@ -1156,19 +1160,31 @@ impl AxisSlot {
 
 /// `RPGraph::CalculateDesiredSize` for one axis: marks horizontal (or
 /// vertical) leaves and accumulates each leaf's chain in both directions.
+///
+/// The dependency graph is a DAG after [`break_cycles`], and a node can be
+/// shared by many chains: the plain recursive traversal re-walks the same
+/// subgraph once per path and grows exponentially on layered constraints
+/// (every child aligned with the previous two, for example). Instead each
+/// node's traversal in each direction is summarized as a constant-size
+/// transform over the running min/max (and its capping flags), computed once
+/// per node and applied in constant time wherever the traversal reaches it.
+/// A centered-with-panel node transforms min and max together and depends on
+/// the absolute traversal position; such a node is marked opaque and falls
+/// back to the literal traversal, whose children still use transforms.
 fn calculate_desired(constraints: &[AxisConstraints], desired: &[f32]) -> f32 {
     let count = constraints.len();
     let mut leaf = vec![true; count];
     for node in 0..count {
         unmark_neighbors_as_leaves(constraints, node, &mut leaf);
     }
+    let mut memo = TransformMemo::new(count);
     let mut total = 0.0_f32;
     for (node, &is_leaf) in leaf.iter().enumerate() {
         if !is_leaf {
             continue;
         }
         let mut accumulator = Accumulator::default();
-        accumulate_positive(constraints, desired, node, 0.0, &mut accumulator);
+        accumulate_positive(constraints, desired, node, 0.0, &mut accumulator, &mut memo);
         total = total.max(accumulator.max - accumulator.min);
     }
     non_negative(total)
@@ -1218,6 +1234,437 @@ struct Accumulator {
     max_capped: bool,
 }
 
+/// A sequence of min/max events and panel caps on one side of an axis,
+/// normalized to the traversal position the sequence starts at. It reproduces
+/// `AccumulatePositive/NegativeDesiredWidth/Height` exactly without visiting
+/// the underlying DAG again:
+///
+/// - entering with the cap flag set applies only `active_true` (events and
+///   capped-event caps; silent caps do nothing);
+/// - entering uncapped takes the first cap (if any) as the new value, then
+///   applies `after_cap`; without a cap it applies `plain_events`.
+#[derive(Clone, Copy, Debug)]
+struct ExtremeTransform {
+    has_cap: bool,
+    first_cap: f32,
+    after_cap: f32,
+    active_true: f32,
+    plain_events: f32,
+}
+
+impl ExtremeTransform {
+    fn identity(is_max: bool) -> Self {
+        let id = if is_max {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        };
+        Self {
+            has_cap: false,
+            first_cap: id,
+            after_cap: id,
+            active_true: id,
+            plain_events: id,
+        }
+    }
+
+    fn join(is_max: bool, a: f32, b: f32) -> f32 {
+        if is_max { a.max(b) } else { a.min(b) }
+    }
+
+    fn event(is_max: bool, value: f32) -> Self {
+        let id = if is_max {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        };
+        Self {
+            has_cap: false,
+            first_cap: id,
+            after_cap: id,
+            active_true: value,
+            plain_events: value,
+        }
+    }
+
+    /// A cap that only sets an uncapped value and does nothing once capped.
+    fn silent_cap(is_max: bool, value: f32) -> Self {
+        let id = if is_max {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        };
+        Self {
+            has_cap: true,
+            first_cap: value,
+            after_cap: id,
+            active_true: id,
+            plain_events: id,
+        }
+    }
+
+    /// A cap that sets an uncapped value and otherwise acts as an event.
+    fn capped_cap(is_max: bool, value: f32) -> Self {
+        let id = if is_max {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        };
+        Self {
+            has_cap: true,
+            first_cap: value,
+            after_cap: id,
+            active_true: value,
+            plain_events: id,
+        }
+    }
+
+    fn compose(self, next: Self, is_max: bool) -> Self {
+        let id = if is_max {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        };
+        let plain_events = Self::join(is_max, self.plain_events, next.plain_events);
+        let active_true = Self::join(is_max, self.active_true, next.active_true);
+        if self.has_cap {
+            Self {
+                has_cap: true,
+                first_cap: self.first_cap,
+                after_cap: Self::join(is_max, self.after_cap, next.active_true),
+                active_true,
+                plain_events,
+            }
+        } else if next.has_cap {
+            Self {
+                has_cap: true,
+                first_cap: next.first_cap,
+                after_cap: next.after_cap,
+                active_true,
+                plain_events,
+            }
+        } else {
+            Self {
+                has_cap: false,
+                first_cap: id,
+                after_cap: id,
+                active_true,
+                plain_events,
+            }
+        }
+    }
+
+    fn shift(mut self, delta: f32) -> Self {
+        self.first_cap += delta;
+        self.after_cap += delta;
+        self.active_true += delta;
+        self.plain_events += delta;
+        self
+    }
+
+    fn apply(self, is_max: bool, value: f32, capped: bool) -> (f32, bool) {
+        let join = |a, b| Self::join(is_max, a, b);
+        if capped {
+            (join(value, self.active_true), true)
+        } else if self.has_cap {
+            (join(self.first_cap, self.after_cap), true)
+        } else {
+            (join(value, self.plain_events), false)
+        }
+    }
+}
+
+/// One direction's traversal summarized over both sides of the axis.
+#[derive(Clone, Copy, Debug)]
+struct AxisTransform {
+    min: ExtremeTransform,
+    max: ExtremeTransform,
+}
+
+impl AxisTransform {
+    fn identity() -> Self {
+        Self {
+            min: ExtremeTransform::identity(false),
+            max: ExtremeTransform::identity(true),
+        }
+    }
+
+    fn event_min(value: f32) -> Self {
+        Self {
+            min: ExtremeTransform::event(false, value),
+            ..Self::identity()
+        }
+    }
+
+    fn event_max(value: f32) -> Self {
+        Self {
+            max: ExtremeTransform::event(true, value),
+            ..Self::identity()
+        }
+    }
+
+    fn silent_cap_min(value: f32) -> Self {
+        Self {
+            min: ExtremeTransform::silent_cap(false, value),
+            ..Self::identity()
+        }
+    }
+
+    fn silent_cap_max(value: f32) -> Self {
+        Self {
+            max: ExtremeTransform::silent_cap(true, value),
+            ..Self::identity()
+        }
+    }
+
+    fn capped_cap_min(value: f32) -> Self {
+        Self {
+            min: ExtremeTransform::capped_cap(false, value),
+            ..Self::identity()
+        }
+    }
+
+    fn capped_cap_max(value: f32) -> Self {
+        Self {
+            max: ExtremeTransform::capped_cap(true, value),
+            ..Self::identity()
+        }
+    }
+
+    fn compose(self, next: Self) -> Self {
+        Self {
+            min: self.min.compose(next.min, false),
+            max: self.max.compose(next.max, true),
+        }
+    }
+
+    fn shift(self, delta: f32) -> Self {
+        Self {
+            min: self.min.shift(delta),
+            max: self.max.shift(delta),
+        }
+    }
+
+    fn apply(self, accumulator: &mut Accumulator, position: f32) {
+        let shifted = self.shift(position);
+        let (min, min_capped) = shifted
+            .min
+            .apply(false, accumulator.min, accumulator.min_capped);
+        accumulator.min = min;
+        accumulator.min_capped = min_capped;
+        let (max, max_capped) = shifted
+            .max
+            .apply(true, accumulator.max, accumulator.max_capped);
+        accumulator.max = max;
+        accumulator.max_capped = max_capped;
+    }
+}
+
+/// Memoized traversal transforms for one axis; an opaque slot means the node
+/// has a centered-with-panel transform in its reachable subgraph.
+#[derive(Clone, Copy, Debug)]
+enum TransformSlot {
+    Unvisited,
+    Visiting,
+    Opaque,
+    Exact(AxisTransform),
+}
+
+struct TransformMemo {
+    positive: Vec<TransformSlot>,
+    negative: Vec<TransformSlot>,
+}
+
+impl TransformMemo {
+    fn new(count: usize) -> Self {
+        Self {
+            positive: vec![TransformSlot::Unvisited; count],
+            negative: vec![TransformSlot::Unvisited; count],
+        }
+    }
+}
+
+/// True when both sides of the traversal treat the node as centered with a
+/// sibling: `AccumulatePositive/Negative` then only adds an event and visits
+/// that sibling, which stays representable as a transform.
+fn centered_with_sibling(constraint: AxisConstraints) -> bool {
+    !constraint.start_with_panel
+        && constraint.start_with.is_none()
+        && !constraint.end_with_panel
+        && constraint.end_with.is_none()
+        && constraint.center_with.is_some()
+}
+
+/// Transitively compose a child's transform, shifted to this node's position.
+fn compose_child(
+    transform: AxisTransform,
+    constraints: &[AxisConstraints],
+    desired: &[f32],
+    neighbor: usize,
+    positive: bool,
+    delta: f32,
+    memo: &mut TransformMemo,
+) -> Option<AxisTransform> {
+    let child = exact_transform(constraints, desired, neighbor, positive, memo)?;
+    Some(transform.compose(child.shift(delta)))
+}
+
+/// The transform for `accumulate_positive(node)` (`positive`) or
+/// `accumulate_negative(node)`, or `None` when the traversal cannot be
+/// summarized because it contains a centered-with-panel transform.
+fn exact_transform(
+    constraints: &[AxisConstraints],
+    desired: &[f32],
+    node: usize,
+    positive: bool,
+    memo: &mut TransformMemo,
+) -> Option<AxisTransform> {
+    let current = if positive {
+        memo.positive[node]
+    } else {
+        memo.negative[node]
+    };
+    match current {
+        TransformSlot::Exact(transform) => return Some(transform),
+        TransformSlot::Opaque | TransformSlot::Visiting => return None,
+        TransformSlot::Unvisited => {}
+    }
+    if positive {
+        memo.positive[node] = TransformSlot::Visiting;
+    } else {
+        memo.negative[node] = TransformSlot::Visiting;
+    }
+    let built = build_transform(constraints, desired, node, positive, memo);
+    let slot = match built {
+        Some(transform) => TransformSlot::Exact(transform),
+        None => TransformSlot::Opaque,
+    };
+    if positive {
+        memo.positive[node] = slot;
+    } else {
+        memo.negative[node] = slot;
+    }
+    built
+}
+
+fn build_transform(
+    constraints: &[AxisConstraints],
+    desired: &[f32],
+    node: usize,
+    positive: bool,
+    memo: &mut TransformMemo,
+) -> Option<AxisTransform> {
+    let constraint = constraints[node];
+    let extent = desired[node];
+    let centered_both = centered_with_sibling(constraint);
+    // The centered-with-panel branch couples min and max and resets min to
+    // the absolute origin; fall back to the literal traversal for it.
+    if !centered_both && constraint.is_center_anchored() {
+        return None;
+    }
+
+    let mut transform = AxisTransform::identity();
+    if positive {
+        transform = transform.compose(AxisTransform::event_max(extent));
+        if constraint.start_with_panel {
+            transform = transform.compose(AxisTransform::silent_cap_max(extent));
+        } else if let Some(neighbor) = constraint.start_with {
+            // AlignLeftWith and AlignRightWith to the same node only visit
+            // the latter (below).
+            if constraint.start_with != constraint.end_with {
+                transform = compose_child(
+                    transform,
+                    constraints,
+                    desired,
+                    neighbor,
+                    false,
+                    extent,
+                    memo,
+                )?;
+            }
+        } else if constraint.center_with.is_none()
+            && let Some(neighbor) = constraint.position_after
+        {
+            transform = compose_child(
+                transform,
+                constraints,
+                desired,
+                neighbor,
+                true,
+                extent,
+                memo,
+            )?;
+        }
+
+        if constraint.end_with_panel {
+            transform = transform.compose(AxisTransform::capped_cap_min(0.0));
+        } else if let Some(neighbor) = constraint.end_with {
+            transform = compose_child(transform, constraints, desired, neighbor, true, 0.0, memo)?;
+        } else if constraint.center_with.is_none()
+            && let Some(neighbor) = constraint.position_before
+        {
+            transform = compose_child(transform, constraints, desired, neighbor, false, 0.0, memo)?;
+        }
+
+        if centered_both {
+            let neighbor = constraint.center_with.expect("centered with a sibling");
+            let edge = extent / 2.0 - desired[neighbor] / 2.0;
+            transform = transform.compose(AxisTransform::event_min(edge));
+            transform = compose_child(transform, constraints, desired, neighbor, true, edge, memo)?;
+        }
+    } else {
+        transform = transform.compose(AxisTransform::event_min(-extent));
+        if constraint.end_with_panel {
+            transform = transform.compose(AxisTransform::silent_cap_min(-extent));
+        } else if let Some(neighbor) = constraint.end_with {
+            // AlignRightWith and AlignLeftWith to the same node only visit
+            // the latter (below).
+            if constraint.end_with != constraint.start_with {
+                transform = compose_child(
+                    transform,
+                    constraints,
+                    desired,
+                    neighbor,
+                    true,
+                    -extent,
+                    memo,
+                )?;
+            }
+        } else if constraint.center_with.is_none()
+            && let Some(neighbor) = constraint.position_before
+        {
+            transform = compose_child(
+                transform,
+                constraints,
+                desired,
+                neighbor,
+                false,
+                -extent,
+                memo,
+            )?;
+        }
+
+        if constraint.start_with_panel {
+            transform = transform.compose(AxisTransform::capped_cap_max(0.0));
+        } else if let Some(neighbor) = constraint.start_with {
+            transform = compose_child(transform, constraints, desired, neighbor, false, 0.0, memo)?;
+        } else if constraint.center_with.is_none()
+            && let Some(neighbor) = constraint.position_after
+        {
+            transform = compose_child(transform, constraints, desired, neighbor, true, 0.0, memo)?;
+        }
+
+        if centered_both {
+            let neighbor = constraint.center_with.expect("centered with a sibling");
+            let edge = desired[neighbor] / 2.0 - extent / 2.0;
+            transform = transform.compose(AxisTransform::event_max(edge));
+            transform =
+                compose_child(transform, constraints, desired, neighbor, false, edge, memo)?;
+        }
+    }
+    Some(transform)
+}
+
 /// `RPGraph::AccumulatePositiveDesiredWidth` / `...Height`.
 fn accumulate_positive(
     constraints: &[AxisConstraints],
@@ -1225,7 +1672,12 @@ fn accumulate_positive(
     node: usize,
     position: f32,
     accumulator: &mut Accumulator,
+    memo: &mut TransformMemo,
 ) {
+    if let Some(transform) = exact_transform(constraints, desired, node, true, memo) {
+        transform.apply(accumulator, position);
+        return;
+    }
     let constraint = constraints[node];
     let initial = position;
     let mut centered_from_start = false;
@@ -1243,12 +1695,12 @@ fn accumulate_positive(
         // If the AlignLeftWith and AlignRightWith nodes are the same, skip
         // the former: the latter is visited below.
         if constraint.start_with != constraint.end_with {
-            accumulate_negative(constraints, desired, neighbor, position, accumulator);
+            accumulate_negative(constraints, desired, neighbor, position, accumulator, memo);
         }
     } else if constraint.center_with.is_some() {
         centered_from_start = true;
     } else if let Some(neighbor) = constraint.position_after {
-        accumulate_positive(constraints, desired, neighbor, position, accumulator);
+        accumulate_positive(constraints, desired, neighbor, position, accumulator, memo);
     }
 
     if constraint.end_with_panel {
@@ -1259,11 +1711,11 @@ fn accumulate_positive(
             accumulator.min_capped = true;
         }
     } else if let Some(neighbor) = constraint.end_with {
-        accumulate_positive(constraints, desired, neighbor, initial, accumulator);
+        accumulate_positive(constraints, desired, neighbor, initial, accumulator, memo);
     } else if constraint.center_with.is_some() {
         centered_from_end = true;
     } else if let Some(neighbor) = constraint.position_before {
-        accumulate_negative(constraints, desired, neighbor, initial, accumulator);
+        accumulate_negative(constraints, desired, neighbor, initial, accumulator, memo);
     }
 
     if centered_from_start && centered_from_end {
@@ -1271,7 +1723,7 @@ fn accumulate_positive(
         let center = position - desired[node] / 2.0;
         let edge = center - desired[neighbor] / 2.0;
         accumulator.min = accumulator.min.min(edge);
-        accumulate_positive(constraints, desired, neighbor, edge, accumulator);
+        accumulate_positive(constraints, desired, neighbor, edge, accumulator, memo);
     } else if constraint.is_center_anchored() {
         let center = position - desired[node] / 2.0;
         let upper = accumulator.max - center;
@@ -1288,7 +1740,12 @@ fn accumulate_negative(
     node: usize,
     position: f32,
     accumulator: &mut Accumulator,
+    memo: &mut TransformMemo,
 ) {
+    if let Some(transform) = exact_transform(constraints, desired, node, false, memo) {
+        transform.apply(accumulator, position);
+        return;
+    }
     let constraint = constraints[node];
     let initial = position;
     let mut centered_from_start = false;
@@ -1306,12 +1763,12 @@ fn accumulate_negative(
         // If the AlignRightWith and AlignLeftWith nodes are the same, skip
         // the former: the latter is visited below.
         if constraint.end_with != constraint.start_with {
-            accumulate_positive(constraints, desired, neighbor, position, accumulator);
+            accumulate_positive(constraints, desired, neighbor, position, accumulator, memo);
         }
     } else if constraint.center_with.is_some() {
         centered_from_end = true;
     } else if let Some(neighbor) = constraint.position_before {
-        accumulate_negative(constraints, desired, neighbor, position, accumulator);
+        accumulate_negative(constraints, desired, neighbor, position, accumulator, memo);
     }
 
     if constraint.start_with_panel {
@@ -1322,11 +1779,11 @@ fn accumulate_negative(
             accumulator.max_capped = true;
         }
     } else if let Some(neighbor) = constraint.start_with {
-        accumulate_negative(constraints, desired, neighbor, initial, accumulator);
+        accumulate_negative(constraints, desired, neighbor, initial, accumulator, memo);
     } else if constraint.center_with.is_some() {
         centered_from_start = true;
     } else if let Some(neighbor) = constraint.position_after {
-        accumulate_positive(constraints, desired, neighbor, initial, accumulator);
+        accumulate_positive(constraints, desired, neighbor, initial, accumulator, memo);
     }
 
     if centered_from_start && centered_from_end {
@@ -1334,7 +1791,7 @@ fn accumulate_negative(
         let center = position + desired[node] / 2.0;
         let edge = center + desired[neighbor] / 2.0;
         accumulator.max = accumulator.max.max(edge);
-        accumulate_negative(constraints, desired, neighbor, edge, accumulator);
+        accumulate_negative(constraints, desired, neighbor, edge, accumulator, memo);
     } else if constraint.is_center_anchored() {
         let center = position + desired[node] / 2.0;
         let upper = accumulator.max - center;
@@ -2072,6 +2529,36 @@ mod tests {
     }
 
     #[component]
+    fn AutoSizeDoubleEdgeSpecimen() -> impl IntoElement {
+        view().flex_row().items_start().child(
+            fluent_relative_panel(RelativePanelSettings::new(), |panel| {
+                panel
+                    .child("a", view().label("a").w(px(200.0)).h(px(20.0)))
+                    .child("b", view().label("b").h(px(20.0)))
+                    .below("a")
+                    .align_left_with("a")
+                    .align_right_with("a")
+            })
+            .label("auto-double-edge"),
+        )
+    }
+
+    #[test]
+    fn auto_sized_panel_keeps_double_edge_stretch_width() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<AutoSizeDoubleEdgeSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        assert_frame(&tree, "auto-double-edge", (0.0, 0.0, 200.0, 40.0));
+        assert_frame(&tree, "a", (0.0, 0.0, 200.0, 20.0));
+        // b has no width of its own: AlignLeftWith + AlignRightWith a stretch
+        // it to a's 200 DIP width even though the panel width is auto.
+        assert_frame(&tree, "b", (0.0, 20.0, 200.0, 20.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
     fn StyledSpecimen() -> impl IntoElement {
         view().flex_row().items_start().child(
             fluent_relative_panel(
@@ -2505,5 +2992,88 @@ mod tests {
         assert_frame(&tree, "green", (250.0, 0.0, 50.0, 50.0));
         assert_frame(&tree, "yellow", (250.0, 58.0, 50.0, 50.0));
         assert!(!tree.animated);
+    }
+
+    #[test]
+    fn transform_summary_matches_literal_accumulation() {
+        for n in 2..=10 {
+            let mut constraints = vec![AxisConstraints::default(); n];
+            for (i, constraint) in constraints.iter_mut().enumerate().skip(2) {
+                constraint.start_with = Some(i - 1);
+                constraint.end_with = Some(i - 2);
+            }
+            let desired = vec![10.0_f32; n];
+            assert_eq!(
+                calculate_desired(&constraints, &desired),
+                10.0,
+                "shared chain of {n} nodes"
+            );
+        }
+
+        let chain_rev = {
+            let n = 6;
+            let mut constraints = vec![AxisConstraints::default(); n];
+            for (i, constraint) in constraints.iter_mut().enumerate().take(n - 2) {
+                constraint.start_with = Some(i + 1);
+                constraint.end_with = Some(i + 2);
+            }
+            calculate_desired(&constraints, &vec![10.0_f32; n])
+        };
+        assert_eq!(chain_rev, 10.0);
+
+        // Centered-with-panel and its centered sibling use the literal
+        // traversal; the surrounding transform summary must not change them.
+        let with_center = {
+            let constraints = vec![
+                AxisConstraints {
+                    center_with_panel: true,
+                    ..Default::default()
+                },
+                AxisConstraints {
+                    start_with: Some(0),
+                    end_with: Some(0),
+                    ..Default::default()
+                },
+            ];
+            calculate_desired(&constraints, &[40.0, 20.0])
+        };
+        assert_eq!(with_center, 40.0);
+
+        let with_positions = {
+            let constraints = vec![
+                AxisConstraints {
+                    center_with_panel: true,
+                    ..Default::default()
+                },
+                AxisConstraints {
+                    position_after: Some(0),
+                    ..Default::default()
+                },
+            ];
+            calculate_desired(&constraints, &[40.0, 20.0])
+        };
+        assert_eq!(with_positions, 80.0);
+    }
+
+    #[test]
+    fn shared_dependency_chain_solves_without_exponential_retraversal() {
+        let n = 36;
+        let mut constraints = vec![AxisConstraints::default(); n];
+        for (i, constraint) in constraints.iter_mut().enumerate().skip(2) {
+            constraint.start_with = Some(i - 1);
+            constraint.end_with = Some(i - 2);
+        }
+        let desired = vec![10.0_f32; n];
+        let started = std::time::Instant::now();
+        let result = calculate_desired(&constraints, &desired);
+        let elapsed = started.elapsed();
+        assert_eq!(result, 10.0);
+        // The literal traversal re-walks shared subgraphs and takes over a
+        // second for this chain in a Debug build; the memoized transform
+        // summary stays well below a frame.
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "shared dependency chain took {elapsed:?}"
+        );
     }
 }
