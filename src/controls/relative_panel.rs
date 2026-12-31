@@ -31,6 +31,8 @@
 //! .w(px(300.0));
 //! ```
 
+use std::collections::HashMap;
+
 use nsh_core::element::{AnyElement, Element, Memo, Style, Styled, watch_measure};
 use nsh_core::prelude::*;
 use nsh_core::{StyleKey, StyleValue};
@@ -1170,7 +1172,10 @@ impl AxisSlot {
 /// per node and applied in constant time wherever the traversal reaches it.
 /// A centered-with-panel node transforms min and max together and depends on
 /// the absolute traversal position; such a node is marked opaque and falls
-/// back to the literal traversal, whose children still use transforms.
+/// back to the literal traversal, whose children still use transforms. The
+/// literal fallback memoizes each node's state transition per incoming
+/// accumulator and position so shared chains through a centered node do not
+/// repeat identical subproblems.
 fn calculate_desired(constraints: &[AxisConstraints], desired: &[f32]) -> f32 {
     let count = constraints.len();
     let mut leaf = vec![true; count];
@@ -1178,13 +1183,22 @@ fn calculate_desired(constraints: &[AxisConstraints], desired: &[f32]) -> f32 {
         unmark_neighbors_as_leaves(constraints, node, &mut leaf);
     }
     let mut memo = TransformMemo::new(count);
+    let mut states = AccumulationMemo::new();
     let mut total = 0.0_f32;
     for (node, &is_leaf) in leaf.iter().enumerate() {
         if !is_leaf {
             continue;
         }
         let mut accumulator = Accumulator::default();
-        accumulate_positive(constraints, desired, node, 0.0, &mut accumulator, &mut memo);
+        accumulate_positive(
+            constraints,
+            desired,
+            node,
+            0.0,
+            &mut accumulator,
+            &mut memo,
+            &mut states,
+        );
         total = total.max(accumulator.max - accumulator.min);
     }
     non_negative(total)
@@ -1665,6 +1679,48 @@ fn build_transform(
     Some(transform)
 }
 
+/// Identifies one literal-fallback call by its node, direction, position and
+/// incoming accumulator state, including the panel-cap flags.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct AccumulationKey {
+    node: usize,
+    positive: bool,
+    position: u32,
+    min: u32,
+    max: u32,
+    min_capped: bool,
+    max_capped: bool,
+}
+
+impl AccumulationKey {
+    fn new(node: usize, positive: bool, position: f32, accumulator: &Accumulator) -> Self {
+        fn bits(value: f32) -> u32 {
+            // Normalize -0.0 so m and -m share a cached transition.
+            if value == 0.0 { 0 } else { value.to_bits() }
+        }
+        Self {
+            node,
+            positive,
+            position: bits(position),
+            min: bits(accumulator.min),
+            max: bits(accumulator.max),
+            min_capped: accumulator.min_capped,
+            max_capped: accumulator.max_capped,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AccumulationMemo {
+    entries: HashMap<AccumulationKey, Accumulator>,
+}
+
+impl AccumulationMemo {
+    fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// `RPGraph::AccumulatePositiveDesiredWidth` / `...Height`.
 fn accumulate_positive(
     constraints: &[AxisConstraints],
@@ -1673,9 +1729,15 @@ fn accumulate_positive(
     position: f32,
     accumulator: &mut Accumulator,
     memo: &mut TransformMemo,
+    states: &mut AccumulationMemo,
 ) {
     if let Some(transform) = exact_transform(constraints, desired, node, true, memo) {
         transform.apply(accumulator, position);
+        return;
+    }
+    let key = AccumulationKey::new(node, true, position, accumulator);
+    if let Some(output) = states.entries.get(&key).copied() {
+        *accumulator = output;
         return;
     }
     let constraint = constraints[node];
@@ -1695,12 +1757,28 @@ fn accumulate_positive(
         // If the AlignLeftWith and AlignRightWith nodes are the same, skip
         // the former: the latter is visited below.
         if constraint.start_with != constraint.end_with {
-            accumulate_negative(constraints, desired, neighbor, position, accumulator, memo);
+            accumulate_negative(
+                constraints,
+                desired,
+                neighbor,
+                position,
+                accumulator,
+                memo,
+                states,
+            );
         }
     } else if constraint.center_with.is_some() {
         centered_from_start = true;
     } else if let Some(neighbor) = constraint.position_after {
-        accumulate_positive(constraints, desired, neighbor, position, accumulator, memo);
+        accumulate_positive(
+            constraints,
+            desired,
+            neighbor,
+            position,
+            accumulator,
+            memo,
+            states,
+        );
     }
 
     if constraint.end_with_panel {
@@ -1711,11 +1789,27 @@ fn accumulate_positive(
             accumulator.min_capped = true;
         }
     } else if let Some(neighbor) = constraint.end_with {
-        accumulate_positive(constraints, desired, neighbor, initial, accumulator, memo);
+        accumulate_positive(
+            constraints,
+            desired,
+            neighbor,
+            initial,
+            accumulator,
+            memo,
+            states,
+        );
     } else if constraint.center_with.is_some() {
         centered_from_end = true;
     } else if let Some(neighbor) = constraint.position_before {
-        accumulate_negative(constraints, desired, neighbor, initial, accumulator, memo);
+        accumulate_negative(
+            constraints,
+            desired,
+            neighbor,
+            initial,
+            accumulator,
+            memo,
+            states,
+        );
     }
 
     if centered_from_start && centered_from_end {
@@ -1723,7 +1817,15 @@ fn accumulate_positive(
         let center = position - desired[node] / 2.0;
         let edge = center - desired[neighbor] / 2.0;
         accumulator.min = accumulator.min.min(edge);
-        accumulate_positive(constraints, desired, neighbor, edge, accumulator, memo);
+        accumulate_positive(
+            constraints,
+            desired,
+            neighbor,
+            edge,
+            accumulator,
+            memo,
+            states,
+        );
     } else if constraint.is_center_anchored() {
         let center = position - desired[node] / 2.0;
         let upper = accumulator.max - center;
@@ -1731,6 +1833,7 @@ fn accumulate_positive(
         accumulator.max = upper.max(lower) * 2.0;
         accumulator.min = 0.0;
     }
+    states.entries.insert(key, *accumulator);
 }
 
 /// `RPGraph::AccumulateNegativeDesiredWidth` / `...Height`.
@@ -1741,9 +1844,15 @@ fn accumulate_negative(
     position: f32,
     accumulator: &mut Accumulator,
     memo: &mut TransformMemo,
+    states: &mut AccumulationMemo,
 ) {
     if let Some(transform) = exact_transform(constraints, desired, node, false, memo) {
         transform.apply(accumulator, position);
+        return;
+    }
+    let key = AccumulationKey::new(node, false, position, accumulator);
+    if let Some(output) = states.entries.get(&key).copied() {
+        *accumulator = output;
         return;
     }
     let constraint = constraints[node];
@@ -1763,12 +1872,28 @@ fn accumulate_negative(
         // If the AlignRightWith and AlignLeftWith nodes are the same, skip
         // the former: the latter is visited below.
         if constraint.end_with != constraint.start_with {
-            accumulate_positive(constraints, desired, neighbor, position, accumulator, memo);
+            accumulate_positive(
+                constraints,
+                desired,
+                neighbor,
+                position,
+                accumulator,
+                memo,
+                states,
+            );
         }
     } else if constraint.center_with.is_some() {
         centered_from_end = true;
     } else if let Some(neighbor) = constraint.position_before {
-        accumulate_negative(constraints, desired, neighbor, position, accumulator, memo);
+        accumulate_negative(
+            constraints,
+            desired,
+            neighbor,
+            position,
+            accumulator,
+            memo,
+            states,
+        );
     }
 
     if constraint.start_with_panel {
@@ -1779,11 +1904,27 @@ fn accumulate_negative(
             accumulator.max_capped = true;
         }
     } else if let Some(neighbor) = constraint.start_with {
-        accumulate_negative(constraints, desired, neighbor, initial, accumulator, memo);
+        accumulate_negative(
+            constraints,
+            desired,
+            neighbor,
+            initial,
+            accumulator,
+            memo,
+            states,
+        );
     } else if constraint.center_with.is_some() {
         centered_from_start = true;
     } else if let Some(neighbor) = constraint.position_after {
-        accumulate_positive(constraints, desired, neighbor, initial, accumulator, memo);
+        accumulate_positive(
+            constraints,
+            desired,
+            neighbor,
+            initial,
+            accumulator,
+            memo,
+            states,
+        );
     }
 
     if centered_from_start && centered_from_end {
@@ -1791,7 +1932,15 @@ fn accumulate_negative(
         let center = position + desired[node] / 2.0;
         let edge = center + desired[neighbor] / 2.0;
         accumulator.max = accumulator.max.max(edge);
-        accumulate_negative(constraints, desired, neighbor, edge, accumulator, memo);
+        accumulate_negative(
+            constraints,
+            desired,
+            neighbor,
+            edge,
+            accumulator,
+            memo,
+            states,
+        );
     } else if constraint.is_center_anchored() {
         let center = position + desired[node] / 2.0;
         let upper = accumulator.max - center;
@@ -1799,6 +1948,7 @@ fn accumulate_negative(
         accumulator.max = upper.max(lower) * 2.0;
         accumulator.min = 0.0;
     }
+    states.entries.insert(key, *accumulator);
 }
 
 /// `RPGraph::CalculateMeasureRectHorizontally` / `...Vertically`.
@@ -3074,6 +3224,28 @@ mod tests {
         assert!(
             elapsed < std::time::Duration::from_millis(250),
             "shared dependency chain took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn panel_centered_shared_dependency_chain_solves_in_linear_time() {
+        let n = 36;
+        let mut constraints = vec![AxisConstraints::default(); n];
+        constraints[0].center_with_panel = true;
+        for (i, constraint) in constraints.iter_mut().enumerate().skip(2) {
+            constraint.start_with = Some(i - 1);
+            constraint.end_with = Some(i - 2);
+        }
+        let desired = vec![10.0_f32; n];
+        let started = std::time::Instant::now();
+        let result = calculate_desired(&constraints, &desired);
+        let elapsed = started.elapsed();
+        assert_eq!(result, 10.0);
+        // Centered nodes use the literal traversal; its state memoization must
+        // keep the shared chain linear instead of re-walking every path.
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "centered shared dependency chain took {elapsed:?}"
         );
     }
 }
