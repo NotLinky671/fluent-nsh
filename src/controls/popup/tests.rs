@@ -131,7 +131,9 @@ fn escape(core: &mut Core<ApproxTextEngine>) -> bool {
     core.component_event(
         ROOT_ID,
         EventKind::KeyCommand,
-        &EventPayload::Value(PayloadValue::Number(u32::MAX as f64)),
+        &EventPayload::Value(PayloadValue::Number(
+            nsh_core::keymap::OVERLAY_ESCAPE as f64,
+        )),
     )
 }
 

@@ -1,5 +1,11 @@
 # Windows 组件库与独立样张验证记录
 
+## NSH 0.12.0 升级（2026-12-31）
+
+- 主库与 Showcase 统一使用 crates.io 的 NSH 0.12.0。六组浮层测试改用 `nsh_core::keymap::OVERLAY_ESCAPE`，Border 文档示例在响应式运行时内构建。Windows 工作区测试（含 530 项库测试）、格式、Clippy、独立样张构建与 `cargo deny --locked check` 通过。
+- Windows 上用 Clang、llvm-ar 和 Zig 提供的 `any-darwin-any` 头文件运行 `cargo check --workspace --all-targets --locked --target aarch64-apple-darwin` 通过。未在 macOS 上链接或运行原生窗口。
+- 在隐藏桌面用本次构建的 `target/debug/dialog.exe` 运行 `smoke_dialog_specimen.py --case standard`。正常动效与减少动效均有严格等宽断言失败。减少动效时 UIA 报告 Publish 和 Cancel 的宽度分别为 368 和 367 物理像素。仅在诊断进程中容许 1 物理像素差后，两种动效设置下的六种交互均通过。原探针断言未改，未确认该差异是否由升级引入。诊断输出位于本地 `target/nsh-012-dialog-bounds` 和 `target/nsh-012-dialog-reduced-bounds`。
+
 ## Expander 嵌套子控件键盘误触发修复（2026-12-30）
 
 基线：分支 `Expander` 的工作树 `.agents/worktrees/Expander`，上一提交 `7e3c1b7`；评审发现「内容区子控件的键盘操作会误触发 Expander」：键盘监听绑定在整个根节点，未判断焦点是否属于标题，而 NSH 0.11.1 会把焦点视图的键盘事件沿祖先节点分发，因此内层 Expander 或内容区控件按 Space / Enter 时，外层也会收到同一事件并切换收起。

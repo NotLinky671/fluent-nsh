@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-**Fluent NSH** 是一个以 Microsoft Fluent 2 / WinUI 3 为设计参考的 Rust 原生桌面组件库，基于 crates.io 发布的 Native Shell（`nsh-*` `0.11.1`）构建。
+**Fluent NSH** 是一个以 Microsoft Fluent 2 / WinUI 3 为设计参考的 Rust 原生桌面组件库，基于 crates.io 发布的 Native Shell（`nsh-*` `0.12.0`）构建。
 
 - **设计基准**：颜色、字体、间距、动效与控件默认值均对照 WinUI 模板，详见 [WinUI 样式规范](docs/winui-style-guide.md) 与 [Fluent token 快照](design/fluent-tokens.json)。
 - **平台与当前限制**：

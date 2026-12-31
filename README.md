@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-**Fluent NSH** is a Rust native desktop component library inspired by Microsoft Fluent 2 / WinUI 3, built on the published Native Shell (`nsh-*` `0.11.1`) crates.
+**Fluent NSH** is a Rust native desktop component library inspired by Microsoft Fluent 2 / WinUI 3, built on the published Native Shell (`nsh-*` `0.12.0`) crates.
 
 - **Design baseline**: Colors, typography, spacing, motion, and control defaults follow WinUI templates. See the [WinUI style guide](docs/winui-style-guide.md) and the [Fluent token snapshot](design/fluent-tokens.json).
 - **Platforms & current status**:

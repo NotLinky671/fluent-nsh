@@ -387,6 +387,8 @@ fn border_shell(settings: BorderSettings, child: Option<AnyElement>) -> impl Ele
 /// ```
 /// use fluent_nsh::controls::{BorderSettings, fluent_border};
 /// use nsh_core::prelude::*;
+/// # let runtime = nsh_core::element::Runtime::default();
+/// # let _entered = runtime.enter();
 ///
 /// let card = fluent_border(
 ///     BorderSettings::new()

@@ -1360,7 +1360,9 @@ fn light_dismiss_tip_closes_on_escape_with_light_dismiss_reason() {
     assert!(core.component_event(
         ROOT_ID,
         EventKind::KeyCommand,
-        &EventPayload::Value(PayloadValue::Number(u32::MAX as f64))
+        &EventPayload::Value(PayloadValue::Number(
+            nsh_core::keymap::OVERLAY_ESCAPE as f64
+        ))
     ));
     settle(&mut core, &mut tree, 4);
     assert!(tree.has_text("open=false reason=light-dismiss"));
