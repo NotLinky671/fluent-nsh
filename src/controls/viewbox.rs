@@ -14,8 +14,10 @@
 //! grid layer, observes the layer's natural size and the root's laid-out slot
 //! through `watch_measure`, and applies the resulting scale as a top-left
 //! transform over an in-flow sizer. The sizer reports the scaled size on
-//! auto axes and the natural size on constrained axes, so the parent's
-//! constraint stays visible in the root's slot and can be relaxed later.
+//! auto axes, the natural size on constrained axes, and the fit size asked
+//! for by the other axis when a maximum clamped a fit larger than the
+//! natural size, so the parent's constraint stays visible in the root's slot
+//! and can be relaxed later.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -245,6 +247,14 @@ struct LayoutState {
     last_frame: Size<f32>,
     width_constrained: bool,
     height_constrained: bool,
+    // A maximum along this axis clamped a fit target larger than the natural
+    // size (fixed height 200 with MaxWidth 200, say: the height asks for a
+    // 400-wide fit, the maximum clamps the slot to 200). The axis still
+    // reports a fit target instead of the natural size, so a relaxed
+    // maximum lets the slot grow again; the target comes from the other
+    // axis's fit, as if this axis were unconstrained.
+    width_fitted_above_natural: bool,
+    height_fitted_above_natural: bool,
 }
 
 fn size_of_points(size: Size<Points>) -> Size<f32> {
@@ -332,7 +342,12 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             height: content_length(content.height),
         };
 
-        let (width_constrained, height_constrained) = {
+        let (
+            width_constrained,
+            height_constrained,
+            width_fitted_above_natural,
+            height_fitted_above_natural,
+        ) = {
             let mut state = state.borrow_mut();
             // A CSS/Taffy layout has no separate available-size pass here:
             // an axis that the parent stretches (or an explicit width /
@@ -340,14 +355,19 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             // size different from the sizer used by the pass that produced
             // the frame; an auto axis makes the root exactly the sizer's
             // size (up to layout rounding). On a constrained axis the sizer
-            // reports the natural size instead of the scaled one, so the
-            // root's frame keeps tracking the constraint: when the
+            // normally reports the natural size instead of the scaled one,
+            // so the root's frame keeps tracking the constraint: when the
             // constraint is relaxed (MaxWidth 200 -> 400, say) the slot
             // grows with the natural sizer and the observed frame changes,
-            // which restores the natural scale. Sticky flags remember an
-            // axis once observed constrained, so it is not misread when a
-            // rounded size or a fully filled slot happens to equal the
-            // sizer.
+            // which restores the natural scale. A maximum that clamps a fit
+            // target larger than the natural size (fixed height 200 forcing
+            // a 400-wide fit under MaxWidth 200, say) is recorded separately:
+            // there the natural size would shrink the slot back below the
+            // maximum and pin the scale, so the axis keeps reporting the
+            // other axis's fit target instead. Sticky flags remember an axis
+            // once observed constrained or fit above its natural size, so it
+            // is not misread when a rounded size or a fully filled slot
+            // happens to equal the sizer.
             if observed != state.last_frame || content != state.last_natural {
                 if (observed.width - applied_width).abs() > LAYOUT_TOLERANCE {
                     state.width_constrained = true;
@@ -355,10 +375,25 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
                 if (observed.height - applied_height).abs() > LAYOUT_TOLERANCE {
                     state.height_constrained = true;
                 }
+                if observed.width + LAYOUT_TOLERANCE < applied_width
+                    && content.width + LAYOUT_TOLERANCE < observed.width
+                {
+                    state.width_fitted_above_natural = true;
+                }
+                if observed.height + LAYOUT_TOLERANCE < applied_height
+                    && content.height + LAYOUT_TOLERANCE < observed.height
+                {
+                    state.height_fitted_above_natural = true;
+                }
                 state.last_frame = observed;
                 state.last_natural = content;
             }
-            (state.width_constrained, state.height_constrained)
+            (
+                state.width_constrained,
+                state.height_constrained,
+                state.width_fitted_above_natural,
+                state.height_fitted_above_natural,
+            )
         };
 
         let available = Size {
@@ -378,18 +413,47 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             width: non_negative(content.width * scale.width),
             height: non_negative(content.height * scale.height),
         };
+        // The size each axis would take from the fit the other constraint
+        // asks for, with this axis treated as unconstrained. Used when a
+        // maximum clamped a fit target larger than the natural size.
+        let free_width_scale = compute_scale_factor(
+            Size {
+                width: f32::INFINITY,
+                height: available.height,
+            },
+            content,
+            stretch,
+            direction,
+        )
+        .width;
+        let free_height_scale = compute_scale_factor(
+            Size {
+                width: available.width,
+                height: f32::INFINITY,
+            },
+            content,
+            stretch,
+            direction,
+        )
+        .height;
         // A constrained axis reports the natural size so its slot still
         // reflects the parent's constraint (and a relaxation of that
-        // constraint grows the slot). An unconstrained axis reports the
-        // scaled size, so an auto-sized Viewbox takes the size WinUI's
-        // MeasureOverride would return.
+        // constraint grows the slot). When a maximum clamped a fit target
+        // larger than the natural size, it reports that fit target instead,
+        // so the slot stays at the maximum and follows it when relaxed. An
+        // unconstrained axis reports the scaled size, so an auto-sized
+        // Viewbox takes the size WinUI's MeasureOverride would return.
         let reported = Size {
-            width: if width_constrained {
+            width: if width_fitted_above_natural {
+                non_negative(content.width * free_width_scale)
+            } else if width_constrained {
                 content.width
             } else {
                 scaled.width
             },
-            height: if height_constrained {
+            height: if height_fitted_above_natural {
+                non_negative(content.height * free_height_scale)
+            } else if height_constrained {
                 content.height
             } else {
                 scaled.height
@@ -432,9 +496,11 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
     });
 
     // In-flow sizer: reports the scaled child size on auto axes so an
-    // auto-sized Viewbox takes the scaled size, and the natural size on
-    // constrained axes so the root's slot keeps reflecting the constraint.
-    // It is hidden: laid out, not painted, hit or announced.
+    // auto-sized Viewbox takes the scaled size, the natural size on
+    // constrained axes so the root's slot keeps reflecting the constraint,
+    // and the other axis's fit target when a maximum clamped a fit larger
+    // than the natural size. It is hidden: laid out, not painted, hit or
+    // announced.
     let applied_width_style = applied_sizer_width.clone();
     let applied_height_style = applied_sizer_height.clone();
     let sizer = view()
@@ -1991,6 +2057,213 @@ mod tests {
                 natural.width.0
             );
         }
+        assert!(!tree.animated, "constraint changes must not animate");
+    }
+
+    #[component]
+    fn FixedHeightMaxWidth200Specimen() -> impl IntoElement {
+        view().flex_col().items_start().child(
+            fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("art").w(px(100.0)).h(px(50.0)),
+            )
+            .h(px(200.0))
+            .max_w(px(200.0)),
+        )
+    }
+
+    #[component]
+    fn FixedHeightMaxWidth400Specimen() -> impl IntoElement {
+        view().flex_col().items_start().child(
+            fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("art").w(px(100.0)).h(px(50.0)),
+            )
+            .h(px(200.0))
+            .max_w(px(400.0)),
+        )
+    }
+
+    #[component]
+    fn FixedWidthMaxHeight200Specimen() -> impl IntoElement {
+        view().flex_col().items_start().child(
+            fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("art").w(px(50.0)).h(px(100.0)),
+            )
+            .w(px(200.0))
+            .max_h(px(200.0)),
+        )
+    }
+
+    #[component]
+    fn FixedWidthMaxHeight400Specimen() -> impl IntoElement {
+        view().flex_col().items_start().child(
+            fluent_viewbox(
+                ViewboxSettings::new(),
+                view().label("art").w(px(50.0)).h(px(100.0)),
+            )
+            .w(px(200.0))
+            .max_h(px(400.0)),
+        )
+    }
+
+    #[component]
+    fn MaxWidthWithFixedHeightSpecimen() -> impl IntoElement {
+        let max_width = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(100.0)).h(px(50.0)),
+                )
+                .h(px(200.0))
+                .max_w(move || px(max_width.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Relax")
+                    .on_press(move || max_width.set(400.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Middle")
+                    .on_press(move || max_width.set(300.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Tighten")
+                    .on_press(move || max_width.set(200.0)),
+            )
+    }
+
+    #[test]
+    fn fixed_height_with_max_width_scales_uniformly() {
+        // Natural 100 x 50 with a fixed height of 200 and a MaxWidth in a
+        // shrink-to-fit column: WinUI offers (MaxWidth, 200), so Uniform
+        // takes scale 2 at MaxWidth 200 (200 x 100) and scale 4 at 400
+        // (400 x 200). The constrained width must not collapse the sizer
+        // back to the natural 100 and pin the scale at 1.
+        for (max_width, root_size, scale) in [(200.0_f32, 200.0_f32, 2.0_f32), (400.0, 400.0, 4.0)]
+        {
+            let mut core = test_core();
+            let mut tree = Tree::default();
+            if max_width == 200.0 {
+                core.mount_root(&Root::new::<FixedHeightMaxWidth200Specimen>(|| ()));
+            } else {
+                core.mount_root(&Root::new::<FixedHeightMaxWidth400Specimen>(|| ()));
+            }
+            settle(&mut core, &mut tree);
+            let root = tree.root_of("art");
+            let stage = tree.stage_of("art");
+            assert_rect(
+                &tree,
+                root,
+                (0.0, 0.0, root_size, 200.0),
+                "fixed-height max-width root",
+            );
+            assert_eq!(
+                stage_scale(&tree, stage),
+                (scale, scale),
+                "fixed-height max-width {max_width} scale"
+            );
+            let scaled = (100.0 * scale, 50.0 * scale);
+            assert!(
+                (scaled.0 - root_size).abs() <= 0.01 && scaled.1 <= 200.0 + 0.01,
+                "content {scaled:?} fits {root_size} x 200"
+            );
+            assert_rect(
+                &tree,
+                stage,
+                (0.0, (200.0 - scaled.1) / 2.0, 100.0, 50.0),
+                "fixed-height max-width stage",
+            );
+            assert!(!tree.animated, "scaling must not animate");
+            assert!(
+                core.commit().is_none(),
+                "fixed-height max-width must settle"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_width_with_max_height_scales_uniformly() {
+        // The transposed case: natural 50 x 100, fixed width 200 and a
+        // MaxHeight: scale 2 at MaxHeight 200 (100 x 200) and scale 4 at 400
+        // (200 x 400).
+        for (max_height, root_size, scale) in [(200.0_f32, 200.0_f32, 2.0_f32), (400.0, 400.0, 4.0)]
+        {
+            let mut core = test_core();
+            let mut tree = Tree::default();
+            if max_height == 200.0 {
+                core.mount_root(&Root::new::<FixedWidthMaxHeight200Specimen>(|| ()));
+            } else {
+                core.mount_root(&Root::new::<FixedWidthMaxHeight400Specimen>(|| ()));
+            }
+            settle(&mut core, &mut tree);
+            let root = tree.root_of("art");
+            let stage = tree.stage_of("art");
+            assert_rect(
+                &tree,
+                root,
+                (0.0, 0.0, 200.0, root_size),
+                "fixed-width max-height root",
+            );
+            assert_eq!(
+                stage_scale(&tree, stage),
+                (scale, scale),
+                "fixed-width max-height {max_height} scale"
+            );
+            assert_rect(
+                &tree,
+                stage,
+                ((200.0 - 50.0 * scale) / 2.0, 0.0, 50.0, 100.0),
+                "fixed-width max-height stage",
+            );
+            assert!(!tree.animated, "scaling must not animate");
+            assert!(
+                core.commit().is_none(),
+                "fixed-width max-height must settle"
+            );
+        }
+    }
+
+    #[test]
+    fn relaxing_max_width_with_fixed_height_rescales() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MaxWidthWithFixedHeightSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 200.0), "initial root");
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+        assert_rect(&tree, stage, (0.0, 50.0, 100.0, 50.0), "initial stage");
+
+        press(&mut core, &mut tree, "Relax");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 400.0, 200.0), "relaxed root");
+        assert_eq!(stage_scale(&tree, stage), (4.0, 4.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 100.0, 50.0), "relaxed stage");
+
+        press(&mut core, &mut tree, "Middle");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 300.0, 200.0), "middle root");
+        assert_eq!(stage_scale(&tree, stage), (3.0, 3.0));
+        assert_rect(&tree, stage, (0.0, 25.0, 100.0, 50.0), "middle stage");
+
+        press(&mut core, &mut tree, "Tighten");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 200.0), "tightened root");
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+        assert_rect(&tree, stage, (0.0, 50.0, 100.0, 50.0), "tightened stage");
         assert!(!tree.animated, "constraint changes must not animate");
     }
 
