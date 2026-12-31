@@ -13,8 +13,9 @@
 //! override. This module measures the child in an out-of-flow `max-content`
 //! grid layer, observes the layer's natural size and the root's laid-out slot
 //! through `watch_measure`, and applies the resulting scale as a top-left
-//! transform over an in-flow sizer that reports the scaled size to the
-//! parent.
+//! transform over an in-flow sizer. The sizer reports the scaled size on
+//! auto axes and the natural size on constrained axes, so the parent's
+//! constraint stays visible in the root's slot and can be relaxed later.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -335,12 +336,18 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             let mut state = state.borrow_mut();
             // A CSS/Taffy layout has no separate available-size pass here:
             // an axis that the parent stretches (or an explicit width /
-            // height on the root) gives the root a size different from the
-            // sizer used by the pass that produced the frame; an auto axis
-            // makes the root exactly the sizer's size (up to layout
-            // rounding). Sticky flags remember an axis once observed
-            // constrained, so it is not misread when a rounded size or a
-            // fully filled slot happens to equal the sizer.
+            // height or a max/min constraint on the root) gives the root a
+            // size different from the sizer used by the pass that produced
+            // the frame; an auto axis makes the root exactly the sizer's
+            // size (up to layout rounding). On a constrained axis the sizer
+            // reports the natural size instead of the scaled one, so the
+            // root's frame keeps tracking the constraint: when the
+            // constraint is relaxed (MaxWidth 200 -> 400, say) the slot
+            // grows with the natural sizer and the observed frame changes,
+            // which restores the natural scale. Sticky flags remember an
+            // axis once observed constrained, so it is not misread when a
+            // rounded size or a fully filled slot happens to equal the
+            // sizer.
             if observed != state.last_frame || content != state.last_natural {
                 if (observed.width - applied_width).abs() > LAYOUT_TOLERANCE {
                     state.width_constrained = true;
@@ -371,6 +378,23 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             width: non_negative(content.width * scale.width),
             height: non_negative(content.height * scale.height),
         };
+        // A constrained axis reports the natural size so its slot still
+        // reflects the parent's constraint (and a relaxation of that
+        // constraint grows the slot). An unconstrained axis reports the
+        // scaled size, so an auto-sized Viewbox takes the size WinUI's
+        // MeasureOverride would return.
+        let reported = Size {
+            width: if width_constrained {
+                content.width
+            } else {
+                scaled.width
+            },
+            height: if height_constrained {
+                content.height
+            } else {
+                scaled.height
+            },
+        };
         // NSH rounds every frame's edges to device pixels in the layout
         // root's coordinates, so the natural size a child reports depends on
         // the fractional part of its containing block's position. A
@@ -387,11 +411,11 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
             height: snap(alignment_offset(observed.height, scaled.height)),
         };
 
-        if sizer_width.get_untracked() != scaled.width {
-            sizer_width.set(scaled.width);
+        if sizer_width.get_untracked() != reported.width {
+            sizer_width.set(reported.width);
         }
-        if sizer_height.get_untracked() != scaled.height {
-            sizer_height.set(scaled.height);
+        if sizer_height.get_untracked() != reported.height {
+            sizer_height.set(reported.height);
         }
         if scale_x.get_untracked() != scale.width {
             scale_x.set(scale.width);
@@ -407,9 +431,10 @@ fn build_viewbox(settings: ViewboxSettings, child: Option<AnyElement>) -> impl E
         }
     });
 
-    // In-flow sizer: reports the scaled child size to the parent so an
-    // auto-sized Viewbox takes the scaled size. It is hidden: laid out, not
-    // painted, hit or announced.
+    // In-flow sizer: reports the scaled child size on auto axes so an
+    // auto-sized Viewbox takes the scaled size, and the natural size on
+    // constrained axes so the root's slot keeps reflecting the constraint.
+    // It is hidden: laid out, not painted, hit or announced.
     let applied_width_style = applied_sizer_width.clone();
     let applied_height_style = applied_sizer_height.clone();
     let sizer = view()
@@ -865,7 +890,9 @@ mod tests {
 
         assert_rect(&tree, root, (0.0, 0.0, 200.0, 200.0), "Viewbox root");
         assert_rect(&tree, stage, (0.0, 75.0, 400.0, 100.0), "stage");
-        assert_rect(&tree, sizer, (0.0, 0.0, 200.0, 50.0), "sizer");
+        // Both axes are constrained, so the sizer reports the natural size
+        // and the root's slot keeps tracking the explicit box.
+        assert_rect(&tree, sizer, (0.0, 0.0, 400.0, 100.0), "sizer");
         assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
         assert!(
             origin_is_top_left(tree.style_of(stage).transform_origin),
@@ -959,7 +986,9 @@ mod tests {
         assert_rect(&tree, stage, (0.0, 75.0, 200.0, 100.0), "Uniform stage");
         assert_eq!(stage_scale(&tree, stage), (1.5, 1.5));
         let sizer = tree.sizer_of(tree.root_of("art"));
-        assert_rect(&tree, sizer, (0.0, 0.0, 300.0, 150.0), "Uniform sizer");
+        // Both axes are constrained by the explicit 300 × 300 box, so the
+        // sizer stays at the natural 200 × 100 size.
+        assert_rect(&tree, sizer, (0.0, 0.0, 200.0, 100.0), "Uniform sizer");
         assert!(!tree.animated);
 
         press(&mut core, &mut tree, "Fill");
@@ -969,7 +998,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(tree.root_of("art")),
-            (0.0, 0.0, 300.0, 300.0),
+            (0.0, 0.0, 200.0, 100.0),
             "Fill sizer",
         );
 
@@ -985,7 +1014,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(tree.root_of("art")),
-            (0.0, 0.0, 600.0, 300.0),
+            (0.0, 0.0, 200.0, 100.0),
             "UniformToFill sizer",
         );
 
@@ -1089,7 +1118,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(root),
-            (0.0, 0.0, 300.0, 150.0),
+            (0.0, 0.0, 100.0, 150.0),
             "width-stretched sizer",
         );
         assert!(!tree.animated);
@@ -1151,7 +1180,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(root),
-            (0.0, 0.0, 300.0, 75.0),
+            (0.0, 0.0, 400.0, 100.0),
             "grid-slot sizer",
         );
         assert_rect(&tree, stage, (0.0, 112.5, 400.0, 100.0), "grid-slot stage");
@@ -1255,7 +1284,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(tree.root_of("art")),
-            (0.0, 0.0, 200.0, 200.0),
+            (0.0, 0.0, 100.0, 100.0),
             "resized sizer",
         );
         assert!(
@@ -1370,7 +1399,7 @@ mod tests {
         assert_rect(
             &tree,
             tree.sizer_of(root),
-            (0.0, 0.0, 20.0, 10.0),
+            (0.0, 0.0, 100.0, 50.0),
             "resized sizer",
         );
         // Extra settle passes must leave the same settled layout (no
@@ -1391,10 +1420,8 @@ mod tests {
 
     /// The Gallery sample's content: a 15 DIP bordered Border around a column
     /// with four 40 × 10 colour rectangles, a 90 × 90 image and a caption.
-    #[component]
-    fn GalleryContentSpecimen() -> impl IntoElement {
-        let side = signal(200.0_f64);
-        let content = fluent_border(
+    fn gallery_content() -> impl Element + Styled {
+        fluent_border(
             BorderSettings::new()
                 .border_brush(AdaptiveColor::rgb(0x808080, 0x808080))
                 .border_thickness_all(15.0_f32),
@@ -1446,12 +1473,17 @@ mod tests {
                     )
                     .w_full(),
                 ),
-        );
+        )
+    }
+
+    #[component]
+    fn GalleryContentSpecimen() -> impl IntoElement {
+        let side = signal(200.0_f64);
         view()
             .flex_row()
             .items_start()
             .child(
-                fluent_viewbox(ViewboxSettings::new(), content)
+                fluent_viewbox(ViewboxSettings::new(), gallery_content())
                     .w(move || px(side.get() as f32))
                     .h(move || px(side.get() as f32))
                     .self_start(),
@@ -1460,6 +1492,26 @@ mod tests {
                 nsh_base::button()
                     .accessibility_label("Step")
                     .on_press(move || side.update(|v| *v -= 10.0)),
+            )
+    }
+
+    #[component]
+    fn GalleryMaxWidthSpecimen() -> impl IntoElement {
+        let max_width = signal(150.0_f32);
+        view()
+            .flex_row()
+            .items_start()
+            .child(
+                fluent_viewbox(ViewboxSettings::new(), gallery_content())
+                    .max_w(move || px(max_width.get()))
+                    .self_start(),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Toggle max width")
+                    .on_press(move || {
+                        max_width.update(|v| *v = if *v > 200.0 { 150.0 } else { 300.0 })
+                    }),
             )
     }
 
@@ -1596,17 +1648,361 @@ mod tests {
                 stage_frame.0
             );
             let sizer = xywh(&tree.frame_of(tree.sizer_of(root)));
+            // Both axes are constrained by the explicit Width/Height box, so
+            // the sizer keeps reporting the natural size; the scaled size is
+            // carried by the stage transform.
             assert!(
-                (sizer.2 - root_frame.2).abs() <= 1.0 && (sizer.3 - scaled_height).abs() <= 1.0,
-                "step {step}: sizer {sizer:?} vs scaled {root_frame:?} × {scaled_height}"
+                (sizer.2 - natural.width.0).abs() <= 1.0
+                    && (sizer.3 - natural.height.0).abs() <= 1.0,
+                "step {step}: sizer {sizer:?} vs natural {natural:?}"
             );
         }
         assert!(!tree.animated, "resizing must not animate");
+    }
+
+    #[component]
+    fn MaxWidthRelaxSpecimen() -> impl IntoElement {
+        let max_width = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(400.0)).h(px(100.0)),
+                )
+                .max_w(move || px(max_width.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Relax")
+                    .on_press(move || max_width.set(400.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Tighten")
+                    .on_press(move || max_width.set(200.0)),
+            )
+    }
+
+    #[test]
+    fn relaxing_a_size_constraint_restores_the_natural_size() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MaxWidthRelaxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "constrained root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "constrained stage");
+
+        press(&mut core, &mut tree, "Relax");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 400.0, 100.0), "relaxed root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "relaxed stage");
+
+        press(&mut core, &mut tree, "Tighten");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "tightened root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert!(!tree.animated, "constraint changes must not animate");
+    }
+
+    #[component]
+    fn MaxHeightRelaxSpecimen() -> impl IntoElement {
+        let max_height = signal(50.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(400.0)).h(px(100.0)),
+                )
+                .max_h(move || px(max_height.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Relax height")
+                    .on_press(move || max_height.set(200.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Tighten height")
+                    .on_press(move || max_height.set(50.0)),
+            )
+    }
+
+    #[test]
+    fn relaxing_a_height_constraint_restores_the_natural_size() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MaxHeightRelaxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "constrained root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+
+        press(&mut core, &mut tree, "Relax height");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 400.0, 100.0), "relaxed root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 400.0, 100.0), "relaxed stage");
+
+        press(&mut core, &mut tree, "Tighten height");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 50.0), "tightened root");
+        assert_eq!(stage_scale(&tree, stage), (0.5, 0.5));
+        assert!(!tree.animated, "constraint changes must not animate");
+    }
+
+    #[component]
+    fn MinWidthRelaxSpecimen() -> impl IntoElement {
+        let min_width = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(100.0)).h(px(50.0)),
+                )
+                .min_w(move || px(min_width.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Relax minimum")
+                    .on_press(move || min_width.set(50.0)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Tighten minimum")
+                    .on_press(move || min_width.set(200.0)),
+            )
+    }
+
+    #[test]
+    fn relaxing_a_minimum_size_restores_the_natural_size() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<MinWidthRelaxSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 100.0), "grown root");
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+
+        press(&mut core, &mut tree, "Relax minimum");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 100.0, 50.0), "natural root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 0.0, 100.0, 50.0), "natural stage");
+
+        press(&mut core, &mut tree, "Tighten minimum");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 200.0, 100.0), "grown again");
+        assert_eq!(stage_scale(&tree, stage), (2.0, 2.0));
+        assert!(!tree.animated, "constraint changes must not animate");
+    }
+
+    #[component]
+    fn ExactFillSpecimen() -> impl IntoElement {
+        let height = signal(200.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .gap(px(8.0))
+            .child(
+                fluent_viewbox(
+                    ViewboxSettings::new(),
+                    view().label("art").w(px(100.0)).h(px(50.0)),
+                )
+                .w(px(100.0))
+                .h(move || px(height.get())),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Resize height")
+                    .on_press(move || height.set(100.0)),
+            )
+    }
+
+    #[test]
+    fn an_explicit_axis_equal_to_the_natural_size_does_not_oscillate() {
+        // Width equals the natural 100 DIP while height is constrained to
+        // 200 DIP. The width axis must stay recognised as constrained, so
+        // Uniform keeps scale 1 instead of bouncing between two states.
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<ExactFillSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 100.0, 200.0), "exact-fill root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 75.0, 100.0, 50.0), "exact-fill stage");
+        for _ in 0..4 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            assert!(core.commit().is_none(), "exact-fill layout must be stable");
+        }
+
+        press(&mut core, &mut tree, "Resize height");
+        let root = tree.root_of("art");
+        let stage = tree.stage_of("art");
+        assert_rect(&tree, root, (0.0, 0.0, 100.0, 100.0), "resized root");
+        assert_eq!(stage_scale(&tree, stage), (1.0, 1.0));
+        assert_rect(&tree, stage, (0.0, 25.0, 100.0, 50.0), "resized stage");
+        assert!(!tree.animated, "resizing must not animate");
+    }
+
+    fn relax_gallery_max_width_at_pixel_ratio(ratio: f32) {
+        let mut core = test_core();
+        core.set_environment(nsh_core::element::Environment {
+            pixel_ratio: ratio,
+            ..Default::default()
+        });
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<GalleryMaxWidthSpecimen>(|| ()));
+        settle(&mut core, &mut tree);
+
+        let root = viewbox_root_of(&tree, "blue");
+        let stage = stage_of_root(&tree, root);
+        let natural = tree.frame_of(stage).size;
+        let text_heights = |tree: &Tree| {
+            let mut ids = tree.text_nodes.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.into_iter()
+                .map(|id| tree.frame_of(id).size.height.0)
+                .collect::<Vec<_>>()
+        };
+        let initial_text_heights = text_heights(&tree);
+        assert_eq!(initial_text_heights.len(), 1, "one caption");
+        assert!(!tree.animated, "Viewbox must not emit animation items");
+
+        // MaxWidth alternates between 150 and 300 while the height stays
+        // auto. Relaxing must grow the slot back to the natural width and
+        // restore scale 1 in one commit; tightening must clamp it again.
+        for step in 0..6 {
+            let relaxed = step % 2 == 0;
+            let id = tree.id("Toggle max width");
+            assert!(core.component_event(id, EventKind::Press, &EventPayload::None));
+            let before = core.work_counts();
+            let mut batches = 0;
+            loop {
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                let Some(batch) = core.commit() else {
+                    break;
+                };
+                batches += 1;
+                tree.apply(&batch.items);
+            }
+            let after = core.work_counts();
+            assert_eq!(batches, 1, "step {step} must settle in one commit batch");
+            // The first toggle settles in 21 layouts (two feedback rounds);
+            // the reverse toggle takes one more round as the constrained
+            // axis is rediscovered. The pixel-rounding loop would run the
+            // full virtual-round budget.
+            assert!(
+                after.layouts - before.layouts <= 40,
+                "step {step} ran {} layouts; a pixel-rounding feedback loop would run the full virtual-round budget",
+                after.layouts - before.layouts
+            );
+            assert!(
+                after.mount_items - before.mount_items <= 16,
+                "step {step} emitted {} mount items",
+                after.mount_items - before.mount_items
+            );
+            assert!(core.commit().is_none(), "step {step} left a pending commit");
+
+            let root = viewbox_root_of(&tree, "blue");
+            let stage = stage_of_root(&tree, root);
+            let root_frame = xywh(&tree.frame_of(root));
+            let stage_size = tree.frame_of(stage).size;
+            assert!(
+                (stage_size.width.0 - natural.width.0).abs() <= 0.01
+                    && (stage_size.height.0 - natural.height.0).abs() <= 0.01,
+                "step {step}: natural size moved to {:?} from {natural:?}",
+                stage_size
+            );
+            let heights = text_heights(&tree);
+            assert!(
+                heights
+                    .iter()
+                    .all(|height| (height - initial_text_heights[0]).abs() <= 0.01),
+                "step {step}: caption height flipped to {heights:?} from {initial_text_heights:?}"
+            );
+            let (sx, sy) = stage_scale(&tree, stage);
+            let expected_scale = root_frame.2 / natural.width.0;
+            assert!(
+                (sx - expected_scale).abs() <= 0.005 && (sy - expected_scale).abs() <= 0.005,
+                "step {step}: scale ({sx}, {sy}) vs expected {expected_scale}"
+            );
+            if relaxed {
+                assert!(
+                    (root_frame.2 - natural.width.0).abs() <= 1.0,
+                    "step {step}: relaxed slot width {} vs natural {}",
+                    root_frame.2,
+                    natural.width.0
+                );
+                assert!(
+                    (sx - 1.0).abs() <= 0.005,
+                    "step {step}: relaxed scale {sx} must return to 1"
+                );
+            } else {
+                assert!(
+                    (root_frame.2 - 150.0).abs() <= 1.0,
+                    "step {step}: tightened slot width {} vs 150",
+                    root_frame.2
+                );
+            }
+            let scaled_height = natural.height.0 * sy;
+            let centered_y = (root_frame.3 - scaled_height) / 2.0;
+            let stage_frame = xywh(&tree.frame_of(stage));
+            assert!(
+                (stage_frame.1 - centered_y).abs() <= 0.5 / ratio + 0.01,
+                "step {step}: offset y {} vs centered {centered_y}",
+                stage_frame.1
+            );
+            let sizer = xywh(&tree.frame_of(tree.sizer_of(root)));
+            // Width is constrained by MaxWidth and reports the natural width;
+            // height is auto and reports the scaled height.
+            assert!(
+                (sizer.2 - natural.width.0).abs() <= 1.0 && (sizer.3 - scaled_height).abs() <= 1.0,
+                "step {step}: sizer {sizer:?} vs natural width {} and scaled height {scaled_height}",
+                natural.width.0
+            );
+        }
+        assert!(!tree.animated, "constraint changes must not animate");
     }
 
     #[test]
     fn resizing_gallery_content_settles_without_relayout_feedback() {
         resize_gallery_at_pixel_ratio(1.0);
         resize_gallery_at_pixel_ratio(1.25);
+    }
+
+    #[test]
+    fn relaxing_gallery_max_width_settles_without_relayout_feedback() {
+        relax_gallery_max_width_at_pixel_ratio(1.0);
+        relax_gallery_max_width_at_pixel_ratio(1.25);
     }
 }
