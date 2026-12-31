@@ -54,6 +54,7 @@ mod toggle_input;
 mod toggle_switch;
 mod variable_sized_wrap_grid;
 mod viewbox;
+mod wrap_panel;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
@@ -146,6 +147,10 @@ pub use self::variable_sized_wrap_grid::{
 };
 pub use self::viewbox::{
     Stretch, StretchDirection, ViewboxSettings, fluent_viewbox, fluent_viewbox_empty,
+};
+pub use self::wrap_panel::{
+    WrapPanelBuilder, WrapPanelItemsStretch, WrapPanelOrientation, WrapPanelSettings,
+    fluent_wrap_panel,
 };
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
