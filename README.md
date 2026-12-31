@@ -63,6 +63,7 @@ See the component table below for all available `--bin` targets.
 | Slider | `fluent_slider` | [slider.md](docs/controls/slider.md) | `slider` |
 | Canvas | `fluent_canvas`, `CanvasSettings`, `CanvasBuilder` | [canvas.md](docs/controls/canvas.md) | `canvas` |
 | Grid | `fluent_grid`, `GridSettings`, `GridBuilder`, `GridLength` | [grid.md](docs/controls/grid.md) | `grid` |
+| Viewbox | `fluent_viewbox`, `fluent_viewbox_empty`, `ViewboxSettings`, `Stretch`, `StretchDirection` | [viewbox.md](docs/controls/viewbox.md) | `viewbox` |
 | StackPanel | `fluent_stack_panel`, `StackPanelSettings`, `StackPanelBuilder`, `StackPanelOrientation` | [stack-panel.md](docs/controls/stack-panel.md) | `stack_panel` |
 | ComboBox (select only) | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
@@ -84,6 +85,8 @@ Slider `Ticks` start at the lower bound and keep the maximum reachable even with
 Canvas is WinUI's absolute-positioning panel: children are placed by `Canvas.Left`, `Canvas.Top` and `Canvas.ZIndex`, measured with unbounded space and never clipped. It reports a 0 × 0 desired size, paints an optional `Panel.Background` (transparent by default), and has no template, visual states or animation, so reactive offsets, stacking and background changes apply immediately. See [canvas.md](docs/controls/canvas.md).
 
 Grid is WinUI's row and column panel: `RowDefinitions` / `ColumnDefinitions` take `Auto`, star and pixel `GridLength` values, `RowSpacing` / `ColumnSpacing`, padding, border brush and thickness, `CornerRadius` and `Background` style it, and each child carries reactive zero-based `row`, `column`, `row_span`, `column_span` and `z_index` placement. Definitions become NSH CSS grid tracks and every child receives explicit grid lines. Empty definitions overlap children in one cell, clamping follows WinUI, and Grid has no template, visual states or animation. See [grid.md](docs/controls/grid.md).
+
+Viewbox is WinUI's content scaler: it measures its single child with unbounded space, then scales it into its own slot by `Stretch` (`None` / `Fill` / `Uniform` / `UniformToFill`) and `StretchDirection` (`Both` / `UpOnly` / `DownOnly`). The scaled result is centered in a larger slot, clipped at the top-left of a smaller one, and reported through an in-flow sizer so auto-sized Viewboxes follow the scaled size. It derives from `FrameworkElement`, not `Control`, and has no template, visual states or animation. See [viewbox.md](docs/controls/viewbox.md).
 
 StackPanel is WinUI's single-line stacking panel: `Orientation` (default `Vertical`) stacks children top to bottom or start to end, `Spacing` (default `0`, negative allowed to overlap) separates visible children, and `Padding`, border brush and thickness, `CornerRadius` and `Background` style the panel. Children keep their desired size along the stacking axis and never shrink; overflowing content is clipped to the panel bounds, hidden children take no space or gap, and StackPanel has no template, visual states or animation. See [stack-panel.md](docs/controls/stack-panel.md).
 
