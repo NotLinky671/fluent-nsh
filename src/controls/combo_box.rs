@@ -435,7 +435,7 @@ pub(super) fn combo_box_field(
                         })
                         .accessibility_elements_hidden(true),
                 )
-                .child(text(entry.title.clone()).truncate())
+                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)).truncate())
                 // NSH commits rows on desktop pointer-down. The selected
                 // row can close on release since its value is already set.
                 .child(
@@ -561,7 +561,7 @@ pub(super) fn combo_box_field(
                 )
                 .child(
                     view()
-                        .flex_grow(1.0)
+                        .flex_1()
                         .min_w(px(0.0))
                         .h(px(TRIGGER_HEIGHT))
                         .flex()
@@ -574,6 +574,8 @@ pub(super) fn combo_box_field(
                                     .map(|title| title.to_string())
                                     .unwrap_or_else(|| placeholder.to_string())
                             })
+                            .flex_1()
+                            .min_w(px(0.0))
                             .truncate()
                             .text_size(px(14.0))
                             // Match the header's line box so the single-line clip
@@ -687,6 +689,57 @@ mod tests {
                 ))
             }),
         )
+    }
+
+    #[component]
+    fn LongTitle() -> impl IntoElement {
+        const TITLE: &str = "SystemControlBackgroundChromeMediumLowBrush";
+        view().w(px(196.0)).child(fluent_combo_box(
+            "PaneBackground",
+            "",
+            vec![SelectItem::new(TITLE, TITLE)],
+            signal(Some(SharedString::from(TITLE))),
+            false,
+            |_| {},
+        ))
+    }
+
+    #[test]
+    fn long_title_truncates_inside_the_trigger() {
+        use nsh_core::{Core, MountItem, Points, Size, element::Root};
+        #[cfg(windows)]
+        let engine = nsh_platform_windows::DWriteTextEngine::default();
+        #[cfg(not(windows))]
+        let engine = nsh_core::ApproxTextEngine;
+        let mut core = Core::new(
+            engine,
+            Size {
+                width: Points(360.),
+                height: Points(400.),
+            },
+        );
+        core.mount_root(&Root::new::<LongTitle>(|| ()));
+        let batch = core.commit().unwrap();
+        let content = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::Text { text, content, .. }
+                    if text.text == "SystemControlBackgroundChromeMediumLowBrush" =>
+                {
+                    Some(content)
+                }
+                _ => None,
+            })
+            .expect("missing the selected title");
+        // A 196 DIP field leaves room for the title beside the borders, the
+        // 12 DIP inset and the 38 DIP chevron column.
+        assert!(content.size.width.0 > 0.0);
+        assert!(
+            content.size.width.0 <= 146.0,
+            "title measured {} DIP wide inside a 196 DIP field",
+            content.size.width.0
+        );
     }
 
     #[test]
