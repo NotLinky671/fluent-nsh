@@ -169,6 +169,48 @@ impl Tree {
         &self.entries[&id]
     }
 
+    fn text_node(&self, expected: &str) -> NodeId {
+        self.entries
+            .iter()
+            .find_map(|(id, entry)| (entry.text.as_deref() == Some(expected)).then_some(*id))
+            .unwrap_or_else(|| panic!("text node {expected:?}"))
+    }
+
+    /// The pane root around the text `expected`: the nearest clipped
+    /// ancestor.
+    fn pane_with(&self, expected: &str) -> NodeId {
+        let mut node = self.text_node(expected);
+        loop {
+            let entry = self.entry(node);
+            if entry.clip.is_some() {
+                return node;
+            }
+            node = entry
+                .parent
+                .unwrap_or_else(|| panic!("no pane around {expected:?}"));
+        }
+    }
+
+    /// The SplitView root holding `pane`: the pane root's parent.
+    fn split_view_root(&self, pane: NodeId) -> NodeId {
+        self.entry(pane).parent.expect("SplitView root above pane")
+    }
+
+    /// The views a key on `from` reaches, in order: `from` and its parents
+    /// up to the window root, as `Core::key_path` builds it.
+    fn key_path(&self, from: NodeId) -> Vec<NodeId> {
+        let mut path = Vec::new();
+        let mut node = Some(from);
+        while let Some(id) = node {
+            if id == ROOT_ID {
+                break;
+            }
+            path.push(id);
+            node = self.entries.get(&id).and_then(|entry| entry.parent);
+        }
+        path
+    }
+
     fn by_label(&self, label: &str) -> Option<NodeId> {
         self.entries
             .iter()
@@ -298,6 +340,20 @@ fn key_event(key: &'static str) -> KeyEvent {
     event.key = key.into();
     event.default_prevented = true;
     event
+}
+
+/// Delivers one Escape the way the engine does: the focused view's listener
+/// first, then every ancestor's listener, from one platform event.
+fn press_escape_along(
+    core: &mut Core<ApproxTextEngine>,
+    tree: &Tree,
+    from: NodeId,
+    event: &KeyEvent,
+) {
+    let payload = EventPayload::Key(event.clone());
+    for node in tree.key_path(from) {
+        core.component_event(node, EventKind::KeyDown, &payload);
+    }
 }
 
 fn near(actual: f32, expected: f32) -> bool {
@@ -631,6 +687,129 @@ fn Cancelable() -> impl IntoElement {
                     .on_press(move || open.set(true)),
             )
             .child(text(move || log.get())),
+    )
+}
+
+fn nested_host(
+    outer_mode: SplitViewDisplayMode,
+    inner_mode: SplitViewDisplayMode,
+    inner_open: bool,
+    veto_inner: bool,
+    inner_in_content: bool,
+) -> View {
+    let outer_open = signal(true);
+    let inner_is_open = signal(inner_open);
+    let outer_log = signal(SharedString::from("outer:"));
+    let inner_log = signal(SharedString::from("inner:"));
+    let push_outer = move |tag: &str| {
+        outer_log.update(|s| *s = SharedString::from(format!("{s}{tag};")));
+    };
+    let push_inner = move |tag: &str| {
+        inner_log.update(|s| *s = SharedString::from(format!("{s}{tag};")));
+    };
+    let outer_events = SplitViewEvents::new()
+        .on_pane_opening(move || push_outer("opening"))
+        .on_pane_opened(move || push_outer("opened"))
+        .on_pane_closing(move || {
+            push_outer("closing");
+            false
+        })
+        .on_pane_closed(move || push_outer("closed"));
+    let inner_events = SplitViewEvents::new()
+        .on_pane_opening(move || push_inner("opening"))
+        .on_pane_opened(move || push_inner("opened"))
+        .on_pane_closing(move || {
+            push_inner("closing");
+            veto_inner
+        })
+        .on_pane_closed(move || push_inner("closed"));
+    let inner = fluent_split_view_with_events(
+        inner_is_open,
+        SplitViewSettings::new().display_mode(inner_mode),
+        move |next| inner_is_open.set(next),
+        inner_events,
+        view().child(text("InnerPane")),
+        view().child(text("InnerContent")),
+    );
+    let pane = view().flex_col().child(text("OuterPane"));
+    let content = view().flex_col().child(text("OuterContent"));
+    let (pane, content) = if inner_in_content {
+        (pane, content.child(inner))
+    } else {
+        (pane.child(inner), content)
+    };
+    let outer = fluent_split_view_with_events(
+        outer_open,
+        SplitViewSettings::new().display_mode(outer_mode),
+        move |next| outer_open.set(next),
+        outer_events,
+        pane,
+        content,
+    );
+    view()
+        .flex_col()
+        .child(outer)
+        .child(text(move || outer_log.get()))
+        .child(text(move || inner_log.get()))
+}
+
+#[component]
+fn Nested() -> impl IntoElement {
+    provide_context(FluentTheme::system());
+    nested_host(
+        SplitViewDisplayMode::Overlay,
+        SplitViewDisplayMode::Overlay,
+        true,
+        false,
+        false,
+    )
+}
+
+#[component]
+fn NestedContent() -> impl IntoElement {
+    provide_context(FluentTheme::system());
+    nested_host(
+        SplitViewDisplayMode::Overlay,
+        SplitViewDisplayMode::Overlay,
+        true,
+        false,
+        true,
+    )
+}
+
+#[component]
+fn NestedInlineInner() -> impl IntoElement {
+    provide_context(FluentTheme::system());
+    nested_host(
+        SplitViewDisplayMode::Overlay,
+        SplitViewDisplayMode::Inline,
+        true,
+        false,
+        false,
+    )
+}
+
+#[component]
+fn NestedVetoInner() -> impl IntoElement {
+    provide_context(FluentTheme::system());
+    nested_host(
+        SplitViewDisplayMode::Overlay,
+        SplitViewDisplayMode::Overlay,
+        true,
+        true,
+        false,
+    )
+}
+
+#[component]
+fn NestedClosedInner() -> impl IntoElement {
+    provide_context(FluentTheme::system());
+    nested_host(
+        SplitViewDisplayMode::Overlay,
+        SplitViewDisplayMode::Overlay,
+        false,
+        false,
+        false,
     )
 }
 
@@ -2756,4 +2935,142 @@ fn events_fire_in_winui_order_without_tail_callback() {
     assert!(core.component_event(toggle, EventKind::Press, &EventPayload::None));
     settle(&mut core, &mut tree);
     assert!(tree.has_text("opening;opened;"));
+}
+
+#[test]
+fn nested_escape_closes_only_the_inner_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Nested>(|| ()));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("outer:"));
+    assert!(tree.has_text("inner:"));
+    assert_eq!(tree.entry(tree.pane_with("OuterPane")).hidden, Some(false));
+    assert_eq!(tree.entry(tree.pane_with("InnerPane")).hidden, Some(false));
+
+    // Focus is in the inner pane: one Escape reaches the inner SplitView
+    // root first, then the outer one.
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+
+    assert!(tree.has_text("inner:closing;closed;"));
+    assert!(
+        tree.has_text("outer:"),
+        "the inner pane marks the Escape handled before it closes, so the outer pane stays open"
+    );
+    assert!(!tree.has_text("outer:closing;"));
+    assert_eq!(tree.entry(tree.pane_with("OuterPane")).hidden, Some(false));
+}
+
+#[test]
+fn nested_in_content_escape_closes_only_the_inner_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<NestedContent>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+
+    assert!(tree.has_text("inner:closing;closed;"));
+    assert!(tree.has_text("outer:"));
+}
+
+#[test]
+fn nested_second_escape_closes_the_outer_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Nested>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("inner:closing;closed;"));
+    assert!(tree.has_text("outer:"));
+
+    // The inner pane is closed: the next press, with the same KeyEvent value,
+    // reaches the outer SplitView and closes its pane.
+    let outer_root = tree.split_view_root(tree.pane_with("OuterPane"));
+    press_escape_along(&mut core, &tree, outer_root, &escape);
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("outer:closing;closed;"));
+}
+
+#[test]
+fn closed_inner_does_not_keep_same_turn_escape_from_the_outer_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<Nested>(|| ()));
+    settle(&mut core, &mut tree);
+
+    // Two presses in one turn, each reaching the inner pane's view first:
+    // the first closes the inner pane; the second finds it closed and goes
+    // on to the outer pane.
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("inner:closing;closed;"));
+    assert!(tree.has_text("outer:closing;closed;"));
+}
+
+#[test]
+fn non_dismissible_inner_does_not_take_escape_from_the_outer_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<NestedInlineInner>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+
+    // Inline panes do not light dismiss on Escape, so they do not mark it
+    // handled and the outer Overlay pane closes.
+    assert!(tree.has_text("outer:closing;closed;"));
+    assert!(tree.has_text("inner:"));
+}
+
+#[test]
+fn vetoed_inner_close_still_takes_the_escape() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<NestedVetoInner>(|| ()));
+    settle(&mut core, &mut tree);
+
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+
+    // `PaneClosing` vetoes the inner close after the inner SplitView marked
+    // the Escape handled: the outer pane stays open.
+    assert!(tree.has_text("inner:closing;"));
+    assert!(tree.has_text("outer:"));
+}
+
+#[test]
+fn closed_inner_does_not_take_escape_from_the_outer_pane() {
+    let mut core = test_core();
+    let mut tree = Tree::default();
+    core.mount_root(&Root::new::<NestedClosedInner>(|| ()));
+    settle(&mut core, &mut tree);
+    assert!(tree.has_text("outer:"));
+    assert!(tree.has_text("inner:"));
+
+    let escape = key_event("Escape");
+    let from = tree.text_node("InnerPane");
+    press_escape_along(&mut core, &tree, from, &escape);
+    settle(&mut core, &mut tree);
+
+    assert!(tree.has_text("outer:closing;closed;"));
+    assert!(tree.has_text("inner:"));
 }

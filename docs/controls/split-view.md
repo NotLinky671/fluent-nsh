@@ -99,7 +99,7 @@ fluent_split_view_with_events(
 | 打开/关闭途中切换 `is_pane_open` 或模式 | 新故事板从起态重新开始（打开故事板从固定起始帧；关闭从当前 live 帧） | 同步 | 随模式更新 | 同上 | 新请求各自触发对应事件 |
 | 减少动效 | 直接落到终态 | 同左 | 按终态 | 同上 | 事件仍触发，不排帧 |
 
-轻关闭的三条路径一致：按下遮罩、在根节点按下 Escape（不重复、且不是被下层消费的默认事件）、根节点尺寸变化（忽略首次布局）。三者都先调用 `PaneClosing`，返回 `true` 则保持打开；通过后设置 `dismissing` 防止重复请求，并调用 `change(false)`。应用通过 UIA `Invoke` 或直接改信号关闭不走 `request_dismiss`，因此不受 veto 影响，探针在 `Veto close = On` 下验证了这一点。
+轻关闭的三条路径一致：按下遮罩、在根节点按下 Escape（不重复、且不是被下层消费的默认事件）、根节点尺寸变化（忽略首次布局）。三者都先调用 `PaneClosing`，返回 `true` 则保持打开；通过后设置 `dismissing` 防止重复请求，并调用 `change(false)`。应用通过 UIA `Invoke` 或直接改信号关闭不走 `request_dismiss`，因此不受 veto 影响，探针在 `Veto close = On` 下验证了这一点。Escape 在可轻关闭的面板之间是「已处理」语义的：NSH 把同一按键沿焦点路径发给每个祖先视图（`Core::key_path`），因此最内层可轻关闭且打开的面板在尝试关闭前先认领该次按键（对应 `CSplitView::OnKeyDown` 先置 `m_bHandled` 再 `TryCloseLightDismissiblePane`），外层 SplitView 看到同一 `KeyEvent` 的认领后不再关闭自己的面板；`PaneClosing` 取消关闭仍保持认领，不可轻关闭或已关闭的内层不认领，认领在本次回合的提交轮（`after_render`）结束时清除，同一回合内内层再次收到同一按键时若已不能轻关闭会主动释放认领。
 
 ## 动效
 
@@ -137,13 +137,14 @@ WinUI 动画模板的三条空间通道与遮罩不透明度：`PaneTransform.Tr
 - 打开 `Overlay` / `CompactOverlay` 时，面板根在下一渲染帧后取得焦点（`after_render(pane_ref.focus())`）；关闭（Escape、遮罩按压、尺寸变化，或应用改 `is_pane_open`）时若焦点由打开取得，则返回 `focus_return` 指定的元素，没有指定则面板失焦。`focus_return` 是 NSH 扩展，因为 NSH 不能查询 WinUI 的「打开前焦点元素」。探针验证关闭后 `Toggle pane` 的 `HasKeyboardFocus` 为真。
 - 面板关闭隐藏（`Overlay` / `Inline`）时对辅助技术与命中隐藏（`accessibility_elements_hidden` / `invisible`），不可聚焦；面板根仅在可轻关闭且打开且显示时可聚焦。面板内的按钮与文字保持调用方提供的 UIA 角色和名称（探针读取 `Pane item` 按钮并在 `Inline` / `CompactInline` / `Overlay` 打开时点击它）。
 - Escape 只在模式可轻关闭且打开时由根节点捕获（`capture_keys`），按下且未被更深的输入消费时触发轻关闭；重复按键不重复请求。`Inline` / `CompactInline` 的 Escape 与内容区按压不关闭面板，探针已断言。
+- 嵌套 SplitView 按一次 Escape 只关闭最内层可轻关闭的面板：内层根节点先于外层收到同一按键（NSH 的 `key_path` 从焦点视图向上），内层认领后外层不再处理；内层关闭、`PaneClosing` 取消、内层处于 Inline 或已关闭、以及随后同回合或下一回合的第二次 Escape 分别由单测覆盖（`nested_*`、`closed_inner_*`、`non_dismissible_inner_*`、`vetoed_inner_*`）。
 - 轻关闭层是 `focusable(false)`、`accessibility_elements_hidden(true)` 的透明层，不进入 Tab 顺序，也不重复暴露到 UIA。
 - 高对比度下描边 `HCPaneBorder` 只作为绘制元素，对辅助技术隐藏。
 
 ## 已知限制与偏差
 
 - **焦点**：WinUI 打开时把焦点移到面板内首个可聚焦元素，关闭时恢复到打开前的焦点；NSH 没有「首个可聚焦后代」查询，面板根自身作为焦点停靠点，可能聚焦到面板容器而不是第一个内部控件。`focus_return` 需调用方显式提供。
-- **键盘**：没有 Tab 循环陷阱、手柄方向键焦点导航、SplitView 边界外的外层轻关闭层，也没有返回键集成；仅遮罩按压、Escape 与尺寸变化三条轻关闭路径。
+- **键盘**：没有 Tab 循环陷阱、手柄方向键焦点导航、SplitView 边界外的外层轻关闭层，也没有返回键集成；仅遮罩按压、Escape 与尺寸变化三条轻关闭路径。NSH 不提供停止冒泡的接口，嵌套 Escape 的已处理认领按 `key_path` 顺序在同一回合内生效；同一提交轮结束前若把内容完全相同的 `KeyEvent` 只派发给外层（绕过引擎真实派发或焦点已离开内层子树），会被当作同一次按键，真实平台的不同按键事件带各自时间戳故不会碰撞。
 - **遮罩**：`LightDismissOverlayMode=Auto` 在桌面等同 `Off`（没有 Xbox 检测）；`On` 只是视觉遮罩，命中层在可轻关闭且打开时始终存在。高对比度遮罩用主题窗口色 60% 近似系统窗口色，未在真实系统高对比度主题下逐像素核对。
 - **Auto 长度**：`OpenPaneLength="Auto"` 使用面板根的自然宽度（含描边）；WinUI 测量的是 `Pane` 元素本身（`m_paneMeasuredLength`），两者在 `Pane` 没有外边距/外部边框时一致。探针的 Auto 面板实测 122.67 DIP。
 - **描边**：默认 `BorderThickness` 固定为 `SplitViewLeftBorderThemeThickness`（内侧边 1 DIP）；`Right` 放置时 `HCPaneBorder` 移到面板左缘，但调用方显式设置的 `border_thickness` 不会自动镜像，左放置的默认值在右放置下面是面板右边（窗口边）。普通主题默认画笔透明所以默认外观无差异；高对比度 `HCPaneBorder` 已在两侧验证。

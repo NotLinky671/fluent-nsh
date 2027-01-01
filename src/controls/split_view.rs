@@ -37,7 +37,9 @@
 //! button integration. `OpenPaneLength = Auto` uses the pane root's natural
 //! width, which includes its border thickness.
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nsh_core::{
     ClipInset, KeyCapture, KeyEvent,
@@ -868,6 +870,77 @@ fn transition_duration_ms(
     }
 }
 
+thread_local! {
+    /// The Escape transition a light-dismissible SplitView took, and which
+    /// instance took it. NSH delivers a key to the focused view and every
+    /// enabled ancestor in one pass (`Core::key_path`), so the outer pane of
+    /// a nested SplitView hears the Escape the inner pane closed on. As
+    /// WinUI's routed `KeyDown` marks the event handled before it tries to
+    /// close, the innermost pane that can light dismiss claims the
+    /// transition and the outer panes leave it alone.
+    static ESCAPE_TAKEN: RefCell<Option<TakenEscape>> = const { RefCell::new(None) };
+}
+
+/// One SplitView's claim on an Escape transition.
+#[derive(Clone)]
+struct TakenEscape {
+    event: KeyEvent,
+    instance: u64,
+}
+
+/// Names each SplitView instance in [`ESCAPE_TAKEN`].
+static NEXT_SPLIT_VIEW: AtomicU64 = AtomicU64::new(1);
+
+/// Whether `instance` should leave this Escape alone because a SplitView
+/// inside it, later on the same key path, already took it. A claim from
+/// another press is dropped.
+fn escape_taken_by_inner(instance: u64, event: &KeyEvent) -> bool {
+    ESCAPE_TAKEN.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match slot.as_ref() {
+            Some(taken) if taken.event != *event => {
+                *slot = None;
+                false
+            }
+            Some(taken) => taken.instance != instance,
+            None => false,
+        }
+    })
+}
+
+/// Drops `instance`'s claim on `event`, when it still holds it: a pane that
+/// can no longer light dismiss does not take Escape, so an outer SplitView
+/// must hear it.
+fn release_escape(instance: u64, event: &KeyEvent) {
+    ESCAPE_TAKEN.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|taken| taken.instance == instance && taken.event == *event)
+        {
+            *slot = None;
+        }
+    });
+}
+
+/// Marks `event` handled by `instance` before the close is attempted, as
+/// `CSplitView::OnKeyDown` sets `m_bHandled` before
+/// `TryCloseLightDismissiblePane`.
+fn take_escape(instance: u64, event: &KeyEvent) {
+    ESCAPE_TAKEN.with(|slot| {
+        *slot.borrow_mut() = Some(TakenEscape {
+            event: event.clone(),
+            instance,
+        });
+    });
+    // The claim covers the turn this event reaches the views in. A commit
+    // round ends it, so a later press that happens to carry an equal
+    // `KeyEvent` (synthetic input, a test) starts unclaimed.
+    after_render(|| {
+        ESCAPE_TAKEN.with(|slot| *slot.borrow_mut() = None);
+    });
+}
+
 /// WinUI's `SplitView` with a controlled `IsPaneOpen`.
 ///
 /// `is_pane_open` is the value shown; requests to change it (the
@@ -1257,9 +1330,23 @@ pub fn fluent_split_view_with_events(
         );
     }
 
+    let instance = NEXT_SPLIT_VIEW.fetch_add(1, Ordering::Relaxed);
     let key_dismiss = {
         let request = Rc::clone(&request_dismiss);
-        move || request()
+        move |event: &KeyEvent| {
+            let can_light_dismiss = settings.display_mode.get_untracked().is_light_dismissible()
+                && is_open.get_untracked()
+                && !dismissing.get_untracked();
+            if !can_light_dismiss {
+                release_escape(instance, event);
+                return;
+            }
+            if escape_taken_by_inner(instance, event) {
+                return;
+            }
+            take_escape(instance, event);
+            request();
+        }
     };
     view()
         .relative()
@@ -1282,7 +1369,7 @@ pub fn fluent_split_view_with_events(
             if event.repeat || !event.default_prevented || event.key.as_ref() != "Escape" {
                 return;
             }
-            key_dismiss();
+            key_dismiss(event);
         })
         .child(content_area)
         .child(pane_root)
