@@ -66,6 +66,7 @@ cargo run -p fluent-nsh-showcase --bin number_box --locked
 | Viewbox | `fluent_viewbox`, `fluent_viewbox_empty`, `ViewboxSettings`, `Stretch`, `StretchDirection` | [viewbox.md](docs/controls/viewbox.md) | `viewbox` |
 | StackPanel | `fluent_stack_panel`, `StackPanelSettings`, `StackPanelBuilder`, `StackPanelOrientation` | [stack-panel.md](docs/controls/stack-panel.md) | `stack_panel` |
 | VariableSizedWrapGrid | `fluent_variable_sized_wrap_grid`, `VariableSizedWrapGridSettings`, `VariableSizedWrapGridBuilder`, `VariableSizedWrapGridOrientation`, `HorizontalChildrenAlignment`, `VerticalChildrenAlignment` | [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md) | `variable_sized_wrap_grid` |
+| LayoutPanel | `fluent_layout_panel`, `LayoutPanelSettings`, `LayoutPanelBuilder`, `LayoutPanelLayout`, `NonVirtualizingLayout`, `NonVirtualizingLayoutContext`, `StackLayout`, `UniformGridLayout`, `LayoutOrientation`, `UniformGridLayoutItemsJustification`, `UniformGridLayoutItemsStretch` | [layout-panel.md](docs/controls/layout-panel.md) | `layout_panel` |
 | ComboBox（只选） | `fluent_combo_box` | [combo-box.md](docs/controls/combo-box.md) | `combo_box` |
 | AutoSuggestBox | `fluent_auto_suggest_box` | [auto-suggest-box.md](docs/controls/auto-suggest-box.md) | `auto_suggest_box` |
 | NumberBox | `fluent_number_box`, `NumberBoxSettings`, `NumberBoxSpinButtonPlacement`, `NumberBoxValidationMode` | [number-box.md](docs/controls/number-box.md) | `number_box` |
@@ -92,6 +93,8 @@ Viewbox 是 WinUI 的内容缩放装饰器：以无限可用空间测量单个�
 StackPanel 是 WinUI 的单线堆叠面板：`Orientation`（默认 `Vertical`）把子元素从上到下或从起点到终点排列，`Spacing`（默认 `0`，允许负值重叠）分隔相邻可见子元素，`Padding`、描边颜色与宽度、`CornerRadius`、`Background` 控制外观。子元素沿堆叠轴保持期望尺寸、不会收缩，超出面板边界的内容被裁剪，隐藏子元素不占空间也不占间距，StackPanel 没有模板、视觉状态或动画。见 [stack-panel.md](docs/controls/stack-panel.md)。
 
 VariableSizedWrapGrid 是 WinUI 的可变尺寸换行面板：子元素沿 `Orientation`（默认 `Vertical`）通过稀疏占用图填进固定尺寸瓦片（`ItemWidth` / `ItemHeight`，默认取第一个子元素的期望尺寸），支持附加属性 `RowSpan` / `ColumnSpan`、`MaximumRowsOrColumns`（默认 `-1`）、`HorizontalChildrenAlignment` / `VerticalChildrenAlignment`（默认 `Left` / `Top`）与可选的 `Panel.Background`。子元素默认 `Stretch`，显式尺寸较小时在跨行跨列的瓦片中居中；超出瓦片与面板边界的内容被裁剪，无法放入占用图的子元素被隐藏；VariableSizedWrapGrid 没有模板、视觉状态或动画。见 [variable-sized-wrap-grid.md](docs/controls/variable-sized-wrap-grid.md)。
+
+LayoutPanel 是 WinUI 的实验性（`[MUX_PREVIEW]`）可组合布局面板：`Layout`（默认 `null`）把测量与排列委托给一个 `NonVirtualizingLayout`——内置的 `StackLayout` / `UniformGridLayout`，或通过 `LayoutPanelLayout` 与 `NonVirtualizingLayoutContext` 编写的自定义布局——同时由 `Padding`、`BorderBrush` / `BorderThickness`、`CornerRadius` 与 `Panel.Background` 绘制面板外观；`Layout` 为空时按内部可用尺寸测量每个子元素并把它们重叠在完整内部矩形。内置布局通过跨响应式提交兑现的子元素测量请求工作（NSH 没有同步的 MeasureOverride / ArrangeOverride），`UniformGridLayout` 覆盖方向、最小条目尺寸、行列间距、对齐、填充 / 均匀拉伸与最大行列数，子元素默认在槽内按 `Stretch` 居中。LayoutPanel 继承 `Panel` 而非 `Control`，没有模板、视觉状态或动画。见 [layout-panel.md](docs/controls/layout-panel.md)。
 
 RatingControl 的星形用 Fluent System Icons 绘制，不是 `RatingItemFontInfo` 的字体字形；`RatingItemImageInfo` 未实现。`-1` 表示「未评级」，`is_read_only` 与 `is_clear_enabled` 保留 WinUI 语义。见 [rating-control.md](docs/controls/rating-control.md)。
 

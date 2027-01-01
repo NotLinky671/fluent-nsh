@@ -27,6 +27,7 @@ mod flyout;
 mod grid;
 mod hyperlink;
 mod interaction;
+mod layout_panel;
 mod math_block;
 mod menu;
 mod menu_state;
@@ -80,6 +81,11 @@ pub use self::flyout::{
 };
 pub use self::grid::{GridBuilder, GridLength, GridSettings, fluent_grid};
 pub use self::hyperlink::{fluent_hyperlink, fluent_hyperlink_with};
+pub use self::layout_panel::{
+    LayoutOrientation, LayoutPanelBuilder, LayoutPanelLayout, LayoutPanelSettings,
+    NonVirtualizingLayout, NonVirtualizingLayoutContext, StackLayout, UniformGridLayout,
+    UniformGridLayoutItemsJustification, UniformGridLayoutItemsStretch, fluent_layout_panel,
+};
 pub use self::math_block::{MathAlignment, MathBlockSettings, fluent_math_block};
 pub use self::menu::{fluent_menu_item, fluent_menu_item_with_icon};
 pub use self::number_box::{
