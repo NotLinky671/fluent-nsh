@@ -87,11 +87,11 @@ let panel = fluent_wrap_panel(
 
 ## 布局与渲染语义
 
-- **实现方式**：NSH 的布局基于 CSS/Taffy。根视图是开启 `flex_wrap` 的 flex 容器并加 `.flex_none()`（不随外层 flex 行收缩，与 WinUI 在无界主轴下保持单行一致）：`Orientation.Horizontal` 用 `row`，`gap_x = ItemSpacing`、`gap_y = LineSpacing`；`Orientation.Vertical` 用 `column`，`gap_x = LineSpacing`、`gap_y = ItemSpacing`。`Padding` 写入四边内边距，`Background` 响应式绘制在根视图上，根视图固定 `overflow_hidden`。子元素直接作为 flex 项，不加包装容器，因此 `.hidden()`（`display: none`）的子元素完全不占空间也不占间距。
+- **实现方式**：NSH 的布局基于 CSS/Taffy。根视图是开启 `flex_wrap` 的 flex 容器并加 `.flex_none()`（不随外层 flex 行收缩，与 WinUI 在无界主轴下保持单行一致）：`Orientation.Horizontal` 用 `row`，`gap_x = ItemSpacing`、`gap_y = LineSpacing`；`Orientation.Vertical` 用 `column`，`gap_x = LineSpacing`、`gap_y = ItemSpacing`。`Padding` 写入四边内边距，`Background` 响应式绘制在根视图上，根视图固定 `overflow_hidden`。子元素直接作为 flex 项，不加包装节点或容器，因此 `.hidden()`（`display: none`）的子元素完全不占空间也不占间距；面板不占用子元素的 `ElementRef`，而是在子元素自身节点上追加布局监听读取帧，调用方绑定的 `ElementRef` 与子元素已有的布局监听都保留，可继续用于焦点、浮层定位与尺寸测量。
 - **换行条件**：主轴可用空间受限时，子元素按声明顺序依次放入当前行 / 列，放不下（加上 `ItemSpacing` 后超过内部宽度 / 高度）就换到下一行 / 列；每行 / 列的交叉尺寸是其中最大的子元素交叉尺寸。无界主轴（例如放在不限制宽度的横向父容器中）不换行，所有子元素排成一行 / 一列。主轴有界而由父级拉伸时（例如自动宽度面板放进固定宽度列容器），根视图被拉伸到槽宽并在槽内换行。
 - **间距**：`ItemSpacing` 只加在同一行 / 列相邻可见子元素之间，`LineSpacing` 只加在相邻行 / 列之间；折叠子元素不产生间距。负 `ItemSpacing` / `LineSpacing` 会让相邻项或相邻行 / 列重叠。
 - **末项拉伸**：`items_stretch = Last` 时最后声明的子元素是最后一个 flex 项并设 `flex-grow = 1`，填充该行 / 列剩余的内部主轴空间。最后子元素不设显式主轴尺寸时自动宽度 / 高度随之增长（官方样例 Orange 从 60 变成 84 DIP）；显式尺寸时本库会放大该子元素自身盒（见[已知偏差](#已知偏差)）。
-- **子元素默认 `Stretch` 与居中**：自动交叉尺寸的子元素被 flex 拉伸填满行 / 列交叉尺寸；显式交叉尺寸较小时在行 / 列槽内居中（官方样例 Vertical 方向 44 宽 Red 居中于 80 宽第一列 `x = 18`）。居中由每个子元素的 `watch_measure` 观察帧与一个 `effect` 计算：按主轴起点把可见子元素分组成行 / 列，取行 / 列内最大交叉尺寸为槽，再给仍停在交叉起点的子元素写回 `centered_offset(slot, ink)`（向下取整到设备像素，负值归 `0`）。子元素自己设置的 `.self_center()` / `.self_end()` 会被识别并保留；`.self_start()` 与默认 `Stretch` 在帧上无法区分，会像默认一样居中；调用方给子元素设置的相对 `left` / `top` 会被面板覆盖。
+- **子元素默认 `Stretch` 与居中**：自动交叉尺寸的子元素被 flex 拉伸填满行 / 列交叉尺寸；显式交叉尺寸较小时在行 / 列槽内居中（官方样例 Vertical 方向 44 宽 Red 居中于 80 宽第一列 `x = 18`）。居中由子元素自身节点上的布局监听收集帧，再由一个 `effect` 计算：按主轴起点把可见子元素分组成行 / 列；起点相同（例如每行只有一个子元素，或负 `ItemSpacing` 恰好抵消前一项主轴尺寸）时，再按前一项主轴尺寸加 `ItemSpacing` 是否应推进同排下一项、以及交叉轴行位置是否变化来区分是否换行，避免单子元素行被合并成同一行；取行 / 列内最大交叉尺寸为槽，再给仍停在交叉起点的子元素写回 `centered_offset(slot, ink)`（向下取整到设备像素，负值归 `0`）。子元素自己设置的 `.self_center()` / `.self_end()` 会被识别并保留；`.self_start()` 与默认 `Stretch` 在帧上无法区分，会像默认一样居中；调用方给子元素设置的相对 `left` / `top` 会被面板覆盖。
 - **尺寸夹取与换行文本**：每个子元素设 `flex-shrink = 1`、`min-width = 0`、`min-height = 0`，等效于 WinUI 用行 / 列可用尺寸测量子元素并把期望尺寸夹到可用空间：比行 / 列更宽（高）的显式尺寸子元素被压缩到槽内，带 `TextWrapping::Wrap` 的 `TextBlock` 按行 / 列宽度折行并占满该行，后续子元素换到下一行。
 - **RTL**：继承 NSH 的布局方向，水平行从右向左排列、垂直列从右向左放置；居中偏移在垂直 RTL 下按 CSS 右对齐改为负 `left`，水平 RTL 居中仍在 `top`。对称 `Padding` 与不依赖方向；左右不对称的 `Padding` 在 CSS 中保持物理左右（见[已知偏差](#已知偏差)）。
 - **响应式**：`orientation`、`item_spacing`、`line_spacing`、`padding`、`items_stretch`、`background`、外观（浅 / 深 / 高对比度）以及面板自身宽高或子元素尺寸信号变化会在下一次提交直接落到新布局或新颜色，没有过渡帧。
@@ -112,7 +112,7 @@ let panel = fluent_wrap_panel(
 
 - **自动尺寸包含的末尾 `ItemSpacing`**：上游期望主轴尺寸把每行最后一个子元素之后的 `ItemSpacing` 也算进去（`position.U` 在累加间距之后取最大值），本库使用 CSS flex `gap`，自动主轴尺寸只包含可见子元素与它们之间的间距（例如两个 120 宽子元素加 4 间距得 244，上游为 248）。显式宽高或父级拉伸槽下的换行、间距和子元素位置与上游一致；官方 132 DIP 样例有显式宽度，不受影响。
 - **`ItemsStretch::Last` 的填充范围与显式尺寸子元素**：本库用 `flex-grow` 填满行 / 列的内容盒（已扣掉两侧 `Padding`），上游令 `desired.U = parentMeasure.U - position.U`，不扣 `paddingEnd` 且 `parentMeasure` 是含 `Padding` 的完整可用尺寸；`Padding` 非零时末项宽度会与上游相差 padding 部分。上游文档要求末项不要设显式主轴尺寸；若仍设置，上游只放大排列槽并由 `FrameworkElement` 把显式尺寸子元素居中在槽内，本库会把子元素自身盒拉伸到剩余空间。
-- **居中偏移来自观察帧**：显式交叉尺寸的居中依赖 `watch_measure` 读到的子元素帧。用 `.hidden()` 静态隐藏或在构造时重建子元素列表时隐藏子元素不会被观察、也不占空间与间距，结果与上游一致；若通过响应式 `state_inline_style` 把已显示子元素改成 `display: none`，CSS 仍会正确重排主轴，但被隐藏子元素的最后一帧可能留在居中计算里，影响同行的交叉槽或居中偏移，直到重建面板。极端负 `ItemSpacing`（小于前一个子元素主轴尺寸，使后一个子元素起点反而早于前一个）会让按起点分行的居中启发式误判，位置 / 换行仍由 CSS 正确给出。
+- **居中偏移来自观察帧**：显式交叉尺寸的居中依赖子元素自身节点上报的布局帧。用 `.hidden()` 静态隐藏或在构造时重建子元素列表时隐藏子元素不会被观察、也不占空间与间距，结果与上游一致；若通过响应式 `state_inline_style` 把已显示子元素改成 `display: none`，CSS 仍会正确重排主轴，但被隐藏子元素的最后一帧可能留在居中计算里，影响同行的交叉槽或居中偏移，直到重建面板。极端负 `ItemSpacing`（小于前一个子元素主轴尺寸，使后一个子元素起点反而早于前一个）会让按起点分行的居中启发式误判，位置 / 换行仍由 CSS 正确给出。
 - **子元素最小尺寸被清零**：为了复现 WinUI 把超长子元素夹到行 / 列宽度的行为，面板给每个子元素设 `min-width: 0`、`min-height: 0`，调用方在子元素上设置的最小宽 / 高不再阻止收缩；`flex-shrink` 也可能在交叉轴以外压缩内容。需要固定尺寸的子元素请用显式宽高。
 - **相对偏移与自身对齐**：面板接管子元素的相对 `left` / `top` 用于居中，调用方设置的相对偏移会被覆盖；`.self_center()` / `.self_end()` 保留，`.self_start()` 与默认 `Stretch` 无法区分而同样居中；子元素大于行 / 列槽时居中偏移退化为 `0`（停在交叉起点）。
 - **裁剪**：本库对根视图固定设置 `overflow: hidden`，负外边距、变换或故意越界的内容也会被裁到面板边界，裁剪为矩形，不随圆角变化；上游只在期望尺寸超过布局槽或子元素超出排列槽时施加布局裁剪。
@@ -131,7 +131,7 @@ let panel = fluent_wrap_panel(
 cargo test --locked -p fluent-nsh --lib controls::wrap_panel::tests::
 ```
 
-十七项测试覆盖：
+十九项测试覆盖：
 
 1. `settings_defaults_and_spacing_sanitization_follow_winui`：默认值（`Horizontal`、间距 `0`、无内边距、`ItemsStretch::None`、无背景）；非有限间距归 `0`、有限负间距保留；内边距与非法值清理。
 2. `official_horizontal_sample_wraps_into_two_rows`：官方 132 DIP 样例——红 `(0, 0, 44, 44)`、蓝 `(48, 0, 80, 44)`、绿 `(0, 48, 44, 44)`、橙 `(48, 48, 60, 44)`，面板 `132 × 92`，根视图 `overflow_hidden`，无动画项。
@@ -150,6 +150,8 @@ cargo test --locked -p fluent-nsh --lib controls::wrap_panel::tests::
 15. `child_specified_alignment_is_preserved_while_default_children_center`：`.self_end()` 子元素保持在行底 `y = 40` 不被居中，自动子元素拉伸到 `60` 高，无动画项。
 16. `reactive_items_stretch_last_toggles_without_animation`：按钮在 `None` 与 `Last` 间切换 `items_stretch`，末项宽度在 `0` 与 `84` 间即时变化，往返均无动画项。
 17. `wraps_only_when_the_available_main_space_is_limited`：不限制宽度的横向父容器中自动宽度面板保持单行（`244 × 20`，两个 120 宽子元素）；放在固定 132 宽列容器中被拉伸后按官方样例换成两行（`132 × 92`），无动画项。
+18. `single_child_lines_do_not_share_centering_when_starts_match`：100 宽面板中 `80 × 20` 的 A 与 `80 × 100` 的 B 各占一行且主轴起点都为 `0`：A 保持 `(0, 0, 80, 20)`、B 为 `(0, 20, 80, 100)`；Vertical 对应 100 高面板中 `20 × 80` 的 A 与 `100 × 80` 的 B 各占一列，A 保持 `(0, 0, 20, 80)`、B 为 `(20, 0, 100, 80)`，无跨行 / 跨列重叠，无动画项。
+19. `child_element_refs_and_layout_listeners_are_preserved`：子元素自带 `ElementRef` 和布局监听时挂载并完成居中 / 排列后，原 `ElementRef` 仍指向子元素自身节点，原布局监听仍被触发，子元素与邻居位置正确，无动画项。
 
 独立样张 [`showcase/src/bin/wrap_panel.rs`](../../showcase/src/bin/wrap_panel.rs) 复刻官方 132 DIP 样例：`ItemSpacing` 与 `LineSpacing` 4，红 44 × 44、蓝 80 × 44、绿 44 × 44、橙高 44（`ItemsStretch::None` 时显式宽 60，`Last` 时无显式宽度），Orientation（Horizontal 默认 / Vertical）与 ItemsStretch（None 默认 / Last）两个单选组。通过 `cargo build --locked -p fluent-nsh-showcase --bin wrap_panel` 只构建这一个样张。
 

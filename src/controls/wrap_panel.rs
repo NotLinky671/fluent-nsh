@@ -36,7 +36,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nsh_core::element::{
-    AnyElement, Element, ElementRef, Style, Styled, element_ref, watch_measure,
+    AnyElement, ElNode, Element, Interactive, IntoElement, Style, Styled, element_ref,
 };
 use nsh_core::prelude::*;
 use nsh_core::{PropertyValue, StyleKey, StyleValue};
@@ -184,13 +184,33 @@ impl WrapPanelSettings {
 /// line stretching use.
 struct WrapPanelEntry {
     element: AnyElement,
-    element_ref: ElementRef,
     offset_x: Signal<f32>,
     offset_y: Signal<f32>,
-    applied_offset_x: Rc<Cell<f32>>,
-    applied_offset_y: Rc<Cell<f32>>,
+    frame: Signal<Bounds<Points>>,
+    seen: Rc<Cell<bool>>,
+    observed_x: Rc<Cell<f32>>,
+    observed_y: Rc<Cell<f32>>,
     is_last: Rc<Cell<bool>>,
 }
+
+/// Forwards a child's own node so a layout listener can observe its frame
+/// without replacing the child's element, styles, handlers or
+/// [`nsh_core::element::ElementRef`].
+struct LayoutTap<E>(E);
+
+impl<E: Element> IntoElement for LayoutTap<E> {
+    fn into_element(self) -> AnyElement {
+        self.0.into_element()
+    }
+}
+
+impl<E: Element> Element for LayoutTap<E> {
+    fn node(&mut self) -> &mut ElNode {
+        self.0.node()
+    }
+}
+
+impl<E: Element> Interactive for LayoutTap<E> {}
 
 /// The child list of a [`fluent_wrap_panel`].
 ///
@@ -226,7 +246,6 @@ impl WrapPanelBuilder {
     where
         E: Element + Styled,
     {
-        let handle = element_ref();
         let offset_x = signal(0.0_f32);
         let offset_y = signal(0.0_f32);
         let applied_offset_x = Rc::new(Cell::new(0.0_f32));
@@ -237,7 +256,6 @@ impl WrapPanelBuilder {
         let last_flag = is_last.clone();
         let stretch = self.items_stretch;
         let placed = child
-            .element_ref(&handle)
             // The panel owns the child's centering inside its line slot.
             .relative()
             .left(move || {
@@ -264,13 +282,38 @@ impl WrapPanelBuilder {
             .flex_shrink(1.0)
             .min_w(px(0.0))
             .min_h(px(0.0));
+        let frame = signal(Bounds::default());
+        let seen = Rc::new(Cell::new(false));
+        let observed_x = Rc::new(Cell::new(0.0_f32));
+        let observed_y = Rc::new(Cell::new(0.0_f32));
+        let applied_x_watch = applied_offset_x.clone();
+        let applied_y_watch = applied_offset_y.clone();
+        let observed_x_watch = observed_x.clone();
+        let observed_y_watch = observed_y.clone();
+        let seen_watch = seen.clone();
+        let frame_signal = frame;
+        // Listen on the child's own node instead of taking its `ElementRef`,
+        // which the child (or its caller) may already have bound.
+        let placed = LayoutTap(placed).on_layout(move |frame_ref: &Bounds<Points>| {
+            // The offsets applied to the child style that produced this
+            // frame; captured before setting the signal can trigger an
+            // effect that changes them.
+            observed_x_watch.set(applied_x_watch.get());
+            observed_y_watch.set(applied_y_watch.get());
+            seen_watch.set(true);
+            let next = *frame_ref;
+            if frame_signal.get_untracked() != next {
+                frame_signal.set(next);
+            }
+        });
         self.children.push(WrapPanelEntry {
             element: placed.into_element(),
-            element_ref: handle,
             offset_x,
             offset_y,
-            applied_offset_x,
-            applied_offset_y,
+            frame,
+            seen,
+            observed_x,
+            observed_y,
             is_last,
         });
         self
@@ -318,39 +361,13 @@ pub fn fluent_wrap_panel(
     let mut offset_y = Vec::with_capacity(count);
     let mut observed = Vec::with_capacity(count);
     for entry in &entries {
-        let frame = signal(Bounds::default());
-        let seen = Rc::new(Cell::new(false));
-        let applied_x_watch = entry.applied_offset_x.clone();
-        let applied_y_watch = entry.applied_offset_y.clone();
-        let observed_x = Rc::new(Cell::new(0.0_f32));
-        let observed_y = Rc::new(Cell::new(0.0_f32));
-        let observed_x_watch = observed_x.clone();
-        let observed_y_watch = observed_y.clone();
-        let seen_watch = seen.clone();
-        let handle = entry.element_ref;
-        let frame_signal = frame;
-        watch_measure(
-            move || handle.node(),
-            move |measurement: &Measurement, _root: Size<Points>| {
-                // The offsets applied to the child style that produced this
-                // frame; captured before setting the signal can trigger an
-                // effect that changes them.
-                observed_x_watch.set(applied_x_watch.get());
-                observed_y_watch.set(applied_y_watch.get());
-                seen_watch.set(true);
-                let next = measurement.frame;
-                if frame_signal.get_untracked() != next {
-                    frame_signal.set(next);
-                }
-            },
-        );
         offset_x.push(entry.offset_x);
         offset_y.push(entry.offset_y);
         observed.push(ObservedChild {
-            frame,
-            seen,
-            applied_x: observed_x,
-            applied_y: observed_y,
+            frame: entry.frame,
+            seen: entry.seen.clone(),
+            applied_x: entry.observed_x.clone(),
+            applied_y: entry.observed_y.clone(),
         });
     }
 
@@ -366,7 +383,12 @@ pub fn fluent_wrap_panel(
                 applied_y: child.applied_y.get(),
             })
             .collect();
-        let offsets = center_offsets(orientation.get(), rtl.get().unwrap_or(false), &frames);
+        let offsets = center_offsets(
+            orientation.get(),
+            rtl.get().unwrap_or(false),
+            finite_or_zero(item_spacing.get()),
+            &frames,
+        );
         for (index, (x, y)) in offsets.into_iter().enumerate() {
             let key_x = &effect_signals[index];
             let key_y = &effect_signals[count + index];
@@ -477,15 +499,18 @@ fn centered_offset(slot: f32, ink: f32) -> f32 {
 ///
 /// Children are grouped into lines by their main-axis start positions (which
 /// already reflect CSS flex wrapping, hidden children and last-child
-/// stretching). Each line's cross slot is the largest observed cross size in
-/// the line: auto-sized children are stretched to that size by CSS flex, so
-/// their observed size exposes the slot. Children that the child itself
-/// aligned away from the line's cross start (NSH `.self_center()`,
-/// `.self_end()`, ...) keep that alignment; the rest are centered like
-/// WinUI's `ComputeAlignmentOffset` for `Stretch`.
+/// stretching). When consecutive starts are equal, the previous child's main
+/// extent plus `item_spacing` and the child's cross-axis line position tell a
+/// wrapped single-child line from a same-line sibling. Each line's cross slot
+/// is the largest observed cross size in the line: auto-sized children are
+/// stretched to that size by CSS flex, so their observed size exposes the
+/// slot. Children that the child itself aligned away from the line's cross
+/// start (NSH `.self_center()`, `.self_end()`, ...) keep that alignment; the
+/// rest are centered like WinUI's `ComputeAlignmentOffset` for `Stretch`.
 fn center_offsets(
     orientation: WrapPanelOrientation,
     rtl: bool,
+    item_spacing: f32,
     frames: &[ObservedFrame],
 ) -> Vec<(f32, f32)> {
     let mut offsets = vec![(0.0_f32, 0.0_f32); frames.len()];
@@ -520,26 +545,61 @@ fn center_offsets(
             WrapPanelOrientation::Vertical => size.width.0,
         }
     };
+    let main_size = |i: usize| -> f32 {
+        let size = frames[i].frame.size;
+        match orientation {
+            WrapPanelOrientation::Horizontal => size.width.0,
+            WrapPanelOrientation::Vertical => size.height.0,
+        }
+    };
+    let cross_leading = |i: usize| -> f32 {
+        let origin = cross_origin(i);
+        match orientation {
+            WrapPanelOrientation::Horizontal => origin,
+            WrapPanelOrientation::Vertical if rtl => origin + ink_cross(i),
+            WrapPanelOrientation::Vertical => origin,
+        }
+    };
 
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut previous_start = 0.0_f32;
+    let mut previous_index = 0_usize;
+    let mut line_cross_leading = 0.0_f32;
     for (position, &index) in visible.iter().enumerate() {
         let start = main_start(index);
+        let cross = cross_leading(index);
         let new_line = if position == 0 {
             true
         } else {
-            match orientation {
+            let reset = match orientation {
                 WrapPanelOrientation::Horizontal if rtl => start > previous_start + LINE_TOLERANCE,
                 WrapPanelOrientation::Horizontal => start < previous_start - LINE_TOLERANCE,
                 WrapPanelOrientation::Vertical => start < previous_start - LINE_TOLERANCE,
-            }
+            };
+            // A line with one child and the line after it both start at the
+            // same main-axis position. If the previous child's main extent
+            // (plus ItemSpacing) should have advanced a same-line sibling,
+            // or the next child sits on another cross-axis line, it wrapped.
+            let same_start = (start - previous_start).abs() <= LINE_TOLERANCE;
+            let advance = main_size(previous_index) + item_spacing;
+            let cross_changed = (cross - line_cross_leading).abs() > LINE_TOLERANCE;
+            reset || (same_start && (advance > LINE_TOLERANCE || cross_changed))
         };
         if new_line && !current.is_empty() {
             lines.push(std::mem::take(&mut current));
+            line_cross_leading = cross;
+        } else if current.is_empty() {
+            line_cross_leading = cross;
+        } else {
+            line_cross_leading = match orientation {
+                WrapPanelOrientation::Vertical if rtl => line_cross_leading.max(cross),
+                _ => line_cross_leading.min(cross),
+            };
         }
         current.push(index);
         previous_start = start;
+        previous_index = index;
     }
     if !current.is_empty() {
         lines.push(current);
@@ -587,7 +647,7 @@ mod tests {
     use crate::controls::{TextBlockSettings, TextWrapping, fluent_text_block};
     use nsh_core::{
         ApproxTextEngine, Bounds, Color, Core, EventKind, EventPayload, MountItem, Points, Size,
-        element::{LayoutDirection, Root},
+        element::{JsEvent, LayoutDirection, Root},
         platform::Appearance,
     };
     use std::collections::HashMap;
@@ -739,9 +799,38 @@ mod tests {
 
     fn flush(core: &mut Core<ApproxTextEngine>, tree: &mut Tree) -> usize {
         let mut batches = 0;
-        while let Some(batch) = core.commit() {
-            batches += 1;
-            tree.apply(&batch.items);
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            assert!(rounds < 128, "layout did not settle");
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            let had_events = !events.is_empty();
+            for event in events {
+                match event {
+                    JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        core.component_layout(host, id, &listener, frame);
+                    }
+                    JsEvent::Event(id, kind, payload) => {
+                        core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            let mut had_batch = false;
+            while let Some(batch) = core.commit() {
+                batches += 1;
+                had_batch = true;
+                tree.apply(&batch.items);
+            }
+            if !had_events && !had_batch && !core.has_events() {
+                break;
+            }
         }
         batches
     }
@@ -1563,6 +1652,98 @@ mod tests {
         assert_frame(&tree, "b-b", (48.0, 0.0, 80.0, 44.0));
         assert_frame(&tree, "b-c", (0.0, 48.0, 44.0, 44.0));
         assert_frame(&tree, "b-d", (48.0, 48.0, 60.0, 44.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn SingleChildLinesSpecimen() -> impl IntoElement {
+        view()
+            .flex_col()
+            .items_start()
+            .child(
+                fluent_wrap_panel(WrapPanelSettings::new(), |wrap| {
+                    wrap.child(block("single-a", Some(80.0), Some(20.0), WHITE))
+                        .child(block("single-b", Some(80.0), Some(100.0), WHITE))
+                })
+                .label("single-horizontal")
+                .w(px(100.0)),
+            )
+            .child(
+                fluent_wrap_panel(WrapPanelSettings::new().vertical(), |wrap| {
+                    wrap.child(block("v-single-a", Some(20.0), Some(80.0), WHITE))
+                        .child(block("v-single-b", Some(100.0), Some(80.0), WHITE))
+                })
+                .label("single-vertical")
+                .h(px(100.0)),
+            )
+    }
+
+    #[test]
+    fn single_child_lines_do_not_share_centering_when_starts_match() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<SingleChildLinesSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        // Width 100: A fills row 1, B wraps to row 2. Both start at x = 0,
+        // but A's row is only 20 tall and B's 100 tall; A must stay at y = 0.
+        assert_frame(&tree, "single-horizontal", (0.0, 0.0, 100.0, 120.0));
+        assert_frame(&tree, "single-a", (0.0, 0.0, 80.0, 20.0));
+        assert_frame(&tree, "single-b", (0.0, 20.0, 80.0, 100.0));
+
+        // Height 100: A fills column 1, B wraps to column 2. Both start at
+        // y = 0; A's column is 20 wide and B's 100 wide, so A stays at x = 0.
+        assert_frame(&tree, "single-vertical", (0.0, 120.0, 120.0, 100.0));
+        assert_frame(&tree, "v-single-a", (0.0, 0.0, 20.0, 80.0));
+        assert_frame(&tree, "v-single-b", (20.0, 0.0, 100.0, 80.0));
+        assert!(!tree.animated);
+    }
+
+    thread_local! {
+        static KEPT_CHILD_LAYOUT_CALLS: Cell<u32> = const { Cell::new(0) };
+        static KEPT_CHILD_NODE: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    #[component]
+    fn PreservedRefSpecimen() -> impl IntoElement {
+        KEPT_CHILD_LAYOUT_CALLS.with(|calls| calls.set(0));
+        KEPT_CHILD_NODE.with(|node| node.set(None));
+        view().flex_col().items_start().child(
+            fluent_wrap_panel(WrapPanelSettings::new().item_spacing(4.0_f32), |wrap| {
+                let child_ref = element_ref();
+                wrap.child(
+                    view()
+                        .label("kept")
+                        .bg(WHITE)
+                        .w(px(40.0))
+                        .h(px(20.0))
+                        .element_ref(&child_ref)
+                        .on_layout(move |_: &Bounds<Points>| {
+                            KEPT_CHILD_LAYOUT_CALLS.with(|calls| calls.set(calls.get() + 1));
+                            KEPT_CHILD_NODE.with(|node| node.set(child_ref.node()));
+                        }),
+                )
+                .child(block("neighbor", Some(40.0), Some(20.0), WHITE))
+            })
+            .label("refs")
+            .w(px(100.0)),
+        )
+    }
+
+    #[test]
+    fn child_element_refs_and_layout_listeners_are_preserved() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<PreservedRefSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        let kept_id = tree.id("kept");
+        assert_eq!(KEPT_CHILD_NODE.with(Cell::get), Some(kept_id));
+        assert!(KEPT_CHILD_LAYOUT_CALLS.with(Cell::get) > 0);
+
+        assert_frame(&tree, "refs", (0.0, 0.0, 100.0, 20.0));
+        assert_frame(&tree, "kept", (0.0, 0.0, 40.0, 20.0));
+        assert_frame(&tree, "neighbor", (44.0, 0.0, 40.0, 20.0));
         assert!(!tree.animated);
     }
 }
