@@ -31,7 +31,8 @@ use std::fmt;
 use std::rc::Rc;
 
 use nsh_core::element::{
-    AnyElement, Element, ElementRef, Style, Styled, element_ref, watch_measure,
+    AnyElement, ElNode, Element, ElementRef, Interactive, IntoElement, Style, Styled, element_ref,
+    watch_measure,
 };
 use nsh_core::prelude::*;
 use nsh_core::{PropertyValue, StyleKey, StyleValue};
@@ -245,6 +246,13 @@ impl<'a> NonVirtualizingLayoutContext<'a> {
             return desired;
         }
         fallback_desired(&self.cache[index])
+    }
+
+    /// The cached desired size of a child under the constraint this pass
+    /// measured it with, if the layout requested a measurement for it.
+    fn measured_desired(&self, index: usize) -> Option<Size<f32>> {
+        let constraint = self.last.get(index).copied().flatten()?;
+        lookup_desired(self.cache.get(index)?, constraint).map(sanitize_size)
     }
 
     /// Arranges a child into `bounds` in the layout's inner coordinates. The
@@ -666,14 +674,32 @@ impl LayoutPanelSettings {
     }
 }
 
+/// Forwards a child's own node so a layout listener can observe its frame
+/// without replacing the child's element, styles, handlers or
+/// [`nsh_core::element::ElementRef`].
+struct LayoutTap<E>(E);
+
+impl<E: Element> IntoElement for LayoutTap<E> {
+    fn into_element(self) -> AnyElement {
+        self.0.into_element()
+    }
+}
+
+impl<E: Element> Element for LayoutTap<E> {
+    fn node(&mut self) -> &mut ElNode {
+        self.0.node()
+    }
+}
+
+impl<E: Element> Interactive for LayoutTap<E> {}
+
 /// One child of a [`fluent_layout_panel`].
 struct LayoutPanelChild {
     element: AnyElement,
-    element_ref: ElementRef,
     offset_x: Signal<f32>,
     offset_y: Signal<f32>,
-    applied_offset_x: Rc<Cell<f32>>,
-    applied_offset_y: Rc<Cell<f32>>,
+    observed: Signal<ChildObservation>,
+    applied_mode: Rc<Cell<CellMode>>,
 }
 
 /// The child list of a [`fluent_layout_panel`].
@@ -697,15 +723,15 @@ impl LayoutPanelBuilder {
     where
         E: Element + Styled,
     {
-        let handle = element_ref();
         let offset_x = signal(0.0_f32);
         let offset_y = signal(0.0_f32);
         let applied_offset_x = Rc::new(Cell::new(0.0_f32));
         let applied_offset_y = Rc::new(Cell::new(0.0_f32));
+        let observed = signal(ChildObservation::default());
+        let applied_mode = Rc::new(Cell::new(CellMode::Hidden));
         let applied_x = applied_offset_x.clone();
         let applied_y = applied_offset_y.clone();
         let placed = child
-            .element_ref(&handle)
             .relative()
             // The panel owns the child's position inside its cell. These
             // offsets reproduce WinUI's default `Stretch` alignment when a
@@ -721,13 +747,31 @@ impl LayoutPanelBuilder {
                 applied_y.set(value);
                 px(value)
             });
+        let observed_watch = observed;
+        let offset_x_watch = applied_offset_x.clone();
+        let offset_y_watch = applied_offset_y.clone();
+        // Listen on the child's own node instead of taking its `ElementRef`,
+        // which the child (or its caller) may already have bound, and which
+        // would replace the child's existing layout listeners.
+        let placed = LayoutTap(placed).on_layout(move |frame_ref: &Bounds<Points>| {
+            // The offsets that produced this frame, captured before setting
+            // the signal can trigger an effect that changes them.
+            let next = ChildObservation {
+                frame: *frame_ref,
+                offset_x: offset_x_watch.get(),
+                offset_y: offset_y_watch.get(),
+                reported: true,
+            };
+            if observed_watch.get_untracked() != next {
+                observed_watch.set(next);
+            }
+        });
         self.children.push(LayoutPanelChild {
             element: placed.into_element(),
-            element_ref: handle,
             offset_x,
             offset_y,
-            applied_offset_x,
-            applied_offset_y,
+            observed,
+            applied_mode,
         });
         self
     }
@@ -777,11 +821,14 @@ pub fn fluent_layout_panel(
     let sizer_width = signal(0.0_f32);
     let sizer_height = signal(0.0_f32);
 
-    let mut child_refs = Vec::with_capacity(count);
     let mut child_signals = Vec::with_capacity(count);
     for entry in &entries {
-        child_refs.push(entry.element_ref);
-        child_signals.push(ChildSignals::new(entry.offset_x, entry.offset_y));
+        child_signals.push(ChildSignals::new(
+            entry.offset_x,
+            entry.offset_y,
+            entry.observed,
+            entry.applied_mode.clone(),
+        ));
     }
     let cell_refs: Vec<ElementRef> = (0..count).map(|_| element_ref()).collect();
 
@@ -806,39 +853,21 @@ pub fn fluent_layout_panel(
 
     for (index, signals) in child_signals.iter().enumerate() {
         let observed_cell = signals.observed_cell;
+        let applied_mode_child = signals.applied_mode.clone();
         let cell_ref = cell_refs[index];
         watch_measure(
             move || cell_ref.node(),
             move |measurement: &Measurement, _root: Size<Points>| {
-                // Only measurement cells parked far to the left publish an
-                // observation. The frame origin encodes the request token, so
-                // an observation always belongs to the layout that actually
-                // produced it even when a style change is still in flight.
-                let frame = measurement.frame;
-                if frame.origin.x.0 < -(MEASURE_OFFSET * 0.5)
-                    && observed_cell.get_untracked() != frame
-                {
-                    observed_cell.set(frame);
-                }
-            },
-        );
-
-        let applied_mode_child = signals.applied_mode.clone();
-        let applied_offset_x_watch = entries[index].applied_offset_x.clone();
-        let applied_offset_y_watch = entries[index].applied_offset_y.clone();
-        let observed_child = signals.observed_child;
-        let child_ref = child_refs[index];
-        watch_measure(
-            move || child_ref.node(),
-            move |measurement: &Measurement, _root: Size<Points>| {
-                let observation = ChildObservation {
+                // Publish every cell frame together with the mode that
+                // produced it: a measurement cell's origin encodes its request
+                // token, and an arranged cell's frame says which slot the
+                // child frame currently belongs to.
+                let next = CellObservation {
                     frame: measurement.frame,
                     mode: applied_mode_child.get(),
-                    offset_x: applied_offset_x_watch.get(),
-                    offset_y: applied_offset_y_watch.get(),
                 };
-                if observed_child.get_untracked() != observation {
-                    observed_child.set(observation);
+                if observed_cell.get_untracked() != next {
+                    observed_cell.set(next);
                 }
             },
         );
@@ -863,7 +892,7 @@ pub fn fluent_layout_panel(
         let padding_edges = effect_padding.get();
         let border_edges = effect_border_thickness.get();
         let layout_option = effect_layout.get();
-        let cell_frames: Vec<Bounds<Points>> = effect_signals
+        let cell_observations: Vec<CellObservation> = effect_signals
             .iter()
             .map(|signals| signals.observed_cell.get())
             .collect();
@@ -894,6 +923,7 @@ pub fn fluent_layout_panel(
                 state.cache = vec![Vec::new(); count];
                 state.issued = vec![None; count];
                 state.pending.clear();
+                state.stale = vec![None; count];
             }
             if state.cache.len() != count {
                 state.cache = vec![Vec::new(); count];
@@ -901,7 +931,11 @@ pub fn fluent_layout_panel(
             if state.issued.len() != count {
                 state.issued = vec![None; count];
             }
-            for frame in cell_frames {
+            if state.stale.len() != count {
+                state.stale = vec![None; count];
+            }
+            for cell in &cell_observations {
+                let frame = cell.frame;
                 if frame.origin.x.0 >= -(MEASURE_OFFSET * 0.5) {
                     continue;
                 }
@@ -954,19 +988,35 @@ pub fn fluent_layout_panel(
             },
         };
 
-        let primary = {
-            let state = effect_state.borrow();
-            run_layout_pass(
-                layout_option.as_ref(),
-                count,
-                &state.cache,
-                available,
-                Some(final_inner),
-            )
-        };
+        let mut primary = run_layout_pass_from(
+            &effect_state,
+            layout_option.as_ref(),
+            count,
+            available,
+            Some(final_inner),
+        );
         if !primary.missing.is_empty() {
             issue_missing(&primary.missing, &effect_state, &effect_signals, count);
             return;
+        }
+        if invalidate_stale_children(
+            &effect_state,
+            count,
+            &primary,
+            &cell_observations,
+            &child_observations,
+        ) {
+            primary = run_layout_pass_from(
+                &effect_state,
+                layout_option.as_ref(),
+                count,
+                available,
+                Some(final_inner),
+            );
+            if !primary.missing.is_empty() {
+                issue_missing(&primary.missing, &effect_state, &effect_signals, count);
+                return;
+            }
         }
 
         let natural_width = if width_constrained {
@@ -1046,9 +1096,14 @@ pub fn fluent_layout_panel(
             if let Some(slot) = slot {
                 let slot = sanitize_slot(slot);
                 let observation = child_observations[index];
+                let cell = cell_observations[index];
                 let ink_width = non_negative(observation.frame.size.width.0);
                 let ink_height = non_negative(observation.frame.size.height.0);
-                let (offset_x, offset_y) = if matches!(observation.mode, CellMode::Arrange(_)) {
+                let arranged = matches!(
+                    cell.mode,
+                    CellMode::Arrange(cell_slot) if slot_matches(cell_slot, slot)
+                );
+                let (offset_x, offset_y) = if observation.reported && arranged {
                     let css_origin_x = observation.frame.origin.x.0 - observation.offset_x;
                     let css_origin_y = observation.frame.origin.y.0 - observation.offset_y;
                     let offset_x = if css_origin_x.abs() <= START_EPSILON {
@@ -1063,7 +1118,10 @@ pub fn fluent_layout_panel(
                     };
                     (offset_x, offset_y)
                 } else {
-                    (0.0, 0.0)
+                    (
+                        signals.offset_x.get_untracked(),
+                        signals.offset_y.get_untracked(),
+                    )
                 };
                 let mode = CellMode::Arrange(slot);
                 set_signal(signals.mode, mode);
@@ -1193,7 +1251,7 @@ pub fn fluent_layout_panel(
 /// The states of one child's cell and its watched observations.
 #[derive(Clone)]
 struct ChildSignals {
-    observed_cell: Signal<Bounds<Points>>,
+    observed_cell: Signal<CellObservation>,
     observed_child: Signal<ChildObservation>,
     mode: Signal<CellMode>,
     cell_left: Signal<f32>,
@@ -1209,15 +1267,15 @@ struct ChildSignals {
 }
 
 impl ChildSignals {
-    fn new(offset_x: Signal<f32>, offset_y: Signal<f32>) -> Self {
+    fn new(
+        offset_x: Signal<f32>,
+        offset_y: Signal<f32>,
+        observed_child: Signal<ChildObservation>,
+        applied_mode: Rc<Cell<CellMode>>,
+    ) -> Self {
         Self {
-            observed_cell: signal(Bounds::default()),
-            observed_child: signal(ChildObservation {
-                frame: Bounds::default(),
-                mode: CellMode::Hidden,
-                offset_x: 0.0,
-                offset_y: 0.0,
-            }),
+            observed_cell: signal(CellObservation::default()),
+            observed_child,
             mode: signal(CellMode::Hidden),
             cell_left: signal(0.0_f32),
             cell_top: signal(0.0_f32),
@@ -1228,7 +1286,7 @@ impl ChildSignals {
             cell_shown: signal(false),
             offset_x,
             offset_y,
-            applied_mode: Rc::new(Cell::new(CellMode::Hidden)),
+            applied_mode,
         }
     }
 }
@@ -1252,12 +1310,22 @@ struct SlotRect {
     height: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The last frame a child's own node reported inside its cell, together with
+/// the panel offsets that produced it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct ChildObservation {
     frame: Bounds<Points>,
-    mode: CellMode,
     offset_x: f32,
     offset_y: f32,
+    reported: bool,
+}
+
+/// The last frame a child's cell reported, together with the mode that
+/// produced it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CellObservation {
+    frame: Bounds<Points>,
+    mode: CellMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1272,6 +1340,30 @@ enum CellHeight {
     Auto,
 }
 
+/// An arranged child observation that disagreed with the layout's slot and
+/// the child's cached desired size. Remembering it keeps a permanently
+/// overflowing or constrained child from re-measuring in a loop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StaleChild {
+    slot: SlotRect,
+    frame: Size<f32>,
+    desired: Size<f32>,
+}
+
+impl StaleChild {
+    fn matches(&self, other: &Self) -> bool {
+        let close = |a: f32, b: f32| (a - b).abs() <= LAYOUT_TOLERANCE;
+        close(self.slot.x, other.slot.x)
+            && close(self.slot.y, other.slot.y)
+            && close(self.slot.width, other.slot.width)
+            && close(self.slot.height, other.slot.height)
+            && close(self.frame.width, other.frame.width)
+            && close(self.frame.height, other.frame.height)
+            && close(self.desired.width, other.desired.width)
+            && close(self.desired.height, other.desired.height)
+    }
+}
+
 /// Tracks constraint heuristics, the per-child measurement cache and the
 /// pending measurement cell currently requested for each child.
 #[derive(Default)]
@@ -1283,6 +1375,7 @@ struct LayoutState {
     issued: Vec<Option<MeasureConstraint>>,
     pending: HashMap<u32, (usize, MeasureConstraint)>,
     token: u32,
+    stale: Vec<Option<StaleChild>>,
 }
 
 /// One layout pass's outcome.
@@ -1290,6 +1383,9 @@ struct PassOutcome {
     measure_size: Size<f32>,
     slots: Vec<Option<Bounds<f32>>>,
     missing: Vec<(usize, MeasureConstraint)>,
+    /// The desired size the layout measured for each child in this pass, when
+    /// the layout requested a measurement for it.
+    desired: Vec<Option<Size<f32>>>,
 }
 
 fn run_layout_pass(
@@ -1318,6 +1414,7 @@ fn run_layout_pass(
             measure_size,
             slots: vec![None; child_count],
             missing: std::mem::take(&mut context.missing),
+            desired: Vec::new(),
         };
     }
 
@@ -1329,6 +1426,9 @@ fn run_layout_pass(
                 context.arrange_child(index, Bounds::new(Point::new(0.0, 0.0), final_size));
             }
         }
+        let desired = (0..child_count)
+            .map(|index| context.measured_desired(index))
+            .collect();
         let slots = if context.missing.is_empty() {
             std::mem::take(&mut context.slots)
         } else {
@@ -1338,14 +1438,108 @@ fn run_layout_pass(
             measure_size,
             slots,
             missing: std::mem::take(&mut context.missing),
+            desired,
         }
     } else {
         PassOutcome {
             measure_size,
             slots: vec![None; child_count],
             missing: std::mem::take(&mut context.missing),
+            desired: Vec::new(),
         }
     }
+}
+
+fn run_layout_pass_from(
+    state: &Rc<RefCell<LayoutState>>,
+    layout: Option<&LayoutPanelLayout>,
+    child_count: usize,
+    available: Size<f32>,
+    final_size: Option<Size<f32>>,
+) -> PassOutcome {
+    let state = state.borrow();
+    run_layout_pass(layout, child_count, &state.cache, available, final_size)
+}
+
+fn slot_matches(a: SlotRect, b: SlotRect) -> bool {
+    let close = |left: f32, right: f32| (left - right).abs() <= LAYOUT_TOLERANCE;
+    close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height)
+}
+
+/// A child's arranged frame should either fill its slot (an auto-sized child
+/// stretched to the slot) or match the desired size the layout measured for it
+/// (an explicit-size child smaller or larger than its slot). When it matches
+/// neither, the child changed its own size after the cached measurement and
+/// the layout needs a fresh measurement.
+fn stale_child(slot: SlotRect, frame: Size<f32>, desired: Size<f32>) -> Option<StaleChild> {
+    let stale_axis = |frame: f32, slot: f32, desired: f32| {
+        (frame - slot).abs() > LAYOUT_TOLERANCE && (frame - desired).abs() > LAYOUT_TOLERANCE
+    };
+    if stale_axis(frame.width, slot.width, desired.width)
+        || stale_axis(frame.height, slot.height, desired.height)
+    {
+        Some(StaleChild {
+            slot,
+            frame,
+            desired,
+        })
+    } else {
+        None
+    }
+}
+
+/// Clears the measurement cache of children whose arranged frame shows a size
+/// change since the layout measured them. Returns whether any child was
+/// invalidated so the caller can re-run the layout and request measurements.
+fn invalidate_stale_children(
+    state: &Rc<RefCell<LayoutState>>,
+    count: usize,
+    primary: &PassOutcome,
+    cell_observations: &[CellObservation],
+    child_observations: &[ChildObservation],
+) -> bool {
+    let mut state = state.borrow_mut();
+    let mut invalidated = false;
+    for index in 0..count {
+        let Some(slot) = primary.slots.get(index).copied().flatten() else {
+            if let Some(stale) = state.stale.get_mut(index) {
+                *stale = None;
+            }
+            continue;
+        };
+        let slot = sanitize_slot(slot);
+        let Some(desired) = primary.desired.get(index).copied().flatten() else {
+            continue;
+        };
+        let observation = child_observations.get(index).copied().unwrap_or_default();
+        let cell = cell_observations.get(index).copied().unwrap_or_default();
+        let CellMode::Arrange(cell_slot) = cell.mode else {
+            continue;
+        };
+        if !observation.reported || !slot_matches(cell_slot, slot) {
+            continue;
+        }
+        let frame = Size {
+            width: non_negative(observation.frame.size.width.0),
+            height: non_negative(observation.frame.size.height.0),
+        };
+        match stale_child(slot, frame, desired) {
+            Some(stale) => {
+                if state.stale[index].is_some_and(|previous| previous.matches(&stale)) {
+                    continue;
+                }
+                state.cache[index].clear();
+                state.issued[index] = None;
+                state.pending.retain(|_, (child, _)| *child != index);
+                state.stale[index] = Some(stale);
+                invalidated = true;
+            }
+            None => {
+                state.stale[index] = None;
+            }
+        }
+    }
+    invalidated
 }
 
 /// Schedules one missing measurement per child. A child already waiting for
@@ -2397,7 +2591,7 @@ mod tests {
     use nsh_core::{
         ApproxTextEngine, Borders, Bounds, Color, Core, EventKind, EventPayload, MountItem, Points,
         Size,
-        element::{LayoutDirection, Root},
+        element::{JsEvent, LayoutDirection, Root},
         platform::Appearance,
     };
     use std::collections::{HashMap, HashSet};
@@ -2612,9 +2806,38 @@ mod tests {
 
     fn flush(core: &mut Core<ApproxTextEngine>, tree: &mut Tree) -> usize {
         let mut batches = 0;
-        while let Some(batch) = core.commit() {
-            batches += 1;
-            tree.apply(&batch.items);
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            assert!(rounds < 128, "layout did not settle");
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            let had_events = !events.is_empty();
+            for event in events {
+                match event {
+                    JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        core.component_layout(host, id, &listener, frame);
+                    }
+                    JsEvent::Event(id, kind, payload) => {
+                        core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            let mut had_batch = false;
+            while let Some(batch) = core.commit() {
+                batches += 1;
+                had_batch = true;
+                tree.apply(&batch.items);
+            }
+            if !had_events && !had_batch && !core.has_events() {
+                break;
+            }
         }
         batches
     }
@@ -4109,6 +4332,115 @@ mod tests {
         assert_frame(&tree, "rtl-panel", (0.0, 0.0, 300.0, 100.0));
         assert_frame(&tree, "rtl-0", (0.0, 30.0, 40.0, 40.0));
         assert_frame(&tree, "rtl-1", (48.0, 30.0, 40.0, 40.0));
+        assert!(!tree.animated);
+    }
+
+    #[component]
+    fn DynamicChildHeightSpecimen() -> impl IntoElement {
+        let height = signal(20.0_f32);
+        view()
+            .flex_col()
+            .items_start()
+            .child(
+                fluent_layout_panel(
+                    LayoutPanelSettings::new().layout(StackLayout::new()),
+                    |panel| {
+                        panel
+                            .child(view().label("dynamic-first").h(move || px(height.get())))
+                            .child(view().label("dynamic-second").h(px(40.0_f32)))
+                    },
+                )
+                .label("dynamic-panel")
+                .w(px(200.0_f32))
+                .h(px(200.0_f32)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Grow first child")
+                    .on_press(move || height.set(80.0_f32)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Shrink first child")
+                    .on_press(move || height.set(20.0_f32)),
+            )
+    }
+
+    #[test]
+    fn a_child_size_change_remeasures_and_moves_later_slots() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<DynamicChildHeightSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        assert_frame(&tree, "dynamic-first", (0.0, 0.0, 200.0, 20.0));
+        assert_frame(&tree, "dynamic-second", (0.0, 20.0, 200.0, 40.0));
+        assert!(!tree.animated);
+
+        let grow = tree.id("Grow first child");
+        assert!(core.component_event(grow, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        assert_frame(&tree, "dynamic-first", (0.0, 0.0, 200.0, 80.0));
+        assert_frame(&tree, "dynamic-second", (0.0, 80.0, 200.0, 40.0));
+        assert!(!tree.animated);
+
+        let shrink = tree.id("Shrink first child");
+        assert!(core.component_event(shrink, EventKind::Press, &EventPayload::None));
+        flush(&mut core, &mut tree);
+        assert_frame(&tree, "dynamic-first", (0.0, 0.0, 200.0, 20.0));
+        assert_frame(&tree, "dynamic-second", (0.0, 20.0, 200.0, 40.0));
+        assert!(!tree.animated);
+    }
+
+    thread_local! {
+        static KEPT_CHILD_LAYOUT_CALLS: Cell<u32> = const { Cell::new(0) };
+        static KEPT_CHILD_NODE: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    #[component]
+    fn PreservedRefSpecimen() -> impl IntoElement {
+        KEPT_CHILD_LAYOUT_CALLS.with(|calls| calls.set(0));
+        KEPT_CHILD_NODE.with(|node| node.set(None));
+        view().flex_col().items_start().child(
+            fluent_layout_panel(
+                LayoutPanelSettings::new().layout(StackLayout::new().spacing(4.0_f32)),
+                |panel| {
+                    let child_ref = element_ref();
+                    panel
+                        .child(
+                            view()
+                                .label("kept")
+                                .w(px(40.0_f32))
+                                .h(px(20.0_f32))
+                                .element_ref(&child_ref)
+                                .on_layout(move |_: &Bounds<Points>| {
+                                    KEPT_CHILD_LAYOUT_CALLS
+                                        .with(|calls| calls.set(calls.get() + 1));
+                                    KEPT_CHILD_NODE.with(|node| node.set(child_ref.node()));
+                                }),
+                        )
+                        .child(view().label("neighbor").w(px(40.0_f32)).h(px(20.0_f32)))
+                },
+            )
+            .label("refs-panel")
+            .w(px(100.0_f32)),
+        )
+    }
+
+    #[test]
+    fn child_element_refs_and_layout_listeners_are_preserved() {
+        let mut core = test_core();
+        let mut tree = Tree::default();
+        core.mount_root(&Root::new::<PreservedRefSpecimen>(|| ()));
+        flush(&mut core, &mut tree);
+
+        let kept_id = tree.id("kept");
+        assert_eq!(KEPT_CHILD_NODE.with(Cell::get), Some(kept_id));
+        assert!(KEPT_CHILD_LAYOUT_CALLS.with(Cell::get) > 0);
+
+        assert_frame(&tree, "refs-panel", (0.0, 0.0, 100.0, 44.0));
+        assert_frame(&tree, "kept", (30.0, 0.0, 40.0, 20.0));
+        assert_frame(&tree, "neighbor", (30.0, 24.0, 40.0, 20.0));
         assert!(!tree.animated);
     }
 }

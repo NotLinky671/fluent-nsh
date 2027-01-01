@@ -1,5 +1,17 @@
 # Windows 组件库与独立样张验证记录
 
+## LayoutPanel 审核 P1 修复（2027-01-01）
+
+基线：分支 `LayoutPanel` 的工作树 `.agents/worktrees/LayoutPanel`，上一提交 `b5a300d`；审核报告的两个 P1——(1) 子元素尺寸变化后测量缓存未失效，纵向 `StackLayout` 第一个子元素高度 20 → 80 DIP 后第二个子元素仍停在 `y = 20`；(2) 面板在子元素上调用 `.element_ref(&handle)` 覆盖调用方绑定，挂载后原有 `ElementRef` 取不到节点且原有布局监听不触发。环境：Windows 11 x64 10.0.26300、150% DPI、NSH 0.12.0、rustc 1.98.0、cargo 1.102.0、Python 3.14.7。
+
+- **P1-1 修复**。`src/controls/layout_panel.rs` 中单元格 `watch_measure` 统一发布 `CellObservation { frame, mode }`（记录产生该帧的单元格模式与槽位）；`effect` 在布局 pass 成功后按 `primary.desired`（布局本轮通过 `measure_child` 使用的期望尺寸）与当前槽校验已排列子元素的帧：某轴既不等于槽尺寸（超过 `1.0` DIP 容差）也不等于期望尺寸时，清除该子元素测量缓存、未兑现测量令牌与待处理请求并重新让布局请求测量；`StaleChild { slot, frame, desired }` 保护项记录触发失效的组合，重新测量后仍出现同一组合（例如布局把子元素约束在比显式尺寸更小的槽内）不再重复失效，观察一致后清除保护项，避免布局振荡。子元素偏移计算改由单元格槽匹配且子元素已报告帧后才更新，子元素未报告前保留已有偏移。
+- **P1-2 修复**。参考已修复的 WrapPanel：移除子元素上的 `.element_ref(&handle)`，改用 `LayoutTap<E>` 包装转发 `IntoElement` / `Element` / `Interactive` 并在子元素自身节点上追加 `.on_layout(...)` 监听（NSH 同类监听可并存），保留调用方或子元素原有的 `ElementRef`、`on_layout` 监听与其他回调；面板对子元素的相对 `left` / `top` 接管不变。
+- **回归单测**。`src/controls/layout_panel.rs` 新增 `a_child_size_change_remeasures_and_moves_later_slots`（纵向 `StackLayout` 中第一个子元素高度信号 20 → 80 → 20，断言其帧高 80 / 20、第二个子元素 `y = 80` / `20` 且无动画项，修复前第二个子元素停在 `y = 20`）与 `child_element_refs_and_layout_listeners_are_preserved`（子元素自带 `ElementRef` 与 `on_layout` 监听，挂载后 `node() == Some(kept_id)` 且监听调用次数大于 0，同时断言 `StackLayout` 槽位与居中偏移，修复前引用与监听均被覆盖）。`cargo test --locked -p fluent-nsh --lib controls::layout_panel::tests::` **27 项通过、0 失败**（基线 25 + 新增 2）。
+- **工程验证（只编译当前库与 `layout_panel` 样张）**。`cargo fmt --all -- --check` 退出 0；`cargo clippy --locked -p fluent-nsh --all-targets -- -D warnings` 退出 0；`cargo clippy --locked -p fluent-nsh-showcase --bin layout_panel -- -D warnings` 退出 0；`RUSTDOCFLAGS="-D warnings" cargo doc -p fluent-nsh --no-deps --locked -j 1` 退出 0；`cargo build --locked -p fluent-nsh-showcase --bin layout_panel` 退出 0（产物 sha256 `0201443e7b3fe6f27f249b5752247053546343ee90b7c32120daff25f0e49146`）。
+- **原生探针回归**。`python scripts/windows/smoke_layout_panel.py --exe target/debug/layout_panel.exe` 在私有隐藏桌面（不占用鼠标、不聚焦或激活窗口）`light`、`dark`、`high-contrast-preview` 三用例全部通过，几何与颜色与上一节一致（默认 `Featured tile`、切换 `Vertical stack`、Spacing 8 ↔ 24、恢复默认），日志 `target/layout-panel-logs/probe-fix.log`。
+- **文档**。更新 [`docs/controls/layout-panel.md`](controls/layout-panel.md) 的入口说明、实现方式、子元素测量与缓存、响应式、已知偏差与验证列表，并补充本记录；未改其他控件、样张或公开 API。
+- **未验证与偏差**：新增两项回归测试与既有 LayoutPanel 用例仅在无窗口 `Core` 上验证；原生探针仍只覆盖 150% DPI 私有隐藏桌面下浅色 / 深色 / 高对比度预览的 Gallery 样张（默认 `FeaturedTileLayout` 九个 `Border`、切换纵向 `StackLayout`、Spacing 8 ↔ 24、恢复默认），未在真实屏幕阅读器、触摸、RTL 系统、窄窗口、多显示器或 macOS 上复验，也未做与真实 WinUI 的并排对照；子元素尺寸失效依赖排列帧与槽 / 期望尺寸的差异，自动尺寸子元素被拉伸到槽且内容变化后外框不变时仍无法观察，需改变约束或重建面板；布局未通过 `measure_child` 请求测量的子元素不参与失效判断；未运行全 workspace 构建 / 测试、其他 Showcase 二进制与 `cargo deny`。
+
 ## VariableSizedWrapGrid 放宽 MaxWidth 后重新换行修复（2026-12-31）
 
 基线：分支 `VariableSizedWrapGrid` 的工作树 `.agents/worktrees/VariableSizedWrapGrid`，上一提交 `acf54b2`；用户报告的 P1「放宽 MaxWidth 后无法重新换行」——根 `effect` 把受约束后的期望尺寸写回内部 sizer，外部 `MaxWidth` 放宽后根槽仍保持旧宽度，`watch_measure` 不触发，面板停在旧布局。环境：Windows 11 x64 10.0.26300、150% DPI、NSH 0.12.0、rustc 1.98.0、cargo 1.102.0、Python 3.14.7。

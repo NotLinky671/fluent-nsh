@@ -141,6 +141,7 @@ pub trait NonVirtualizingLayout {
 
 - 子元素列表在构造时确定，不提供运行时增删子元素的集合 API；需要改变列表时重建面板。`layout`、内边距、描边、圆角、背景、外观以及自定义布局读取的响应式 `Prop` 都可以只改信号。
 - 每个子元素被放入自己的绝对定位单格单元格；面板会在单元格内通过相对 `left` / `top` 复现 WinUI 默认 `Stretch` 对齐的居中偏移。子元素自己的 `.self_center()` / `.self_end()`（或相对 `left` / `top`）决定偏移是否由面板接管；调用方给子元素设置的相对 `left` / `top` 会被面板覆盖。
+- 面板不占用子元素的 `ElementRef`：子元素帧通过包装元素上的非侵入式 `.on_layout(...)` 监听读取，调用方或子元素自己绑定的 `ElementRef`、`on_layout` 监听与其他回调都会保留并继续触发。
 
 ```rust
 use fluent_nsh::controls::{
@@ -216,16 +217,17 @@ let panel = fluent_layout_panel(
 
 ## 布局与渲染语义
 
-- **实现方式**：NSH 的布局基于 CSS / Taffy，不暴露 `MeasureOverride` / `ArrangeOverride`。面板根视图是相对定位、`flex_none`、`overflow_hidden` 的容器，带 CSS padding / border / radius / background；根内放一个不透明但参与文档流的隐藏 sizer（宽高由信号驱动，`opacity: 0`、不接收指针且对无障碍隐藏），以及每个子元素一个绝对定位、裁剪的单元格。根与每个单元格通过 `watch_measure` 观察帧；`effect` 调用纯布局函数计算期望尺寸与每个子元素槽，把 sizer 宽高、单元格位置 / 尺寸 / `display`、子元素 `left` / `top` 偏移写回信号。CSS 绝对定位的包含块是根的 padding box，因此单元格的全局原点等于 `border + padding + slot`。
+- **实现方式**：NSH 的布局基于 CSS / Taffy，不暴露 `MeasureOverride` / `ArrangeOverride`。面板根视图是相对定位、`flex_none`、`overflow_hidden` 的容器，带 CSS padding / border / radius / background；根内放一个不透明但参与文档流的隐藏 sizer（宽高由信号驱动，`opacity: 0`、不接收指针且对无障碍隐藏），以及每个子元素一个绝对定位、裁剪的单元格。根与每个单元格通过 `watch_measure` 观察帧，子元素自身的帧通过其节点上的 `.on_layout(...)` 监听读取（不改写子元素的 `ElementRef` 或已有监听）；单元格观察同时记录产生该帧的单元格模式与槽位。`effect` 调用纯布局函数计算期望尺寸与每个子元素槽，把 sizer 宽高、单元格位置 / 尺寸 / `display`、子元素 `left` / `top` 偏移写回信号。CSS 绝对定位的包含块是根的 padding box，因此单元格的全局原点等于 `border + padding + slot`。
 - **空布局（`Layout = null`）**：与官方一致，每个子元素以去掉 `padding + border` 的内部可用尺寸测量，期望尺寸取所有子元素期望的逐轴最大值再加内缩（无子元素时为内缩）；排列时每个子元素都放入完整内部矩形并重叠在 `(padding.left + border.left, padding.top + border.top)`，子元素默认按内部槽拉伸或居中。
 - **有布局**：`measure` / `arrange` 接收并返回内部坐标；面板把 `arrange_child` 给出的槽加上 `padding.left + border.left` 与 `padding.top + border.top` 后写入单元格，最终期望尺寸是布局 `measure` 返回值加四边 `padding + border`。
 - **子元素测量与缓存**：`measure_child` 按 `(子元素索引, 约束)` 缓存期望尺寸，约束由宽 / 高两个可选有限值组成（`None` 表示无界 `∞`）；同一约束的重复请求直接返回缓存值。尚缺的约束会用单调递增的令牌编码到单元格的离屏位置（远在根左侧），由该单元格的 `watch_measure` 回报帧尺寸；令牌与请求的映射保存在待处理表中，因此旧布局或样式尚未生效时观察到的帧不会被误记到新请求上。新约束兑现后 `effect` 会重新调用布局直到所有请求都有结果，再应用排列。
+- **子元素尺寸变化后的失效**：排列状态下，子元素在单元格内报告的帧尺寸应当填满槽（自动尺寸子元素被拉伸到槽）或等于布局为该子元素测得的期望尺寸（显式尺寸子元素小于或大于槽）。当某个轴既不符合槽尺寸也不符合已缓存的期望尺寸时，说明子元素自身尺寸在测量后发生了变化（例如显式高度从 20 改为 80，或从 80 缩回 20）；面板清除该子元素的测量缓存与该子元素尚未兑现的测量令牌，再让布局重新请求测量并应用新槽。触发失效的槽位 / 观察尺寸 / 期望尺寸组合会记录在保护项中，重新测量后若仍出现同一组合（例如布局把子元素约束在比其显式尺寸更小的槽内）则不再重复失效，避免测量与布局振荡；观察结果与槽或期望尺寸一致后保护项清除，后续变化可再次触发。
 - **尺寸约束检测**：根 `watch_measure` 把观察到的根槽尺寸与上一轮 sizer 实际写入值加内缩比较，差值超过 `1.0` DIP 就把该轴记为受约束并保持到面板重建（粘性启发式，与 Viewbox / VariableSizedWrapGrid 一致）。未受约束的轴把 `∞` 作为布局可用空间（对应 WinUI 自动尺寸面板或父级无界测量），受约束轴使用观察到的内部尺寸。受约束轴上的 sizer 报告去掉该轴约束后的自然期望尺寸（宽度受约束时以 `width = ∞`、保留当前可用高度重算并取宽度；高度对称），使外部 `MaxWidth` / `MaxHeight` 放宽时自动尺寸面板能长回自然尺寸并重新排列；排列仍使用当前观察到的根槽作为内部最终尺寸。
 - **默认 `Stretch` 对齐**：子元素在自己的单元格内以单格 `1fr × 1fr` 排列，显式尺寸小于槽时由面板通过相对 `left` / `top` 平移居中（`max((槽 - 子元素尺寸) / 2, 0)` 并吸附到整像素）；若子元素设置了 `.self_center()` / `.self_end()` 导致其 CSS 起点不是槽起点（观察到的帧原点减去已应用偏移超过 `0.01`），面板保留子元素自己的对齐偏移。子元素比槽大时居中偏移退化为 `0`（停在左上）。
 - **测量单元格与排列单元格**：测量阶段单元格使用 `display: block`、`Width: max-content`、`Height: auto` 与 `MaxWidth` / `MaxHeight` 约束（宽高可分别固定或自动）；排列阶段单元格切回 `display: grid` 且 `grid-template-columns/rows: 1fr`，尺寸为 `px` 槽宽高；未排列（布局未调用 `arrange_child`）时设为 `display: none`，仍保持子元素挂载，其帧为 `0 × 0` 且不参与绘制 / 命中。
 - **裁剪与外观**：根视图与每个单元格固定 `overflow_hidden`；子元素超出槽或面板的部分被矩形裁剪（不随圆角变化）。`corner_radius` 逐角支持，`background` 绘制在描边下方（NSH `border-box` 行为，未实现 `BackgroundSizing`）；`border_brush = None` 时不绘制描边但 `border_thickness` 仍占布局空间。`padding` / 描边 / 圆角 / 背景 / 描边颜色是响应式 `Prop`，外观变化在下一次提交直接生效。
 - **RTL**：`LayoutPanel` 与内置布局都按物理左 / 上坐标排列，RTL 容器只影响外层镜像，不改变布局槽或面板偏移；`StackLayout` / `UniformGridLayout` 也不镜像（与 WinUI 的布局列槽行为一致，测试断言物理槽位）。
-- **响应式**：`layout`、内边距、描边、圆角、背景、外观（浅 / 深 / 高对比度）以及自定义布局在 `measure` / `arrange` 中读取的 `Prop` 信号变化会在下一次提交触发重算并落到新槽位 / 新样式，无过渡帧。
+- **响应式**：`layout`、内边距、描边、圆角、背景、外观（浅 / 深 / 高对比度）以及自定义布局在 `measure` / `arrange` 中读取的 `Prop` 信号变化会在下一次提交触发重算并落到新槽位 / 新样式，无过渡帧；子元素自身显式尺寸变化通过上述失效机制触发重新测量与后续槽位移动。
 
 ## 无障碍
 
@@ -242,7 +244,7 @@ let panel = fluent_layout_panel(
 ## 已知偏差
 
 - **NSH 不暴露测量 / 排列覆盖**：WinUI 在一个布局过程中同步完成测量与排列；本库用隐藏 sizer + 绝对单元格 + `watch_measure` 的收敛方式实现，自定义布局与内置布局需要多轮提交才能把所有子元素测量请求兑现并稳定。首帧或外部约束放宽后可能短暂使用上一轮尺寸，直到 `watch_measure` 与 `effect` 收敛；无窗口测试与原生探针按提交 / 布局稳定后的最终几何断言。
-- **子元素期望尺寸缓存**：缓存按 `(子元素索引, 宽 / 高约束)` 保存，只有布局再次请求同一约束且缓存缺失才会触发新的测量。子元素内容变化但观察到的排列帧尺寸不变（例如文字改变但外框高度、宽度未变）时，不会自动重新测量，直到布局、内边距、面板尺寸或外部约束变化导致新的约束请求，或重建面板；需要在内容变化后强制刷新时，可在内容尺寸变化后重建面板或改变约束。
+- **子元素期望尺寸缓存**：缓存按 `(子元素索引, 宽 / 高约束)` 保存；子元素在排列单元格中报告出既不符合槽尺寸也不符合缓存期望尺寸的帧时，面板会清除该子元素缓存并重新测量（显式尺寸增大、缩小或溢出旧槽都能触发）。但如果子元素内容变化后排列帧尺寸不变（例如自动尺寸子元素被拉伸到槽内，文字改变或内容缩小但外框仍等于槽尺寸），面板无法从帧观察中发现变化，不会自动重新测量，直到布局、内边距、面板尺寸或外部约束变化导致新的约束请求，或重建面板；布局在 `measure` / `arrange` 中未通过 `measure_child` 为该子元素请求测量的自定义布局也不会参与这种失效判断。需要在内容变化后强制刷新时，可改变约束或重建面板。
 - **约束轴判定是启发式**：通过根槽尺寸与 sizer 写入值是否相差超过 `1.0` DIP 判断轴是否受约束，且一旦判为受约束就保持到面板重建。受约束轴把去掉该轴约束后的自然期望尺寸写回 sizer（放宽 `MaxWidth` / `MaxHeight` 或父槽变宽时自动尺寸面板会重新排列并长回自然尺寸），但布局的 `available_size` 在受约束轴上取当前观察到的内部尺寸、未受约束轴取 `∞`；约束解除后若根槽恰好等于自然尺寸，面板仍按有限内部尺寸计算，与 WinUI 每次测量按父级实际约束重新决定可用空间略有不同。需要重置约束状态时可重建面板。
 - **布局多次调用要求确定性**：为了兑现新增子元素测量请求，同一个布局可能在同一轮收敛中多次被调用，期间返回的期望尺寸可能暂时使用旧的缓存值或 `0 × 0`。自定义布局必须是纯函数式的（或在响应式信号之外不保留跨调用状态）；不要依赖单次调用中的副作用。布局在 `measure` / `arrange` 中读取的响应式 `Prop` 会订阅变化，但布局内部其它外部状态变化不会通知面板失效；需要重新布局时改信号或重建。
 - **布局上下文精简**：本库的 `NonVirtualizingLayoutContext` 暴露按索引的 `children_count` / `available_size` / `layout_origin` / `measure_child` / `desired_size` / `arrange_child`；没有 WinUI 的 `GetOrCreateElementAt` 回收、`InitializeForContext` / `UninitializeForContext`、`MeasureInvalidated` / `ArrangeInvalidated` 事件、`LayoutPanel.Layout` 的虚拟化布局（`VirtualizingLayout`）与 `ItemsRepeater` 集成，也没有布局过渡提供器。`StackLayout` / `UniformGridLayout` 是内置的非虚拟化实现，只排布面板的固定子元素列表，不提供条目回收、容器状态或虚拟化范围。
@@ -264,7 +266,7 @@ let panel = fluent_layout_panel(
 cargo test --locked -p fluent-nsh --lib controls::layout_panel::tests::
 ```
 
-二十五项测试全部断言挂载与每次响应式更新后没有 `LayoutAnimation`、`Animation` 或 `AnimationBindings` 项：
+二十七项测试全部断言挂载与每次响应式更新后没有 `LayoutAnimation`、`Animation` 或 `AnimationBindings` 项：
 
 1. `settings_defaults_and_helpers_follow_winui`：全部默认值（`layout = None`、四边零内边距 / 描边 / 圆角、无描边 / 背景）；`layout` / `layout_prop` / `clear_layout`、`padding_all`、`border_brush`、`border_thickness_all`、`corner_radius_all`、`background` 链式设置；`LayoutPanelLayout` 指针相等与 `From<StackLayout>` / `From<UniformGridLayout>` 转换；`LayoutPanelBuilder::new()`。
 2. `null_layout_overlaps_all_children_in_the_full_inner_rectangle`：空布局下两个 100 高子元素都测量于内部可用尺寸并重叠在完整内部矩形 `(0, 0, 400, 400)`。
@@ -291,6 +293,8 @@ cargo test --locked -p fluent-nsh --lib controls::layout_panel::tests::
 23. `clearing_and_restoring_the_layout_reacts_without_animation`：`clear_layout()` 切到空布局重叠排列，再从布局属性恢复原布局并回到原槽位，全程无动画项。
 24. `empty_layouts_report_zero_extent`：空子元素列表的 `StackLayout`、`UniformGridLayout`、自定义布局与空布局期望尺寸为 `0 × 0`（无内边距 / 描边时）。
 25. `right_to_left_layout_keeps_physical_slots`：RTL 容器中布局槽仍在物理 `x = 0` 等位置，不镜像。
+26. `a_child_size_change_remeasures_and_moves_later_slots`：纵向 `StackLayout` 中第一个子元素显式高度从 20 改为 80 后重新测量，第二个子元素从 `y = 20` 移到 `y = 80`；再缩回 20 后第二个子元素回到 `y = 20`，全程无动画项、无布局振荡。
+27. `child_element_refs_and_layout_listeners_are_preserved`：子元素自带的 `ElementRef` 在挂载后仍能取到自身节点，子元素原有的 `on_layout` 监听仍被调用，同时面板仍正确完成 `StackLayout` 槽位与居中偏移。
 
 独立样张 [`showcase/src/bin/layout_panel.rs`](../../showcase/src/bin/layout_panel.rs) 复刻 Gallery LayoutPanel 样例：560 DIP 宽面板（`MaxWidth = 560`、`Stretch`），Card 描边 `palette.section_border`、1 DIP 边框、4 DIP 圆角、12 DIP 内边距，九个 `Border` 子元素高度 96 / 72 / 92 / 80 / 64 / 88 / 68 / 76 / 96（首个强调色填充 `palette.accent_fill`、Padding 16、`Featured item` BodyStrong 与说明文字；其余 `palette.control_fill`、Padding 12、4 圆角与标签 Second..Ninth）；样张内实现 `FeaturedTileLayout`（`Spacing: Prop<f32>`，由滑块响应式驱动），Layout 单选组（`Featured tile` 默认 / `Vertical stack`）切换自定义布局与纵向 `StackLayout`，Spacing 滑块范围 0..24、步长 2、刻度 2、默认 8。通过 `cargo build --locked -p fluent-nsh-showcase --bin layout_panel` 只构建这一个样张。
 
