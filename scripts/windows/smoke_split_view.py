@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
-"""Exercise the SplitView specimen on a private desktop.
+"""Exercise the SplitView Gallery specimen on a private desktop.
 
 Every press and key goes through PostMessageW and frames come from
 PrintWindow on the specimen window; UI Automation is read only between
-interactions, for labels, bounds, states and focus. Nothing moves the real
-pointer, activates or moves the window, or grabs the screen.
+interactions, for labels, bounds, states, values and focus. Nothing moves
+the real pointer, activates or moves the window, or grabs the screen.
 
-Cases: light (rest geometry, overlay open/close trajectories, scrim light
-dismiss, focus return, Escape, the PaneClosing veto, inline / compact overlay
-/ compact inline, both placements, fixed and Auto lengths and a size change),
-dark and high-contrast-preview (theme colours, the high-contrast border,
-the overlay trajectory and the themed scrim), and reduced-motion (every
+The specimen is WinUI Gallery's SplitView page: a sample area with a
+navigation pane (four links with the pinned Fluent System Icons) over the
+content, and the options card on the right with IsPaneOpen, Placement,
+DisplayMode, PaneBackground, OpenPaneLength and CompactPaneLength. ComboBox
+choices are made with the keyboard under --headless (the NSH popup HWND is
+cloaked and not enumerated by UIA); slider steps use arrow keys.
+
+Cases: light (rest geometry and colours, rail icons and compact links,
+CompactInline / Inline / Overlay / CompactOverlay, both placements, the
+right-side 100 ms compact inline close, OpenPaneLength 320 and
+CompactPaneLength 64, PaneBackground Red/Blue/Green/default, light dismiss
+by click, Escape and resize, focus return and the ComboBox truncation),
+dark and high-contrast-preview (theme surfaces, rail icons, the overlay
+trajectory and the high-contrast border), and reduced-motion (every
 transition cuts to its settled pose).
 
 The trajectories are compared with WinUI's DisplayModeStates storyboards in
 SplitView_themeresources.xaml: 350 ms to open and 120 ms to close an overlay
-pane with KeySpline 0.1,0.9 0.2,1.0; 200 ms to open and 100 ms to close an
-inline pane, 200 ms to close a compact inline pane, with KeySpline
-0.0,0.35 0.15,1.0.
+pane with KeySpline 0.1,0.9 0.2,1.0; 200 ms to open an inline pane, 100 ms
+to close an inline pane, 200 ms to close a left compact inline pane and
+100 ms to close a right compact inline pane, with KeySpline 0.0,0.35 0.15,1.0.
 """
 
 from __future__ import annotations
@@ -26,7 +35,9 @@ import ctypes as c
 from ctypes import wintypes as w
 import time
 
-from smoke_windows import capture, click, enable_hidden_desktop, eventually, helpers, key, u
+from PIL import Image, ImageChops
+
+from smoke_windows import BitmapInfo, capture, click, enable_hidden_desktop, eventually, g, helpers, key, u
 from specimen_cli import read_tree, run
 
 # SplitView_themeresources.xaml KeySplines and transition durations.
@@ -34,38 +45,58 @@ OVERLAY_CURVE = (0.1, 0.9, 0.2, 1.0)
 INLINE_CURVE = (0.0, 0.35, 0.15, 1.0)
 OVERLAY_OPEN_MS, OVERLAY_CLOSE_MS = 350.0, 120.0
 INLINE_OPEN_MS, INLINE_CLOSE_MS = 200.0, 100.0
-# SplitViewOpenPaneThemeLength, SplitViewCompactPaneThemeLength.
-OPEN_LENGTH = 320.0
+# The Gallery specimen's initial slider values and the values the probe sets.
+OPEN_LENGTH = 256.0
 COMPACT_LENGTH = 48.0
-ALTERNATE_LENGTH = 256.0
-# SplitViewLightDismissOverlayBackground (#99FFFFFF / #99000000, and the
-# window colour at 60% in high contrast).
-SCRIM_ALPHA = 0.6
-# The specimen's scanline: inside the sample, above the pane body (16 DIP
-# padding) and the content's children (24 DIP padding).
+LONG_LENGTH = 320.0
+WIDENED_COMPACT = 64.0
+SLIDER_STEP = 8.0
+# Sample geometry: ControlPresenter padding 12, options card 228 wide in a
+# 736 x 392 window, so the sample is 484 x 300 DIP.
+SAMPLE_WIDTH = 484.0
+SAMPLE_HEIGHT = 300.0
+OPTIONS_LEFT = 736.0 - 228.0
+# The specimen's scanline: inside the sample, above the pane header and the
+# content heading. The heading band picks out its rightmost glyph pixel to
+# measure content displacement in inline modes, where the pane itself leaves
+# the sample within the first frames of a close.
 SCANLINE_DIP = 8.0
+HEADING_BAND = (14.0, 28.0)
 COLOR_TOLERANCE = 6
 
+# PaneBackground choices in the Gallery's ComboBox.
+DEFAULT_BACKGROUND = 'SystemControlBackgroundChromeMediumLowBrush'
+MODE_ITEMS = ('Inline', 'CompactInline', 'Overlay', 'CompactOverlay')
+BACKGROUND_ITEMS = (DEFAULT_BACKGROUND, 'Red', 'Blue', 'Green')
+RED = (0xFF, 0x00, 0x00)
+BLUE = (0x00, 0x00, 0xFF)
+GREEN = (0x00, 0x80, 0x00)
+
 # The specimen's surfaces (split_view.rs) and WinUI's pane background
-# (SystemControlPageBackgroundChromeLowBrush, #F2F2F2 / #171717). Adaptive
+# (SystemControlBackgroundChromeMediumLowBrush, #F2F2F2 / #171717). Adaptive
 # colours resolve to their dark values in the high-contrast preview.
-LIGHT = {'pane': (0xF2, 0xF2, 0xF2), 'content': (0xB7, 0xD3, 0xF2),
-         'sample': (0xD9, 0xC7, 0xF0), 'scrim': (0xFF, 0xFF, 0xFF), 'border': None}
-DARK = {'pane': (0x17, 0x17, 0x17), 'content': (0x10, 0x2A, 0x43),
-        'sample': (0x2A, 0x1F, 0x3D), 'scrim': (0x00, 0x00, 0x00), 'border': None}
-CONTRAST = {'pane': (0x00, 0x00, 0x00), 'content': (0x10, 0x2A, 0x43),
-            'sample': (0x2A, 0x1F, 0x3D), 'scrim': (0x00, 0x00, 0x00), 'border': (0xFF, 0xFF, 0xFF)}
+LIGHT = {'canvas': (0xF3, 0xF3, 0xF3), 'pane': (0xF2, 0xF2, 0xF2),
+         'options': (0xFB, 0xFB, 0xFB), 'divider': (0xE5, 0xE5, 0xE5),
+         'ink': (27, 27, 27), 'border': None}
+DARK = {'canvas': (0x20, 0x20, 0x20), 'pane': (0x17, 0x17, 0x17),
+        'options': (0x2B, 0x2B, 0x2B), 'divider': (0x3A, 0x3A, 0x3A),
+        'ink': (255, 255, 255), 'border': None}
+CONTRAST = {'canvas': (0x00, 0x00, 0x00), 'pane': (0x00, 0x00, 0x00),
+            'options': (0x00, 0x00, 0x00), 'divider': (0xFF, 0xFF, 0xFF),
+            'ink': (255, 255, 255), 'border': (0xFF, 0xFF, 0xFF)}
 THEMES = {
     'light': LIGHT,
     'dark': DARK,
     'high-contrast-preview': CONTRAST,
     'reduced-motion': LIGHT,
 }
+GROUP_ROLE = 'ControlType.Group'
+TEXT_ROLE = 'ControlType.Text'
 BUTTON_ROLE = 'ControlType.Button'
-BUTTONS = ('Toggle pane', 'Overlay mode', 'Inline mode', 'CompactOverlay mode',
-           'CompactInline mode', 'Right placement', 'Length 320', 'Length 256', 'Auto length',
-           'Light dismiss overlay', 'Veto close')
+COMBO_ROLE = 'ControlType.ComboBox'
+SLIDER_ROLE = 'ControlType.Slider'
 ESCAPE = 0x1B
+KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_HOME, KEY_ENTER = 0x27, 0x25, 0x28, 0x24, 0x0D
 SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0002, 0x0004, 0x0010
 
 
@@ -92,10 +123,6 @@ def cubic_bezier(curve, x):
             hi = s
     s = (lo + hi) / 2.0
     return 3.0 * (1.0 - s) ** 2 * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s ** 3
-
-
-def blend(base, top, alpha):
-    return tuple(round(b * (1.0 - alpha) + t * alpha) for b, t in zip(base, top))
 
 
 def near(actual, expected, tolerance=COLOR_TOLERANCE):
@@ -128,36 +155,32 @@ def row_extent(raw, color, side='left', tolerance=COLOR_TOLERANCE):
     return count
 
 
-def first_color(raw, color, tolerance=COLOR_TOLERANCE):
-    """Index of the first pixel of `color` from the left, or None."""
-    for index in range(len(raw) // 3):
-        if near(pixel_at(raw, index), color, tolerance):
+def is_ink(pixel, ink):
+    """Whether `pixel` is text/icon ink of the theme's polarity.
+
+    Dark ink (light themes) is all channels below 100, which rejects the red,
+    blue and green PaneBackground choices; bright ink (dark and high-contrast
+    themes) is all channels above 170, which rejects those colours too.
+    """
+    if sum(ink) > 384:
+        return all(channel > 170 for channel in pixel)
+    return all(channel < 100 for channel in pixel)
+
+
+def rightmost_ink(raw, ink):
+    """Index of the rightmost ink pixel in a row, or None."""
+    for index in range(len(raw) // 3 - 1, -1, -1):
+        if is_ink(pixel_at(raw, index), ink):
             return index
     return None
 
 
-def gap_color(raw, extent_px, content_px, scale, *, min_gap_dip=4.0):
-    """The pixel midway between the pane's on-screen edge and the content's
-    left edge, when they are at least `min_gap_dip` apart."""
-    if content_px is None or content_px - extent_px < round(min_gap_dip * scale):
-        return None
-    mid = (extent_px + content_px) // 2
-    if not 0 <= mid < len(raw) // 3:
-        return None
-    return pixel_at(raw, mid)
-
-
-def color_progress(pixel, low, high):
-    """Where `pixel` lies between `low` and `high` (0..1), on the widest channel."""
-    channel = max(range(3), key=lambda i: abs(high[i] - low[i]))
-    span = high[channel] - low[channel]
-    assert span != 0, (low, high)
-    return min(1.0, max(0.0, (pixel[channel] - low[channel]) / span))
-
-
-def scrim_color(colors):
-    """The content colour under the light-dismiss layer at full opacity."""
-    return blend(colors['content'], colors['scrim'], SCRIM_ALPHA)
+def texts_inside(nodes, bounds):
+    """Text nodes fully inside `bounds` (a ComboBox's selected value)."""
+    left, top, width, height = bounds
+    return [n for n in nodes if n['role'] == TEXT_ROLE
+            and left <= n['bounds'][0] and n['bounds'][0] + n['bounds'][2] <= left + width
+            and top <= n['bounds'][1] and n['bounds'][1] + n['bounds'][3] <= top + height]
 
 
 def fit_tween(samples, start, end, duration_ms, curve, *, label,
@@ -243,15 +266,6 @@ def assert_reduced(samples, start, end, *, label, settle_tolerance=1.5):
 # The specimen window
 # ---------------------------------------------------------------------------
 
-def parse_fields(text):
-    fields = {}
-    for token in text.split(' '):
-        name, separator, value = token.partition('=')
-        if separator:
-            fields[name] = value
-    return fields
-
-
 class View:
     """UIA between interactions; PrintWindow rows during them."""
 
@@ -266,31 +280,21 @@ class View:
     def tree(self):
         return read_tree(self.probe) or []
 
-    def readout_text(self):
-        texts = [n['name'] for n in self.tree() if n['name'].startswith('open=')]
-        assert len(texts) <= 1, f'{self.case}: several readouts: {texts}'
-        return texts[0] if texts else None
-
-    def readout(self):
-        text = self.readout_text()
-        return None if text is None else parse_fields(text)
-
-    def ready(self):
-        def complete():
-            nodes = self.tree()
-            named = {(n['name'], n['role']) for n in nodes}
-            controls = all((name, BUTTON_ROLE) in named for name in BUTTONS)
-            sample = ('SplitView sample', 'ControlType.Group') in named
-            readout = any(n['name'].startswith('open=') for n in nodes)
-            return nodes if controls and sample and readout else None
-        nodes = eventually(complete, f'{self.case}: the specimen controls never appeared', interval=0.05)
-        sample = next(n for n in nodes if n['name'] == 'SplitView sample')
-        self.rect = self.local_bounds(sample['bounds'])
-
     def local_bounds(self, bounds):
         x, y, width, height = bounds
         ox, oy = helpers.client_origin(self.probe.hwnd)
         return round(x - ox), round(y - oy), round(width), round(height)
+
+    def sample_bounds(self, node):
+        """A node's bounds in DIPs relative to the sample's top-left."""
+        x, y, width, height = self.local_bounds(node['bounds'])
+        left, top, _, _ = self.rect
+        return ((x - left) / self.scale, (y - top) / self.scale,
+                width / self.scale, height / self.scale)
+
+    def text_x(self, name):
+        """A text node's current x in DIPs relative to the sample."""
+        return self.sample_bounds(self.node(name, TEXT_ROLE))[0]
 
     def node(self, name, role=None):
         def find():
@@ -299,32 +303,67 @@ class View:
             return matches or None
         return eventually(find, f'{self.case}: no {name!r} ({role}) in the UIA tree', interval=0.05)[0]
 
-    def wait(self, **expected):
-        def current():
-            state = self.readout()
-            if state is None:
-                return None
-            for name, value in expected.items():
-                if isinstance(value, bool):
-                    value = str(value).lower()
-                if state.get(name) != str(value):
-                    return None
-            return state
-        return eventually(current, f'{self.case}: readout never reached {expected}: {self.readout()}', interval=0.04)
+    def ready(self):
+        required = [
+            ('SplitView sample', GROUP_ROLE), ('SPLITVIEW CONTENT', TEXT_ROLE),
+            ('PANE CONTENT', TEXT_ROLE), ('IsPaneOpen', BUTTON_ROLE),
+            ('Placement', BUTTON_ROLE), ('People', BUTTON_ROLE), ('Globe', BUTTON_ROLE),
+            ('Message', BUTTON_ROLE), ('Mail', BUTTON_ROLE), ('DisplayMode', COMBO_ROLE),
+            ('PaneBackground', COMBO_ROLE), ('OpenPaneLength', SLIDER_ROLE),
+            ('CompactPaneLength', SLIDER_ROLE),
+        ]
+
+        def complete():
+            nodes = self.tree()
+            named = {(n['name'], n['role']) for n in nodes}
+            return nodes if all(item in named for item in required) else None
+
+        nodes = eventually(complete, f'{self.case}: the specimen controls never appeared', interval=0.05)
+        sample = next(n for n in nodes
+                      if n['name'] == 'SplitView sample' and n['role'] == GROUP_ROLE)
+        self.rect = self.local_bounds(sample['bounds'])
+        width, height = self.rect[2] / self.scale, self.rect[3] / self.scale
+        assert abs(width - SAMPLE_WIDTH) <= 1.5 and abs(height - SAMPLE_HEIGHT) <= 1.5, (
+            f'{self.case}: sample is {width} x {height} DIP, expected {SAMPLE_WIDTH} x {SAMPLE_HEIGHT}')
+
+    def wait_text(self, name):
+        eventually(lambda: any(n['name'] == name and n['role'] == TEXT_ROLE for n in self.tree()),
+                   f'{self.case}: no {name!r} text in the UIA tree', interval=0.05)
+
+    def wait_toggle(self, name, expected):
+        eventually(lambda: self.node(name, BUTTON_ROLE)['toggle'] == expected,
+                   f'{self.case}: {name} toggle never reached {expected!r}', interval=0.05)
 
     def wait_focused(self, name):
-        def focused():
-            return any(n['name'] == name and n.get('focused') for n in self.tree())
-        eventually(focused, f'{self.case}: focus never returned to {name!r}', interval=0.05)
+        eventually(lambda: any(n['name'] == name and n.get('focused') for n in self.tree()),
+                   f'{self.case}: focus never returned to {name!r}', interval=0.05)
+
+    def wait_slider(self, name, expected):
+        def current():
+            return self.node(name, SLIDER_ROLE)['range']['value'] == expected
+        eventually(current, f'{self.case}: {name} never reached {expected}', interval=0.05)
+
+    def selected_texts(self, header):
+        combo = self.node(header, COMBO_ROLE)
+        return [n['name'] for n in texts_inside(self.tree(), combo['bounds'])]
+
+    def assert_selected(self, header, expected):
+        def current():
+            return expected in self.selected_texts(header)
+        eventually(current, f'{self.case}: {header} selected {self.selected_texts(header)}, expected {expected!r}',
+                   interval=0.05)
 
     def press(self, name):
         x, y, width, height = self.local_bounds(self.node(name, BUTTON_ROLE)['bounds'])
         click(self.probe.hwnd, x + width // 2, y + height // 2)
 
-    def invoke(self, name):
-        # UI Automation's Invoke calls the button's handler directly, so it
-        # reaches controls that the open pane or the light-dismiss layer covers.
-        self.probe.automation.request('invoke ' + name)
+    def press_icon(self, label, side='left'):
+        """Press a compact-rail link at its visible icon inside the rail."""
+        node = self.node(label, BUTTON_ROLE)
+        x, y, width, height = self.local_bounds(node['bounds'])
+        row_y = (y + height / 2.0 - self.rect[1]) / self.scale
+        icon_x = 28.0 if side == 'left' else SAMPLE_WIDTH - 28.0
+        self.click_sample(icon_x, row_y)
 
     def click_sample(self, x_dip, y_dip):
         left, top, _, _ = self.rect
@@ -333,55 +372,147 @@ class View:
     def key(self, vk):
         key(self.probe.hwnd, vk)
 
+    def combo_pick(self, header, item):
+        items = MODE_ITEMS if header == 'DisplayMode' else BACKGROUND_ITEMS
+        index = items.index(item)
+        self.probe.automation.request(f'focus {header}\t{COMBO_ROLE}')
+        time.sleep(0.15)
+        self.key(KEY_DOWN)
+        time.sleep(0.2)
+        self.key(KEY_HOME)
+        time.sleep(0.1)
+        for _ in range(index):
+            self.key(KEY_DOWN)
+            time.sleep(0.08)
+        self.key(KEY_ENTER)
+        time.sleep(0.25)
+        self.assert_selected(header, item)
+
+    def slider_nudge(self, name, vk, count):
+        self.probe.automation.request(f'focus {name}\t{SLIDER_ROLE}')
+        time.sleep(0.12)
+        for _ in range(count):
+            self.key(vk)
+            time.sleep(0.06)
+        time.sleep(0.15)
+
     def save(self, name):
         self.probe.capture(name)
 
     # -- pixels ------------------------------------------------------------
 
-    def dip(self, index):
-        return None if index is None else index / self.scale
+    def capture(self):
+        return capture(self.probe.hwnd, output_size=None)
+
+    def capture_band(self):
+        """PrintWindow into a short DIB covering only the scanline and
+        heading band; a full-height capture blocks the UI thread long enough
+        to drop animation frames."""
+        width, _ = helpers.client_size(self.probe.hwnd)
+        height = self.rect[1] + int(HEADING_BAND[1] * self.scale + 0.999) + 6
+        dc = u.GetDC(self.probe.hwnd)
+        memory = g.CreateCompatibleDC(dc)
+        bits = c.c_void_p()
+        info = BitmapInfo(c.sizeof(BitmapInfo), width, -height, 1, 32)
+        dib = g.CreateDIBSection(dc, c.byref(info), 0, c.byref(bits), None, 0)
+        previous = g.SelectObject(memory, dib)
+        try:
+            assert u.PrintWindow(self.probe.hwnd, memory, 3), 'PrintWindow failed'
+            return Image.frombytes('RGB', (width, height),
+                                   c.string_at(bits, 4 * width * height), 'raw', 'BGRX')
+        finally:
+            g.SelectObject(memory, previous)
+            g.DeleteObject(dib)
+            g.DeleteDC(memory)
+            u.ReleaseDC(self.probe.hwnd, dc)
 
     def row_now(self, y_dip=SCANLINE_DIP):
-        return row_pixels(capture(self.probe.hwnd, output_size=None), self.rect, y_dip, self.scale)
+        return row_pixels(self.capture_band(), self.rect, y_dip, self.scale)
 
     def attr(self, x_dip, y_dip=SCANLINE_DIP):
         return pixel_at(self.row_now(y_dip), round(x_dip * self.scale))
 
+    def window_attr(self, x_dip, y_dip):
+        image = self.capture()
+        return image.getpixel((round(x_dip * self.scale), round(y_dip * self.scale)))
+
     def extent_now(self, side='left'):
-        return row_extent(self.row_now(), self.colors['pane'], side) / self.scale
+        return row_extent(self.row_now(), RED, side) / self.scale
 
     def wait_extent(self, expected, side='left', tolerance=1.0, timeout=4):
         eventually(lambda: abs(self.extent_now(side) - expected) <= tolerance,
-                   f'{self.case}: the pane extent never settled at {expected}', interval=0.03, timeout=timeout)
+                   f'{self.case}: the pane extent never settled at {expected} ({side})',
+                   interval=0.03, timeout=timeout)
 
-    def extent_measure(self, side='left'):
-        pane = self.colors['pane']
-        return lambda raw: row_extent(raw, pane, side) / self.scale
+    def wait_color(self, x_dip, color, tolerance=2, timeout=4):
+        eventually(lambda: near(self.attr(x_dip), color, tolerance),
+                   f'{self.case}: the pane at {x_dip} DIP never became {color}: {self.attr(x_dip)}',
+                   interval=0.03, timeout=timeout)
 
-    def content_measure(self):
-        content = self.colors['content']
-        return lambda raw: self.dip(first_color(raw, content))
+    def heading_now(self):
+        return self.heading_measure()(self.capture_band())
 
-    def inline_measure(self):
-        """(content left edge, gap colour between pane and content) in DIP."""
-        colors, scale = self.colors, self.scale
-        def measure(raw):
-            extent = row_extent(raw, colors['pane'])
-            content = first_color(raw, colors['content'])
-            return (self.dip(content), gap_color(raw, extent, content, scale))
-        return measure
-
-    def scrim_measure(self, x_dip, low, high, side='left'):
-        """(pane extent, light-dismiss layer opacity at x_dip)."""
-        colors, scale = self.colors, self.scale
-        index = round(x_dip * scale)
-        def measure(raw):
-            extent = row_extent(raw, colors['pane'], side) / scale
-            opacity = color_progress(pixel_at(raw, index), low, high)
-            return (extent, opacity)
-        return measure
+    def icon_groups(self, side='left'):
+        """Bounding boxes (DIPs, sample-relative) of ink groups in the rail."""
+        image = self.capture()
+        rect, scale, ink = self.rect, self.scale, self.colors['ink']
+        left, top, _, _ = rect
+        if side == 'left':
+            x0, x1 = 0, round(COMPACT_LENGTH)
+        else:
+            x0, x1 = round(SAMPLE_WIDTH - COMPACT_LENGTH), round(SAMPLE_WIDTH)
+        rows = []
+        for y_dip in range(30, 210):
+            py = top + round(y_dip * scale)
+            xs = [x_dip for x_dip in range(x0, x1)
+                  if is_ink(image.getpixel((left + round(x_dip * scale), py)), ink)]
+            if xs:
+                rows.append((y_dip, min(xs), max(xs)))
+        groups = []
+        for row in rows:
+            if not groups or row[0] > groups[-1]['rows'][-1][0] + 2:
+                groups.append({'rows': [row]})
+            else:
+                groups[-1]['rows'].append(row)
+        return [{'y0': g['rows'][0][0], 'y1': g['rows'][-1][0],
+                 'x0': min(r[1] for r in g['rows']), 'x1': max(r[2] for r in g['rows'])}
+                for g in groups]
 
     # -- frames ------------------------------------------------------------
+
+    def extent_measure(self, side='left'):
+        rect, scale = self.rect, self.scale
+        def measure(image):
+            raw = row_pixels(image, rect, SCANLINE_DIP, scale)
+            return row_extent(raw, RED, side) / scale
+        return measure
+
+    def heading_measure(self):
+        """The rightmost glyph pixel of SPLITVIEW CONTENT in DIPs.
+
+        In inline modes the content slides with the pane; the heading's right
+        end stays visible past the pane and tracks the content's screen x.
+        The ink mask is built by Pillow in C: per-pixel Python loops over the
+        heading band took ~36 ms per frame and stalled the UI thread.
+        """
+        rect, scale, ink = self.rect, self.scale, self.colors['ink']
+        left, top, width, height = rect
+        y0 = top + min(height - 1, max(0, round(HEADING_BAND[0] * scale)))
+        y1 = top + min(height - 1, max(0, round(HEADING_BAND[1] * scale)))
+        box = (left, y0, left + width, y1 + 1)
+        bright = sum(ink) > 384
+        cutoff = 170 if bright else 100
+
+        def measure(image):
+            mask = None
+            for channel in image.crop(box).split():
+                table = [255 if (v > cutoff if bright else v < cutoff) else 0
+                         for v in range(256)]
+                part = channel.point(table)
+                mask = part if mask is None else ImageChops.multiply(mask, part)
+            bbox = mask.getbbox()
+            return None if bbox is None else (bbox[2] - 1) / scale
+        return measure
 
     def record(self, trigger, measure, *, duration_ms, settle_ms=120.0):
         started = time.perf_counter()
@@ -392,12 +523,11 @@ class View:
         limit = duration_ms + settle_ms + 400.0
         while True:
             before = time.perf_counter()
-            image = capture(self.probe.hwnd, output_size=None)
-            raw = row_pixels(image, self.rect, SCANLINE_DIP, self.scale)
+            image = self.capture_band()
             after = time.perf_counter()
             self.frames += 1
             ms = ((before + after) / 2.0 - started) * 1000.0
-            value = measure(raw)
+            value = measure(image)
             frames.append((round(ms, 2), value))
             if ms > duration_ms + settle_ms:
                 if last is not None and value == last:
@@ -407,7 +537,7 @@ class View:
                 if stable >= 2 or ms > limit:
                     break
             last = value
-            time.sleep(0.001)
+            time.sleep(0.006)
         return frames
 
     def fit(self, frames, start, end, duration_ms, curve, label, **options):
@@ -423,8 +553,53 @@ def expect(actual, expected, label, tolerance=4):
     assert near(actual, expected, tolerance), f'{label}: expected {expected}, got {actual}'
 
 
-def counts(state):
-    return {name: int(state[name]) for name in ('opening', 'opened', 'closing', 'closed', 'items')}
+def assert_default_state(view):
+    """The Gallery page's initial values and the closed CompactInline pose."""
+    colors = view.colors
+    assert view.node('IsPaneOpen', BUTTON_ROLE)['toggle'] == 'Off', 'IsPaneOpen starts off'
+    assert view.node('Placement', BUTTON_ROLE)['toggle'] == 'Off', 'Placement starts left'
+    view.assert_selected('DisplayMode', 'CompactInline')
+    view.assert_selected('PaneBackground', DEFAULT_BACKGROUND)
+    combo = view.node('PaneBackground', COMBO_ROLE)
+    assert abs(combo['bounds'][2] / view.scale - 196.0) <= 1.0, 'PaneBackground field width'
+    # The long default brush name is truncated with an ellipsis inside the
+    # field: its UIA text box stays within the ComboBox bounds.
+    selected = next(n for n in view.tree()
+                    if n['role'] == TEXT_ROLE and n['name'] == DEFAULT_BACKGROUND)
+    left, top, width, height = combo['bounds']
+    assert (left <= selected['bounds'][0]
+            and selected['bounds'][0] + selected['bounds'][2] <= left + width), (
+        f'PaneBackground text overflows the ComboBox: {selected["bounds"]} vs {combo["bounds"]}')
+    for name, value, low, high in [
+        ('OpenPaneLength', OPEN_LENGTH, 128.0, 500.0),
+        ('CompactPaneLength', COMPACT_LENGTH, 24.0, 128.0),
+    ]:
+        rng = view.node(name, SLIDER_ROLE)['range']
+        assert (rng['value'] == value and rng['minimum'] == low and rng['maximum'] == high), (
+            f'{name} range {rng}, expected {value} in [{low}, {high}]')
+    # Closed CompactInline on the left: the 48 DIP rail clips PANE CONTENT,
+    # and the content heading sits at 48 + 12 DIP.
+    for name, expected_x in [('SPLITVIEW CONTENT', COMPACT_LENGTH + 12.0),
+                             ('PANE CONTENT', 60.0)]:
+        bounds = view.sample_bounds(view.node(name, TEXT_ROLE))
+        assert abs(bounds[0] - expected_x) <= 1.5, (
+            f'{view.case}: {name} at {bounds[0]} DIP, expected {expected_x}')
+    pane_tol = 0 if max(abs(a - b) for a, b in zip(colors['pane'], colors['canvas'])) <= 2 else 2
+    expect(view.attr(24.0), colors['pane'], f'{view.case}: closed rail', tolerance=pane_tol)
+    expect(view.attr(100.0), colors['canvas'], f'{view.case}: closed content', tolerance=pane_tol)
+    expect(view.window_attr(OPTIONS_LEFT, 200.0), colors['divider'],
+           f'{view.case}: options divider', tolerance=2)
+    expect(view.window_attr(600.0, 200.0), colors['options'],
+           f'{view.case}: options card', tolerance=2)
+    expect(view.window_attr(OPTIONS_LEFT - 1.0, 200.0), colors['canvas'],
+           f'{view.case}: canvas beside the card', tolerance=2)
+    groups = view.icon_groups('left')
+    assert len(groups) == 4, f'{view.case}: expected four rail icons, got {groups}'
+    for group in groups:
+        assert 15.0 <= group['x0'] <= 22.0 and 34.0 <= group['x1'] <= 42.0, (
+            f'{view.case}: rail icon outside the 48 DIP rail: {group}')
+        assert 8.0 <= group['y1'] - group['y0'] <= 24.0, (
+            f'{view.case}: rail icon height: {group}')
 
 
 # ---------------------------------------------------------------------------
@@ -433,296 +608,306 @@ def counts(state):
 
 def check_light(view):
     colors = view.colors
-    view.wait(open=False, mode='Overlay', placement='Left', length='320',
-              scrim='Off', veto='Off', opening=0, opened=0, closing=0, closed=0,
-              items=0, events='-')
-    trace = '-'
+    view.save('compact-inline-closed')
 
-    # Rest: the pane is closed and the content fills the sample.
-    expect(view.attr(100.0), colors['content'], 'closed content at 100')
-    expect(view.attr(600.0), colors['content'], 'closed content at 600')
-    assert view.extent_now() == 0.0, 'closed pane extent'
+    # The rail links stay clickable while the pane is closed.
+    view.press_icon('People', 'left')
+    view.wait_text('People Page')
+    view.press_icon('Globe', 'left')
+    view.wait_text('Globe Page')
+
+    # Red is the Gallery's measurement-friendly PaneBackground choice.
+    view.combo_pick('PaneBackground', 'Red')
+    view.wait_color(24.0, RED)
+    view.wait_extent(COMPACT_LENGTH)
+    view.save('red-closed')
+
+    # CompactInline left: rail 48 -> pane 256 in 200 ms, close 200 ms.
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=INLINE_OPEN_MS)
+    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, INLINE_OPEN_MS, INLINE_CURVE,
+             'compact inline open', min_mid=3)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    expect(view.attr(24.0), RED, 'compact inline open rail', tolerance=8)
+    expect(view.attr(300.0), colors['canvas'], 'compact inline open content', tolerance=2)
+    view.save('compact-inline-open')
+
+    # Full-width links and the pane header inside the open pane.
+    view.press('Message')
+    view.wait_text('Message Page')
+    view.press('Mail')
+    view.wait_text('Mail Page')
+    view.press('People')
+    view.wait_text('People Page')
+    assert abs(view.text_x('PANE CONTENT') - 60.0) <= 1.5, 'PANE CONTENT margin'
+    assert abs(view.text_x('SPLITVIEW CONTENT') - (OPEN_LENGTH + 12.0)) <= 1.5, (
+        'SPLITVIEW CONTENT beside the open pane')
+
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=INLINE_OPEN_MS)
+    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, INLINE_OPEN_MS, INLINE_CURVE,
+             'compact inline close', min_mid=3)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(COMPACT_LENGTH)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - (COMPACT_LENGTH + 12.0)) <= 1.5, (
+        'SPLITVIEW CONTENT returns to the rail')
+    view.wait_text('People Page')
+    view.save('compact-inline-closed-again')
+
+    # Inline: no rail; content slides 0 -> 256 in 200 ms and back in 100 ms.
+    view.combo_pick('DisplayMode', 'Inline')
+    view.wait_extent(0.0)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - 12.0) <= 1.5, 'closed inline heading'
+    expect(view.attr(24.0), colors['canvas'], 'closed inline at 24', tolerance=2)
+    closed_x = view.heading_now()
+    assert closed_x is not None, 'closed inline heading ink'
+    view.save('inline-closed')
+
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.heading_measure(),
+                         duration_ms=INLINE_OPEN_MS)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    open_x = view.heading_now()
+    view.fit(frames, closed_x, open_x, INLINE_OPEN_MS, INLINE_CURVE,
+             'inline open content', min_mid=3)
+    expect(view.attr(100.0), RED, 'inline open pane', tolerance=8)
+    expect(view.attr(300.0), colors['canvas'], 'inline open content at 300', tolerance=2)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - (OPEN_LENGTH + 12.0)) <= 1.5, (
+        'inline open heading')
+    view.save('inline-open')
+
+    # Escape and presses never dismiss an inline pane.
+    view.key(ESCAPE)
+    time.sleep(0.2)
+    assert view.node('IsPaneOpen', BUTTON_ROLE)['toggle'] == 'On', 'inline pane dismissed by Escape'
+    view.wait_extent(OPEN_LENGTH)
+    view.click_sample(400.0, 200.0)
+    time.sleep(0.2)
+    assert view.node('IsPaneOpen', BUTTON_ROLE)['toggle'] == 'On', 'inline pane dismissed by press'
+    view.wait_extent(OPEN_LENGTH)
+
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.heading_measure(),
+                         duration_ms=INLINE_CLOSE_MS)
+    view.fit(frames, open_x, closed_x, INLINE_CLOSE_MS, INLINE_CURVE,
+             'inline close content', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - 12.0) <= 1.5, 'inline closed heading'
+    view.save('inline-closed-again')
+
+    # Overlay: 350 ms open, 120 ms close, light dismiss by press and Escape.
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
     view.save('overlay-closed')
-
-    # Open from the button in the content: the 350 ms overlay storyboard.
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=OVERLAY_OPEN_MS)
-    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE, 'overlay open', min_mid=4)
-    trace += 'opening;opened;'
-    view.wait(open=True, opened=1, events=trace)
-    expect(view.attr(100.0), colors['pane'], 'open pane at 100')
-    expect(view.attr(600.0), colors['content'], 'open content at 600')
-    assert abs(view.extent_now() - OPEN_LENGTH) <= 1.0, 'open pane extent'
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=OVERLAY_OPEN_MS)
+    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE,
+             'overlay open', min_mid=4)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    expect(view.attr(100.0), RED, 'overlay pane at 100', tolerance=8)
+    expect(view.attr(300.0), colors['canvas'], 'overlay content at 300', tolerance=2)
     view.save('overlay-open')
 
-    # A button inside the pane is reachable through the overlay and does not
-    # dismiss it.
-    view.press('Pane item')
-    view.wait(items=1, open=True, closing=0)
+    # A press inside the pane reaches the link and does not dismiss it.
+    view.press('People')
+    view.wait_text('People Page')
+    assert view.node('IsPaneOpen', BUTTON_ROLE)['toggle'] == 'On', 'overlay dismissed by pane press'
 
-    # A press outside the pane light-dismisses it with the 120 ms close
-    # storyboard; focus returns to the control that opened it.
-    frames = view.record(lambda: view.click_sample(560.0, 200.0), view.extent_measure(), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'overlay light-dismiss close', min_mid=1)
-    trace += 'closing;closed;'
-    view.wait(open=False, closed=1, events=trace)
-    view.wait_focused('Toggle pane')
-    expect(view.attr(100.0), colors['content'], 'dismissed content at 100')
-    assert view.extent_now() == 0.0, 'dismissed pane extent'
+    frames = view.record(lambda: view.click_sample(400.0, 200.0), view.extent_measure('left'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'overlay light-dismiss close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    view.wait_focused('IsPaneOpen')
+    expect(view.attr(24.0), colors['canvas'], 'dismissed content at 24', tolerance=2)
+    view.wait_text('People Page')
     view.save('overlay-dismissed')
 
-    # Escape light-dismisses as well.
-    view.press('Toggle pane')
-    view.wait(open=True, opened=2)
+    view.press('IsPaneOpen')
+    view.wait_toggle('IsPaneOpen', 'On')
     view.wait_extent(OPEN_LENGTH)
-    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure(), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'overlay escape close', min_mid=1)
-    trace += 'opening;opened;closing;closed;'
-    view.wait(open=False, closed=2, events=trace)
-    view.wait_focused('Toggle pane')
+    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('left'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'overlay escape close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    view.wait_focused('IsPaneOpen')
 
     # Escape while closed is not captured.
     view.key(ESCAPE)
     time.sleep(0.15)
-    view.wait(open=False, closed=2, events=trace)
+    assert view.node('IsPaneOpen', BUTTON_ROLE)['toggle'] == 'Off', 'Escape opened a closed pane'
+    view.wait_extent(0.0)
 
-    # The PaneClosing veto cancels a light dismiss...
-    view.press('Veto close')
-    view.wait(veto='On')
-    view.press('Toggle pane')
-    view.wait(open=True, opened=3)
-    view.wait_extent(OPEN_LENGTH)
-    view.key(ESCAPE)
-    view.wait(closing=3)
-    time.sleep(0.25)
-    state = view.wait(open=True, closed=2)
-    assert state['events'] == trace + 'opening;opened;closing;', state['events']
-    trace += 'opening;opened;closing;'
-    expect(view.attr(100.0), colors['pane'], 'vetoed pane stays open')
-    # ...but not an app-driven close (the button's handler is invoked through
-    # UI Automation, which bypasses the pane covering it).
-    view.invoke('Toggle pane')
-    trace += 'closing;closed;'
-    view.wait(open=False, closed=3, events=trace)
-    eventually(lambda: view.extent_now() == 0.0, f'{view.case}: app-driven close never collapsed the pane', interval=0.03)
-    view.press('Veto close')
-    view.wait(veto='Off')
-
-    # With the light-dismiss overlay On, the layer fades with the open and
-    # close storyboards and paints SplitViewLightDismissOverlayBackground.
-    view.press('Light dismiss overlay')
-    view.wait(scrim='On')
-    scrim = scrim_color(colors)
-    measure = view.scrim_measure(600.0, colors['content'], scrim)
-    frames = view.record(lambda: view.press('Toggle pane'), measure, duration_ms=OVERLAY_OPEN_MS)
-    view.fit([(ms, value[0]) for ms, value in frames], 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS,
-             OVERLAY_CURVE, 'scrim open pane', min_mid=4)
-    view.fit([(ms, value[1]) for ms, value in frames], 0.0, 1.0, OVERLAY_OPEN_MS,
-             OVERLAY_CURVE, 'scrim open opacity', min_mid=4, max_error=0.18)
-    trace += 'opening;opened;'
-    view.wait(open=True, opened=4, events=trace)
-    eventually(lambda: near(view.attr(600.0), scrim, 5),
-               f'{view.case}: the scrim never reached the themed colour: {view.attr(600.0)}', interval=0.04)
-    expect(view.attr(100.0), colors['pane'], 'pane above the scrim')
-    view.save('scrim-open')
-
-    frames = view.record(lambda: view.click_sample(560.0, 200.0), measure, duration_ms=OVERLAY_CLOSE_MS)
-    view.fit([(ms, value[0]) for ms, value in frames], OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS,
-             OVERLAY_CURVE, 'scrim close pane', min_mid=1)
-    view.fit([(ms, value[1]) for ms, value in frames], 1.0, 0.0, OVERLAY_CLOSE_MS,
-             OVERLAY_CURVE, 'scrim close opacity', min_mid=1, max_error=0.18)
-    trace += 'closing;closed;'
-    view.wait(open=False, closed=4, events=trace)
-    eventually(lambda: near(view.attr(600.0), colors['content'], 2),
-               f'{view.case}: the scrim did not fade out: {view.attr(600.0)}', interval=0.04)
-    view.press('Light dismiss overlay')
-    view.wait(scrim='Off')
-
-
-def check_modes(view):
-    colors = view.colors
-    base = counts(view.wait(open=False, mode='Overlay', placement='Left', length='320'))
-
-    # Inline: the content slides with the 200 ms open / 100 ms close storyboards.
-    # The gap between pane and content shows what is behind the SplitView;
-    # Escape and presses never dismiss an inline pane.
-    view.press('Inline mode')
-    view.wait(mode='Inline')
-    time.sleep(0.1)
-    assert view.extent_now() == 0.0, 'closed inline extent'
-    expect(view.attr(100.0), colors['content'], 'closed inline content at 100')
-    closed_toggle = view.node('Toggle pane', BUTTON_ROLE)['bounds']
-    frames = view.record(lambda: view.press('Toggle pane'), view.inline_measure(), duration_ms=INLINE_OPEN_MS)
-    view.fit([(ms, value[0]) for ms, value in frames], 0.0, OPEN_LENGTH, INLINE_OPEN_MS,
-             INLINE_CURVE, 'inline open content', min_mid=3)
-    gaps = [value[1] for _, value in frames if value[1] is not None]
-    assert gaps, f'{view.case}: no gap behind the splitting pane was sampled'
-    for gap in gaps:
-        expect(gap, colors['sample'], 'inline gap shows the root background')
-    view.wait(open=True, opened=base['opened'] + 1)
-    expect(view.attr(100.0), colors['pane'], 'inline open pane at 100')
-    expect(view.attr(400.0), colors['content'], 'inline open content at 400')
-    assert abs(view.extent_now() - OPEN_LENGTH) <= 1.0, 'inline open extent'
-    open_toggle = view.node('Toggle pane', BUTTON_ROLE)['bounds']
-    shift = (open_toggle[0] - closed_toggle[0]) / view.scale
-    assert abs(shift - OPEN_LENGTH) <= 1.5, f'inline content moved {shift} DIP'
-    view.save('inline-open')
-    view.key(ESCAPE)
-    time.sleep(0.2)
-    view.wait(open=True, closing=base['closing'])
-    view.click_sample(560.0, 200.0)
-    time.sleep(0.2)
-    view.wait(open=True, closing=base['closing'])
-    frames = view.record(lambda: view.press('Toggle pane'), view.inline_measure(), duration_ms=INLINE_CLOSE_MS)
-    view.fit([(ms, value[0]) for ms, value in frames], OPEN_LENGTH, 0.0, INLINE_CLOSE_MS,
-             INLINE_CURVE, 'inline close content', min_mid=1)
-    gaps = [value[1] for _, value in frames if value[1] is not None]
-    assert gaps, f'{view.case}: no gap behind the closing inline pane was sampled'
-    for gap in gaps:
-        expect(gap, colors['sample'], 'inline close gap shows the root background')
-    view.wait(open=False, closed=base['closed'] + 1)
-    assert view.extent_now() == 0.0, 'closed inline extent after close'
-
-    # CompactOverlay: a 48 DIP rail stays, the content keeps its offset, and
-    # the pane clips open (350 ms) and closed (120 ms) with the overlay curve.
-    view.press('CompactOverlay mode')
-    view.wait(mode='CompactOverlay')
-    time.sleep(0.1)
-    assert abs(view.extent_now() - COMPACT_LENGTH) <= 1.0, 'compact overlay rail'
-    expect(view.attr(20.0), colors['pane'], 'compact overlay rail pixel')
-    expect(view.attr(400.0), colors['content'], 'compact overlay content pixel')
-    rail_toggle = view.node('Toggle pane', BUTTON_ROLE)['bounds']
+    # CompactOverlay: rail 48 -> 256 in 350 ms, back in 120 ms; content fixed.
+    view.combo_pick('DisplayMode', 'CompactOverlay')
+    view.wait_extent(COMPACT_LENGTH)
     view.save('compact-overlay-railed')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=OVERLAY_OPEN_MS)
-    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE, 'compact overlay open', min_mid=4)
-    view.wait(open=True, opened=base['opened'] + 2)
-    assert abs(view.extent_now() - OPEN_LENGTH) <= 1.0, 'compact overlay open extent'
-    assert view.node('Toggle pane', BUTTON_ROLE)['bounds'] == rail_toggle, 'compact overlay moved the content'
-    expect(view.attr(600.0), colors['content'], 'compact overlay content at 600')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=OVERLAY_OPEN_MS)
+    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE,
+             'compact overlay open', min_mid=4)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - (COMPACT_LENGTH + 12.0)) <= 1.5, (
+        'compact overlay moved the content')
+    expect(view.attr(300.0), colors['canvas'], 'compact overlay content at 300', tolerance=2)
     view.save('compact-overlay-open')
-    frames = view.record(lambda: view.click_sample(560.0, 200.0), view.extent_measure(), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'compact overlay close', min_mid=1)
-    view.wait(open=False, closed=base['closed'] + 2)
-    assert abs(view.extent_now() - COMPACT_LENGTH) <= 1.0, 'compact overlay closed extent'
+    frames = view.record(lambda: view.click_sample(400.0, 200.0), view.extent_measure('left'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'compact overlay close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(COMPACT_LENGTH)
+    view.wait_focused('IsPaneOpen')
 
-    # CompactInline: the rail opens to the pane and back with the inline
-    # curve over 200 ms in both directions.
-    view.press('CompactInline mode')
-    view.wait(mode='CompactInline')
-    time.sleep(0.1)
-    assert abs(view.extent_now() - COMPACT_LENGTH) <= 1.0, 'compact inline rail'
-    expect(view.attr(20.0), colors['pane'], 'compact inline rail pixel')
-    expect(view.attr(200.0), colors['content'], 'compact inline content pixel')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=INLINE_OPEN_MS)
-    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, INLINE_OPEN_MS, INLINE_CURVE, 'compact inline open', min_mid=3)
-    view.wait(open=True, opened=base['opened'] + 3)
-    assert abs(view.extent_now() - OPEN_LENGTH) <= 1.0, 'compact inline open extent'
-    expect(view.attr(400.0), colors['content'], 'compact inline content at 400')
-    view.save('compact-inline-open')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=INLINE_OPEN_MS)
-    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, INLINE_OPEN_MS, INLINE_CURVE, 'compact inline close', min_mid=3)
-    view.wait(open=False, closed=base['closed'] + 3)
-    assert abs(view.extent_now() - COMPACT_LENGTH) <= 1.0, 'compact inline closed extent'
+    # Right placement: overlay opens from the right, then the right
+    # CompactInline storyboards (open 200 ms, close 100 ms) and right Inline.
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
+    view.probe.automation.request(f'toggle Placement\t{BUTTON_ROLE}')
+    view.wait_toggle('Placement', 'On')
+    view.wait_extent(0.0, side='right')
+    expect(view.attr(2.0), colors['canvas'], 'closed right content at 2', tolerance=2)
+    view.save('right-overlay-closed')
 
-    # Right placement: the pane sits against the right edge, slides in from
-    # it and leaves the content in place in Overlay mode.
-    view.press('Overlay mode')
-    view.wait(mode='Overlay')
-    view.press('Right placement')
-    view.wait(placement='Right')
-    time.sleep(0.1)
-    width = view.rect[2] / view.scale
-    assert view.extent_now('right') == 0.0, 'closed right extent'
-    expect(view.attr(2.0), colors['content'], 'closed right content at 2')
-    expect(view.attr(width - 2.0), colors['content'], 'closed right content at the right edge')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure('right'), duration_ms=OVERLAY_OPEN_MS)
-    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE, 'right overlay open', min_mid=4)
-    view.wait(open=True, opened=base['opened'] + 4)
-    expect(view.attr(2.0), colors['content'], 'right overlay content at 2')
-    expect(view.attr(width - 2.0), colors['pane'], 'right overlay pane at the right edge')
-    assert abs(view.extent_now('right') - OPEN_LENGTH) <= 1.0, 'right overlay open extent'
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('right'),
+                         duration_ms=OVERLAY_OPEN_MS)
+    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE,
+             'right overlay open', min_mid=4)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH, side='right')
+    expect(view.attr(2.0), colors['canvas'], 'right overlay content at 2', tolerance=2)
+    expect(view.attr(SAMPLE_WIDTH - 2.0), RED, 'right overlay pane at the right edge', tolerance=8)
     view.save('right-overlay-open')
-    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('right'), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'right overlay close', min_mid=1)
-    view.wait(open=False, closed=base['closed'] + 4)
-    view.wait_focused('Toggle pane')
 
-    # CompactInline on the right: the rail sits against the right edge and
-    # the pane opens from it with the inline curve. The official
-    # OpenInlineRight -> ClosedCompactRight storyboard uses CloseDuration
-    # (100 ms), unlike the left side's 200 ms OpenDuration.
-    view.press('CompactInline mode')
-    view.wait(mode='CompactInline')
-    time.sleep(0.1)
-    assert abs(view.extent_now('right') - COMPACT_LENGTH) <= 1.0, 'right compact inline rail'
-    expect(view.attr(width - 20.0), colors['pane'], 'right compact inline rail pixel')
-    expect(view.attr(width - 200.0), colors['content'], 'right compact inline content pixel')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure('right'), duration_ms=INLINE_OPEN_MS)
-    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, INLINE_OPEN_MS, INLINE_CURVE, 'right compact inline open', min_mid=3)
-    view.wait(open=True, opened=base['opened'] + 5)
-    assert abs(view.extent_now('right') - OPEN_LENGTH) <= 1.0, 'right compact inline open extent'
-    expect(view.attr(width - 20.0), colors['pane'], 'right compact inline open rail pixel')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure('right'), duration_ms=INLINE_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, INLINE_CLOSE_MS, INLINE_CURVE, 'right compact inline close', min_mid=1)
-    view.wait(open=False, closed=base['closed'] + 5)
-    assert abs(view.extent_now('right') - COMPACT_LENGTH) <= 1.0, 'right compact inline closed extent'
-    view.press('Overlay mode')
-    view.wait(mode='Overlay')
-    view.press('Right placement')
-    view.wait(placement='Left')
+    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('right'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'right overlay close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0, side='right')
+    view.wait_focused('IsPaneOpen')
 
-    # OpenPaneLength 256.
-    view.press('Length 256')
-    view.wait(length='256')
-    time.sleep(0.1)
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=OVERLAY_OPEN_MS)
-    view.fit(frames, 0.0, ALTERNATE_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE, 'length 256 open', min_mid=4)
-    view.wait(open=True, opened=base['opened'] + 6)
-    assert abs(view.extent_now() - ALTERNATE_LENGTH) <= 1.0, 'length 256 extent'
-    expect(view.attr(100.0), colors['pane'], 'length 256 pane at 100')
-    expect(view.attr(300.0), colors['content'], 'length 256 content at 300')
-    view.save('length-256-open')
-    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure(), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, ALTERNATE_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'length 256 close', min_mid=1)
-    view.wait(open=False, closed=base['closed'] + 6)
+    view.combo_pick('DisplayMode', 'CompactInline')
+    view.wait_extent(COMPACT_LENGTH, side='right')
+    groups = view.icon_groups('right')
+    assert len(groups) == 4, f'{view.case}: expected four right rail icons, got {groups}'
+    for group in groups:
+        assert SAMPLE_WIDTH - 40.0 <= group['x0'] and group['x1'] <= SAMPLE_WIDTH - 15.0, (
+            f'{view.case}: right rail icon outside the rail: {group}')
+    assert abs(view.text_x('SPLITVIEW CONTENT') - 12.0) <= 1.5, 'right compact inline content'
+    expect(view.attr(SAMPLE_WIDTH - 24.0), RED, 'right compact inline rail', tolerance=8)
+    view.save('right-compact-inline-closed')
 
-    # OpenPaneLength Auto in Inline mode: the pane takes the width its content
-    # measures (plus its border), and the content starts at that edge.
-    view.press('Inline mode')
-    view.wait(mode='Inline')
-    view.press('Auto length')
-    view.wait(length='auto')
-    time.sleep(0.1)
-    closed_toggle = view.node('Toggle pane', BUTTON_ROLE)['bounds']
-    frames = view.record(lambda: view.press('Toggle pane'), view.inline_measure(), duration_ms=INLINE_OPEN_MS)
-    view.wait(open=True, opened=base['opened'] + 7)
-    settled = frames[-1][1][0]
-    assert settled is not None, 'auto pane content edge'
-    auto_width = view.extent_now()
-    assert 40.0 < auto_width < ALTERNATE_LENGTH, f'auto pane width {auto_width}'
-    assert abs(settled - auto_width) <= 1.5, (settled, auto_width)
-    view.fit([(ms, value[0]) for ms, value in frames], 0.0, auto_width, INLINE_OPEN_MS,
-             INLINE_CURVE, 'auto length open content', min_mid=3)
-    open_toggle = view.node('Toggle pane', BUTTON_ROLE)['bounds']
-    shift = (open_toggle[0] - closed_toggle[0]) / view.scale
-    assert abs(shift - auto_width) <= 1.5, (shift, auto_width)
-    view.save('auto-open')
-    view.press('Toggle pane')
-    view.wait(open=False, closed=base['closed'] + 7)
-    view.press('Length 320')
-    view.wait(length='320')
-    view.press('Overlay mode')
-    view.wait(mode='Overlay')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('right'),
+                         duration_ms=INLINE_OPEN_MS)
+    view.fit(frames, COMPACT_LENGTH, OPEN_LENGTH, INLINE_OPEN_MS, INLINE_CURVE,
+             'right compact inline open', min_mid=3)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH, side='right')
+    assert abs(view.text_x('PANE CONTENT') - (SAMPLE_WIDTH - OPEN_LENGTH + 60.0)) <= 1.5, (
+        'right placement PANE CONTENT margin')
+    view.save('right-compact-inline-open')
+
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('right'),
+                         duration_ms=INLINE_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, COMPACT_LENGTH, INLINE_CLOSE_MS, INLINE_CURVE,
+             'right compact inline close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(COMPACT_LENGTH, side='right')
+
+    view.combo_pick('DisplayMode', 'Inline')
+    view.wait_extent(0.0, side='right')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('right'),
+                         duration_ms=INLINE_OPEN_MS)
+    view.fit(frames, 0.0, OPEN_LENGTH, INLINE_OPEN_MS, INLINE_CURVE,
+             'right inline open', min_mid=3)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH, side='right')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('right'),
+                         duration_ms=INLINE_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, 0.0, INLINE_CLOSE_MS, INLINE_CURVE,
+             'right inline close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0, side='right')
+
+    view.probe.automation.request(f'toggle Placement\t{BUTTON_ROLE}')
+    view.wait_toggle('Placement', 'Off')
+    view.wait_extent(0.0)
+
+    # OpenPaneLength slider: 256 -> 320 (eight 8 DIP steps), overlay opens 320.
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
+    view.slider_nudge('OpenPaneLength', KEY_RIGHT, round((LONG_LENGTH - OPEN_LENGTH) / SLIDER_STEP))
+    view.wait_slider('OpenPaneLength', LONG_LENGTH)
+    view.save('length-320-closed')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=OVERLAY_OPEN_MS)
+    view.fit(frames, 0.0, LONG_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE,
+             'length 320 open', min_mid=4)
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(LONG_LENGTH)
+    expect(view.attr(300.0), RED, 'length 320 pane at 300', tolerance=8)
+    expect(view.attr(340.0), colors['canvas'], 'length 320 content at 340', tolerance=2)
+    view.save('length-320-open')
+    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('left'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, LONG_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'length 320 close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    view.slider_nudge('OpenPaneLength', KEY_LEFT, round((LONG_LENGTH - OPEN_LENGTH) / SLIDER_STEP))
+    view.wait_slider('OpenPaneLength', OPEN_LENGTH)
+
+    # CompactPaneLength slider: 48 -> 64 (two 8 DIP steps) moves the rail edge.
+    view.combo_pick('DisplayMode', 'CompactInline')
+    view.wait_extent(COMPACT_LENGTH)
+    view.slider_nudge('CompactPaneLength', KEY_RIGHT, round((WIDENED_COMPACT - COMPACT_LENGTH) / SLIDER_STEP))
+    view.wait_slider('CompactPaneLength', WIDENED_COMPACT)
+    view.wait_extent(WIDENED_COMPACT)
+    expect(view.attr(60.0), RED, 'widened rail at 60', tolerance=8)
+    expect(view.attr(70.0), colors['canvas'], 'widened content at 70', tolerance=2)
+    assert abs(view.text_x('SPLITVIEW CONTENT') - (WIDENED_COMPACT + 12.0)) <= 1.5, (
+        'widened rail moved the content heading')
+    assert len(view.icon_groups('left')) == 4, 'icons missing from the widened rail'
+    view.save('compact-length-64')
+    view.slider_nudge('CompactPaneLength', KEY_LEFT, round((WIDENED_COMPACT - COMPACT_LENGTH) / SLIDER_STEP))
+    view.wait_slider('CompactPaneLength', COMPACT_LENGTH)
+    view.wait_extent(COMPACT_LENGTH)
+
+    # PaneBackground choices: Blue, Green and back to the theme default.
+    view.combo_pick('PaneBackground', 'Blue')
+    view.wait_color(24.0, BLUE)
+    expect(view.attr(24.0), BLUE, 'blue pane', tolerance=8)
+    view.save('blue-pane')
+    view.combo_pick('PaneBackground', 'Green')
+    view.wait_color(24.0, GREEN)
+    expect(view.attr(24.0), GREEN, 'green pane', tolerance=8)
+    view.save('green-pane')
+    view.combo_pick('PaneBackground', DEFAULT_BACKGROUND)
+    view.wait_color(24.0, colors['pane'])
+    view.assert_selected('PaneBackground', DEFAULT_BACKGROUND)
+    expect(view.attr(60.0), colors['canvas'], 'default rail ends at 48 DIP', tolerance=0)
+    view.save('default-background-again')
 
 
 def check_resize(view):
     """A size change after layout light-dismisses an open overlay pane."""
+    view.combo_pick('PaneBackground', 'Red')
+    view.wait_color(24.0, RED)
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
     u.SetWindowPos.argtypes = [w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT]
     u.SetWindowPos.restype = w.BOOL
     u.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
     u.GetWindowRect.restype = w.BOOL
-    base = counts(view.wait(open=False, mode='Overlay'))
-    view.press('Toggle pane')
-    view.wait(open=True, opened=base['opened'] + 1)
+    view.press('IsPaneOpen')
+    view.wait_toggle('IsPaneOpen', 'On')
     view.wait_extent(OPEN_LENGTH)
     window = w.RECT()
     assert u.GetWindowRect(view.probe.hwnd, c.byref(window)), 'GetWindowRect failed'
@@ -730,84 +915,99 @@ def check_resize(view):
     assert u.SetWindowPos(view.probe.hwnd, None, 0, 0, window.right - window.left + 64,
                           window.bottom - window.top, flags), 'SetWindowPos failed'
     try:
-        view.wait(open=False, closed=base['closed'] + 1)
+        view.wait_toggle('IsPaneOpen', 'Off')
         eventually(lambda: view.extent_now() == 0.0,
                    f'{view.case}: the resize close never collapsed the pane', interval=0.03)
+        view.wait_focused('IsPaneOpen')
     finally:
         assert u.SetWindowPos(view.probe.hwnd, None, 0, 0, window.right - window.left,
                               window.bottom - window.top, flags), 'SetWindowPos restore failed'
     original = view.rect
-    eventually(lambda: view.local_bounds(view.node('SplitView sample')['bounds']) == original,
+    eventually(lambda: view.local_bounds(view.node('SplitView sample', GROUP_ROLE)['bounds']) == original,
                f'{view.case}: the sample did not return to its size', interval=0.05)
-    expect(view.attr(100.0), view.colors['content'], 'content after the resize dismiss')
-    view.wait(open=False, closed=base['closed'] + 1)
+    view.wait_extent(0.0)
+    expect(view.attr(24.0), view.colors['canvas'], 'content after the resize dismiss', tolerance=2)
+    view.save('resize-dismissed')
 
 
 def check_theme(view):
-    """Theme colours, the overlay trajectory and the themed scrim."""
+    """Theme surfaces, rail icons, overlay trajectory and high-contrast border."""
     colors = view.colors
-    view.wait(open=False, mode='Overlay', placement='Left', length='320')
-    expect(view.attr(100.0), colors['content'], 'closed content at 100')
-    expect(view.attr(600.0), colors['content'], 'closed content at 600')
     view.save('closed')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=OVERLAY_OPEN_MS)
-    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE, 'overlay open', min_mid=4)
-    view.wait(open=True, opened=1)
-    expect(view.attr(100.0), colors['pane'], 'open pane at 100')
-    expect(view.attr(600.0), colors['content'], 'open content at 600')
-    view.save('open')
+    view.combo_pick('PaneBackground', 'Red')
+    view.wait_color(24.0, RED)
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=OVERLAY_OPEN_MS)
+    view.fit(frames, 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE,
+             'overlay open', min_mid=4)
+    view.wait_toggle('IsPaneOpen', 'On')
+    # In high contrast the pane's inner border sits inside the red run.
+    view.wait_extent(OPEN_LENGTH, tolerance=2.0)
+    expect(view.attr(100.0), RED, 'open pane at 100', tolerance=8)
+    expect(view.attr(300.0), colors['canvas'], 'open content at 300', tolerance=2)
     if colors['border'] is not None:
         # HCPaneBorder and the pane's BorderBrush draw the window-text line:
-        # two physical pixels (1 DIP each) at the pane's inner edge, 318..320.
-        for dip in (316.5, 317.5):
-            assert not near(view.attr(dip), colors['border'], 12), f'{dip} DIP is already the border'
-        for dip in (318.5, 319.5):
-            expect(view.attr(dip), colors['border'], f'high-contrast border at {dip} DIP', tolerance=12)
-        expect(view.attr(320.5), colors['content'], 'content just inside the border')
-    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure(), duration_ms=OVERLAY_CLOSE_MS)
-    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE, 'overlay close', min_mid=1)
-    view.wait(open=False, closed=1)
-    expect(view.attr(100.0), colors['content'], 'closed content again')
+        # two physical pixels (1 DIP each) at the pane's inner edge, 254..256.
+        expect(view.attr(253.5), RED, 'pane inside the border at 253.5 DIP', tolerance=8)
+        for dip in (254.5, 255.5):
+            expect(view.attr(dip), colors['border'],
+                   f'high-contrast border at {dip} DIP', tolerance=12)
+        expect(view.attr(256.5), colors['canvas'], 'content inside the border', tolerance=2)
+    view.save('overlay-open')
+    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('left'),
+                         duration_ms=OVERLAY_CLOSE_MS)
+    view.fit(frames, OPEN_LENGTH, 0.0, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+             'overlay close', min_mid=1)
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    view.wait_focused('IsPaneOpen')
+    expect(view.attr(24.0), colors['canvas'], 'closed content again', tolerance=2)
     if colors['border'] is not None:
-        for dip in (318.5, 319.5):
-            assert not near(view.attr(dip), colors['border'], 12), f'border left behind at {dip} DIP'
-
-    # The light-dismiss overlay On blends the content with this theme's colour.
-    view.press('Light dismiss overlay')
-    view.wait(scrim='On')
-    scrim = scrim_color(colors)
-    view.press('Toggle pane')
-    view.wait(open=True, opened=2)
-    eventually(lambda: near(view.attr(600.0), scrim, 5),
-               f'{view.case}: the scrim never reached {scrim}: {view.attr(600.0)}', interval=0.04)
-    expect(view.attr(100.0), colors['pane'], 'pane above the themed scrim')
-    view.save('scrim-open')
-    view.click_sample(560.0, 200.0)
-    view.wait(open=False, closed=2)
-    eventually(lambda: near(view.attr(600.0), colors['content'], 2),
-               f'{view.case}: the scrim did not fade out: {view.attr(600.0)}', interval=0.04)
-    view.press('Light dismiss overlay')
-    view.wait(scrim='Off')
+        for dip in (254.5, 255.5):
+            expect(view.attr(dip), colors['canvas'],
+                   f'border left behind at {dip} DIP', tolerance=2)
+    view.save('overlay-closed')
 
 
 def check_reduced(view):
     """Reduced motion cuts straight to each settled pose."""
-    view.wait(open=False, mode='Overlay')
-    frames = view.record(lambda: view.press('Toggle pane'), view.extent_measure(), duration_ms=100.0, settle_ms=80.0)
-    assert_reduced(frames, 0.0, OPEN_LENGTH, label=f'{view.case}: reduced open')
-    view.wait(open=True, opened=1)
-    assert abs(view.extent_now() - OPEN_LENGTH) <= 1.0, 'reduced open extent'
-    view.save('open')
+    view.combo_pick('PaneBackground', 'Red')
+    view.wait_color(24.0, RED)
+    view.wait_extent(COMPACT_LENGTH)
 
-    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure(), duration_ms=100.0, settle_ms=80.0)
-    assert_reduced(frames, OPEN_LENGTH, 0.0, label=f'{view.case}: reduced close')
-    view.wait(open=False, closed=1)
-    assert view.extent_now() == 0.0, 'reduced close extent'
-    view.save('closed')
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=100.0, settle_ms=80.0)
+    assert_reduced(frames, COMPACT_LENGTH, OPEN_LENGTH, label=f'{view.case}: reduced compact inline open')
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    view.save('compact-inline-open')
+
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=100.0, settle_ms=80.0)
+    assert_reduced(frames, OPEN_LENGTH, COMPACT_LENGTH, label=f'{view.case}: reduced compact inline close')
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(COMPACT_LENGTH)
+    view.save('compact-inline-closed')
+
+    view.combo_pick('DisplayMode', 'Overlay')
+    view.wait_extent(0.0)
+    frames = view.record(lambda: view.press('IsPaneOpen'), view.extent_measure('left'),
+                         duration_ms=100.0, settle_ms=80.0)
+    assert_reduced(frames, 0.0, OPEN_LENGTH, label=f'{view.case}: reduced overlay open')
+    view.wait_toggle('IsPaneOpen', 'On')
+    view.wait_extent(OPEN_LENGTH)
+    frames = view.record(lambda: view.key(ESCAPE), view.extent_measure('left'),
+                         duration_ms=100.0, settle_ms=80.0)
+    assert_reduced(frames, OPEN_LENGTH, 0.0, label=f'{view.case}: reduced overlay close')
+    view.wait_toggle('IsPaneOpen', 'Off')
+    view.wait_extent(0.0)
+    view.wait_focused('IsPaneOpen')
 
 
 CASES = {
-    'light': lambda view: (check_light(view), check_modes(view), check_resize(view)),
+    'light': lambda view: (check_light(view), check_resize(view)),
     'dark': check_theme,
     'high-contrast-preview': check_theme,
     'reduced-motion': check_reduced,
@@ -819,6 +1019,7 @@ EXTRA_FLAGS = {case: ['--headless'] for case in CASES}
 def check(probe, case, _args):
     view = View(probe, case)
     view.ready()
+    assert_default_state(view)
     CASES[case](view)
     print(f'{case}: {view.frames} PrintWindow frames inspected', flush=True)
 

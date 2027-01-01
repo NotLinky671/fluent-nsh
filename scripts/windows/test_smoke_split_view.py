@@ -3,10 +3,10 @@
 import unittest
 
 from smoke_split_view import (
-    COMPACT_LENGTH, CONTRAST, DARK, INLINE_CLOSE_MS, INLINE_CURVE, INLINE_OPEN_MS,
-    LIGHT, OPEN_LENGTH, OVERLAY_CLOSE_MS, OVERLAY_CURVE, OVERLAY_OPEN_MS,
-    assert_reduced, blend, color_progress, cubic_bezier, first_color, fit_tween,
-    gap_color, near, row_extent, scrim_color,
+    BLUE, COMPACT_LENGTH, CONTRAST, DARK, GREEN, INLINE_CLOSE_MS, INLINE_CURVE,
+    INLINE_OPEN_MS, LIGHT, OPEN_LENGTH, OVERLAY_CLOSE_MS, OVERLAY_CURVE,
+    OVERLAY_OPEN_MS, RED, assert_reduced, cubic_bezier, fit_tween, is_ink, near,
+    rightmost_ink, row_extent, texts_inside,
 )
 
 
@@ -72,9 +72,16 @@ class TrajectoryTests(unittest.TestCase):
         self.assertLessEqual(closed['error'], 0.01)
         self.assertAlmostEqual(closed['duration'], INLINE_CLOSE_MS, delta=10.0)
 
-    def test_compact_inline_close_trace_passes(self):
+    def test_compact_inline_left_close_trace_passes(self):
         fitted = self.fit(trace(OPEN_LENGTH, COMPACT_LENGTH, INLINE_OPEN_MS, INLINE_CURVE, latency=44),
                           OPEN_LENGTH, COMPACT_LENGTH, INLINE_OPEN_MS, INLINE_CURVE, min_mid=3)
+        self.assertLessEqual(fitted['error'], 0.01)
+
+    def test_compact_inline_right_close_trace_passes(self):
+        # The official OpenInlineRight -> ClosedCompactRight storyboard uses
+        # SplitViewPaneAnimationCloseDuration (0.1 s).
+        fitted = self.fit(trace(OPEN_LENGTH, COMPACT_LENGTH, INLINE_CLOSE_MS, INLINE_CURVE, latency=24),
+                          OPEN_LENGTH, COMPACT_LENGTH, INLINE_CLOSE_MS, INLINE_CURVE, min_mid=1)
         self.assertLessEqual(fitted['error'], 0.01)
 
     def test_jittered_trace_still_passes_at_the_storyboard_duration(self):
@@ -150,14 +157,14 @@ class TrajectoryTests(unittest.TestCase):
             self.fit([], 0.0, OPEN_LENGTH, OVERLAY_OPEN_MS, OVERLAY_CURVE)
 
     def test_reduced_trace_with_only_settled_poses_passes(self):
-        assert_reduced([(0.0, 0.0), (12.0, 0.0), (30.0, 320.0), (60.0, 320.0)],
+        assert_reduced([(0.0, 0.0), (12.0, 0.0), (30.0, OPEN_LENGTH), (60.0, OPEN_LENGTH)],
                        0.0, OPEN_LENGTH, label='reduced')
-        assert_reduced([(0.0, 320.0), (10.0, 320.0), (25.0, 0.0), (80.0, 0.0)],
+        assert_reduced([(0.0, OPEN_LENGTH), (10.0, OPEN_LENGTH), (25.0, 0.0), (80.0, 0.0)],
                        OPEN_LENGTH, 0.0, label='reduced')
 
     def test_reduced_trace_with_an_intermediate_pose_is_rejected(self):
         with self.assertRaisesRegex(AssertionError, 'intermediate pose'):
-            assert_reduced([(0.0, 0.0), (10.0, 100.0), (30.0, 320.0)], 0.0, OPEN_LENGTH, label='reduced')
+            assert_reduced([(0.0, 0.0), (10.0, 100.0), (30.0, OPEN_LENGTH)], 0.0, OPEN_LENGTH, label='reduced')
 
     def test_reduced_trace_that_never_settles_is_rejected(self):
         with self.assertRaisesRegex(AssertionError, 'never reached'):
@@ -165,9 +172,8 @@ class TrajectoryTests(unittest.TestCase):
 
 
 class PixelTests(unittest.TestCase):
-    PANE = LIGHT['pane']
-    CONTENT = LIGHT['content']
-    SAMPLE = LIGHT['sample']
+    PANE = RED
+    CONTENT = LIGHT['canvas']
 
     def test_row_extent_counts_from_either_side(self):
         row = raw_row(self.CONTENT, self.PANE, self.PANE, self.CONTENT, self.CONTENT)
@@ -182,38 +188,62 @@ class PixelTests(unittest.TestCase):
         self.assertEqual(row_extent(row, self.PANE, 'right'), 3)
 
     def test_row_extent_tolerates_small_colour_drift(self):
-        drifted = tuple(min(255, c + 4) for c in self.PANE)
+        drifted = (255, 4, 4)
         self.assertEqual(row_extent(raw_row(drifted, self.CONTENT), self.PANE), 1)
-        far = tuple(min(255, c + 20) for c in self.PANE)
+        far = (255, 20, 20)
         self.assertEqual(row_extent(raw_row(far, self.CONTENT), self.PANE), 0)
 
-    def test_first_color_finds_the_content_edge(self):
-        row = raw_row(self.PANE, self.PANE, self.CONTENT, self.CONTENT)
-        self.assertEqual(first_color(row, self.CONTENT), 2)
-        self.assertIsNone(first_color(raw_row(self.PANE, self.PANE), self.CONTENT))
-        row = raw_row(self.PANE, self.CONTENT, self.PANE, self.CONTENT)
-        self.assertEqual(first_color(row, self.CONTENT), 1)
+    def test_default_pane_and_canvas_are_one_unit_apart(self):
+        # The light theme's #F2F2F2 rail and #F3F3F3 content must be compared
+        # with tolerance 0; the looser colour tolerance cannot tell them apart.
+        self.assertEqual(LIGHT['pane'], (242, 242, 242))
+        self.assertEqual(LIGHT['canvas'], (243, 243, 243))
+        self.assertFalse(near(LIGHT['pane'], LIGHT['canvas'], 0))
+        self.assertTrue(near(LIGHT['pane'], LIGHT['canvas'], 1))
 
-    def test_gap_color_only_inside_a_wide_enough_gap(self):
-        row = raw_row(*([self.PANE] * 4 + [self.SAMPLE] * 8 + [self.CONTENT] * 4))
-        self.assertEqual(gap_color(row, 4, 12, 1.0), self.SAMPLE)
-        self.assertEqual(gap_color(row, 4, 12, 2.0), self.SAMPLE)
-        self.assertIsNone(gap_color(row, 4, 6, 1.0))
-        self.assertIsNone(gap_color(row, 4, None, 1.0))
+    def test_theme_surfaces_match_the_showcase(self):
+        self.assertEqual(LIGHT['options'], (251, 251, 251))
+        self.assertEqual(LIGHT['divider'], (229, 229, 229))
+        self.assertEqual(DARK['canvas'], (32, 32, 32))
+        self.assertEqual(DARK['pane'], (23, 23, 23))
+        self.assertEqual(DARK['options'], (43, 43, 43))
+        self.assertEqual(DARK['divider'], (58, 58, 58))
+        self.assertEqual(CONTRAST['canvas'], (0, 0, 0))
+        self.assertEqual(CONTRAST['divider'], (255, 255, 255))
+        self.assertEqual(CONTRAST['border'], (255, 255, 255))
 
-    def test_color_progress_uses_the_widest_channel(self):
-        low, high = LIGHT['content'], scrim_color(LIGHT)
-        self.assertAlmostEqual(color_progress(low, low, high), 0.0, delta=0.02)
-        self.assertAlmostEqual(color_progress(high, low, high), 1.0, delta=0.02)
-        self.assertAlmostEqual(color_progress(blend(low, high, 0.5), low, high), 0.5, delta=0.02)
-        self.assertEqual(color_progress((0, 0, 0), (10, 0, 0), (20, 0, 0)), 0.0)
-        self.assertEqual(color_progress((99, 0, 0), (10, 0, 0), (20, 0, 0)), 1.0)
+    def test_is_ink_uses_theme_polarity_and_rejects_pane_colours(self):
+        dark_ink = LIGHT['ink']
+        self.assertTrue(is_ink((0, 0, 0), dark_ink))
+        self.assertTrue(is_ink((90, 90, 90), dark_ink))
+        self.assertFalse(is_ink((243, 243, 243), dark_ink))
+        self.assertFalse(is_ink(RED, dark_ink))
+        self.assertFalse(is_ink(BLUE, dark_ink))
+        self.assertFalse(is_ink(GREEN, dark_ink))
+        bright_ink = DARK['ink']
+        self.assertTrue(is_ink((255, 255, 255), bright_ink))
+        self.assertTrue(is_ink((180, 180, 180), bright_ink))
+        self.assertFalse(is_ink((170, 170, 170), bright_ink))
+        self.assertFalse(is_ink((32, 32, 32), bright_ink))
+        self.assertFalse(is_ink(RED, bright_ink))
+        self.assertFalse(is_ink(BLUE, bright_ink))
+        self.assertFalse(is_ink(GREEN, bright_ink))
 
-    def test_scrim_colours_follow_the_theme(self):
-        self.assertEqual(scrim_color(LIGHT), (226, 237, 250))
-        self.assertEqual(scrim_color(DARK), (6, 17, 27))
-        self.assertEqual(scrim_color(CONTRAST), (6, 17, 27))
-        self.assertNotEqual(blend(LIGHT['content'], LIGHT['scrim'], 0.6), LIGHT['content'])
+    def test_rightmost_ink_returns_the_last_ink_pixel(self):
+        ink = LIGHT['ink']
+        row = raw_row(self.CONTENT, ink, self.CONTENT, ink, self.CONTENT)
+        self.assertEqual(rightmost_ink(row, ink), 3)
+        self.assertIsNone(rightmost_ink(raw_row(self.CONTENT, self.CONTENT), ink))
+
+    def test_texts_inside_keeps_only_the_selected_value(self):
+        bounds = (100, 100, 200, 40)
+        nodes = [
+            {'role': 'ControlType.Text', 'name': 'Header', 'bounds': (100, 70, 200, 24)},
+            {'role': 'ControlType.Text', 'name': 'Value', 'bounds': (110, 108, 120, 20)},
+            {'role': 'ControlType.Text', 'name': 'Overflow', 'bounds': (110, 108, 240, 20)},
+            {'role': 'ControlType.Button', 'name': 'Other', 'bounds': (110, 108, 20, 20)},
+        ]
+        self.assertEqual([n['name'] for n in texts_inside(nodes, bounds)], ['Value'])
 
     def test_cubic_bezier_matches_winui_key_splines(self):
         self.assertEqual(cubic_bezier(OVERLAY_CURVE, 0.0), 0.0)

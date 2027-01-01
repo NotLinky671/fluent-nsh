@@ -1,271 +1,340 @@
 //! The SplitView specimen.
 //!
-//! WinUI Gallery's SplitView page: a navigation pane toggled from inside the
-//! content, with buttons for the display mode, placement, open length, the
-//! light-dismiss overlay and close veto, and a readout of the callbacks and
-//! the pane's state. The sample area has its own background so the pane, the
-//! content and the scrim stay distinguishable in screenshots.
+//! WinUI Gallery's SplitView page: a sample area on the left with a navigation
+//! pane (four links with their Fluent System Icons) over the content, and the
+//! Gallery's options card on the right for IsPaneOpen, Placement, DisplayMode,
+//! PaneBackground, OpenPaneLength and CompactPaneLength.
 
 use fluent_nsh::{
     controls::*,
+    icons::{IconStyle, icon_variant},
     theme::{FluentTheme, Palette},
     window::{FluentAppOptions, FluentAppRoot, FluentWindowOptions, fluent_window, run_fluent_app},
 };
-use fluent_nsh_showcase::{specimen, specimen_theme};
-use nsh_core::element::element_ref;
+use fluent_nsh_showcase::specimen_theme;
+use nsh_base::SelectItem;
+use nsh_core::element::{AnyElement, ImageSrc};
 use nsh_core::prelude::*;
 
-/// The content surface inside the sample area.
-const CONTENT_BACKGROUND: AdaptiveColor = AdaptiveColor::rgb(0xb7d3f2, 0x102a43);
-/// What shows through the SplitView where neither the pane nor the content
-/// paints (the gap between them during an inline transition).
-const SAMPLE_BACKGROUND: AdaptiveColor = AdaptiveColor::rgb(0xd9c7f0, 0x2a1f3d);
+/// `CardBackgroundFillColorDefaultBrush` under the options.
+const OPTIONS_BACKGROUND: AdaptiveColor = AdaptiveColor::rgb(0xfbfbfb, 0x2b2b2b);
+/// `DividerStrokeColorDefaultBrush` on the card's left edge.
+const OPTIONS_DIVIDER: AdaptiveColor = AdaptiveColor::rgb(0xe5e5e5, 0x3a3a3a);
+/// The Gallery's default `PaneBackground` choice: the theme's chrome brush.
+const PANE_BACKGROUND_DEFAULT: &str = "SystemControlBackgroundChromeMediumLowBrush";
+const NAV_LINKS: [(&str, &str); 4] = [
+    ("People", "people"),
+    ("Globe", "globe"),
+    ("Message", "chat"),
+    ("Mail", "mail"),
+];
 
-fn mode_label(mode: SplitViewDisplayMode) -> &'static str {
+fn mode_key(mode: SplitViewDisplayMode) -> &'static str {
     match mode {
-        SplitViewDisplayMode::Overlay => "Overlay",
         SplitViewDisplayMode::Inline => "Inline",
-        SplitViewDisplayMode::CompactOverlay => "CompactOverlay",
         SplitViewDisplayMode::CompactInline => "CompactInline",
+        SplitViewDisplayMode::Overlay => "Overlay",
+        SplitViewDisplayMode::CompactOverlay => "CompactOverlay",
     }
 }
 
-fn placement_label(placement: SplitViewPanePlacement) -> &'static str {
-    match placement {
-        SplitViewPanePlacement::Left => "Left",
-        SplitViewPanePlacement::Right => "Right",
+fn mode_value(key: &str) -> SplitViewDisplayMode {
+    match key {
+        "Inline" => SplitViewDisplayMode::Inline,
+        "Overlay" => SplitViewDisplayMode::Overlay,
+        "CompactOverlay" => SplitViewDisplayMode::CompactOverlay,
+        _ => SplitViewDisplayMode::CompactInline,
     }
 }
 
-fn on_off(on: bool) -> &'static str {
-    if on { "On" } else { "Off" }
+fn pane_background(key: &str) -> Option<AdaptiveColor> {
+    match key {
+        "Red" => Some(AdaptiveColor::rgb(0xff0000, 0xff0000)),
+        "Blue" => Some(AdaptiveColor::rgb(0x0000ff, 0x0000ff)),
+        "Green" => Some(AdaptiveColor::rgb(0x008000, 0x008000)),
+        _ => None,
+    }
 }
 
-fn pane_body(clicks: Signal<u32>, palette: Palette) -> impl IntoElement {
+/// A Fluent System Icon from the pinned open-source catalogue, tinted with the
+/// theme's text colour (`currentColor`).
+fn icon_glyph(name: &str, size: u16, color: AdaptiveColor) -> AnyElement {
+    let image = icon_variant(name, size, IconStyle::Regular, None)
+        .and_then(|variant| variant.svg_markup().ok())
+        .map(|markup| ImageSrc::svg_markup(&markup));
+    match image {
+        Some(image) => svg(image)
+            .size(px(f32::from(size)))
+            .text_color(color)
+            .accessibility_elements_hidden(true)
+            .into_element(),
+        None => view().size(px(f32::from(size))).into_element(),
+    }
+}
+
+fn nav_item(
+    label: &'static str,
+    icon: &'static str,
+    page: Signal<SharedString>,
+    is_open: Signal<bool>,
+    mode: Signal<SplitViewDisplayMode>,
+    placement: Signal<SplitViewPanePlacement>,
+) -> impl IntoElement {
+    let palette = FluentTheme::current().palette();
+    let face = when(
+        move || !is_open.get() && mode.get().has_compact_rail(),
+        move || {
+            when(
+                move || placement.get() == SplitViewPanePlacement::Right,
+                move || {
+                    view()
+                        .w_full()
+                        .h_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .pr(px(14.0))
+                        .child(icon_glyph(icon, 20, palette.ink))
+                },
+            )
+            .otherwise(move || {
+                view()
+                    .w_full()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .pl(px(18.0))
+                    .child(icon_glyph(icon, 20, palette.ink))
+            })
+        },
+    )
+    .otherwise(move || {
+        when(
+            move || placement.get() == SplitViewPanePlacement::Right,
+            move || {
+                view()
+                    .w_full()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .pl(px(16.0))
+                    .pr(px(14.0))
+                    .child(
+                        text(label)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .mr(px(24.0))
+                            .text_size(px(14.0))
+                            .text_color(palette.ink),
+                    )
+                    .child(icon_glyph(icon, 20, palette.ink))
+            },
+        )
+        .otherwise(move || {
+            view()
+                .w_full()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .pl(px(18.0))
+                .pr(px(12.0))
+                .child(icon_glyph(icon, 20, palette.ink))
+                .child(
+                    text(label)
+                        .ml(px(24.0))
+                        .text_size(px(14.0))
+                        .text_color(palette.ink),
+                )
+        })
+    });
+    fluent_button_with(
+        Prop::bind(move || Some(SharedString::from(label))),
+        ButtonAppearance::Subtle,
+        false,
+        move || page.set(SharedString::from(format!("{label} Page"))),
+        face,
+    )
+    .w_full()
+    .h(px(40.0))
+}
+
+fn pane(
+    palette: Palette,
+    page: Signal<SharedString>,
+    is_open: Signal<bool>,
+    mode: Signal<SplitViewDisplayMode>,
+    placement: Signal<SplitViewPanePlacement>,
+) -> impl IntoElement {
+    let mut list = view().w_full().flex_col().mt(px(12.0));
+    for (label, icon) in NAV_LINKS {
+        list = list.child(nav_item(label, icon, page, is_open, mode, placement));
+    }
     view()
+        .size_full()
         .flex_col()
-        .items_start()
-        .gap(px(8.0))
-        .p(px(16.0))
         .child(
-            text("Navigation")
+            text("PANE CONTENT")
+                .ml(px(60.0))
+                .mt(px(12.0))
+                .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(18.0))
                 .text_color(palette.ink),
         )
-        .child(text("Mail").text_size(px(14.0)).text_color(palette.ink))
-        .child(text("Calendar").text_size(px(14.0)).text_color(palette.ink))
-        .child(text("Settings").text_size(px(14.0)).text_color(palette.ink))
-        .child(fluent_button(
-            "Pane item",
-            ButtonAppearance::Default,
-            false,
-            move || clicks.update(|n| *n += 1),
-        ))
+        .child(list)
+}
+
+fn content(palette: Palette, page: Signal<SharedString>) -> impl IntoElement {
+    view()
+        .size_full()
+        .flex_col()
+        .bg(palette.canvas)
+        .child(
+            text("SPLITVIEW CONTENT")
+                .ml(px(12.0))
+                .mt(px(12.0))
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.ink),
+        )
+        .child(
+            text(move || page.get())
+                .ml(px(12.0))
+                .mt(px(12.0))
+                .text_size(px(14.0))
+                .text_color(palette.ink),
+        )
 }
 
 fn example() -> impl IntoElement {
     let palette = FluentTheme::current().palette();
-    let open = signal(false);
-    let mode = signal(SplitViewDisplayMode::Overlay);
+    let is_open = signal(false);
+    let mode = signal(SplitViewDisplayMode::CompactInline);
     let placement = signal(SplitViewPanePlacement::Left);
-    let length = signal(320.0_f32);
-    let scrim_on = signal(false);
-    let veto = signal(false);
-    let opening = signal(0_u32);
-    let opened = signal(0_u32);
-    let closing = signal(0_u32);
-    let closed = signal(0_u32);
-    let item_clicks = signal(0_u32);
-    let trace = signal(SharedString::from("-"));
+    let open_length = signal(256.0_f64);
+    let compact_length = signal(48.0_f64);
+    let background = signal(SharedString::from(PANE_BACKGROUND_DEFAULT));
+    let page = signal(SharedString::from(""));
     let toggle = element_ref();
-
-    let push = move |tag: &str| {
-        trace.update(|s| *s = SharedString::from(format!("{s}{tag};")));
-    };
-    let events = SplitViewEvents::new()
-        .on_pane_opening(move || {
-            opening.update(|n| *n += 1);
-            push("opening");
-        })
-        .on_pane_opened(move || {
-            opened.update(|n| *n += 1);
-            push("opened");
-        })
-        .on_pane_closing(move || {
-            closing.update(|n| *n += 1);
-            push("closing");
-            veto.get_untracked()
-        })
-        .on_pane_closed(move || {
-            closed.update(|n| *n += 1);
-            push("closed");
-        });
 
     let settings = SplitViewSettings::new()
         .display_mode(mode)
         .pane_placement(placement)
-        // NaN is WinUI's `OpenPaneLength="Auto"`: the pane's measured width.
-        .open_pane_length(length)
-        .light_dismiss_overlay(computed(move || {
-            if scrim_on.get() {
-                LightDismissOverlayMode::On
-            } else {
-                LightDismissOverlayMode::Off
-            }
-        }))
+        .open_pane_length(computed(move || open_length.get() as f32))
+        .compact_pane_length(computed(move || compact_length.get() as f32))
+        .pane_background(computed(move || pane_background(background.get().as_ref())))
         .focus_return(Some(toggle));
 
-    let readout = move || {
-        let length = length.get();
-        let length = if length.is_nan() {
-            "auto".to_owned()
-        } else {
-            format!("{length:.0}")
-        };
-        format!(
-            "open={} mode={} placement={} length={} scrim={} veto={} opening={} opened={} closing={} closed={} items={} events={}",
-            open.get(),
-            mode_label(mode.get()),
-            placement_label(placement.get()),
-            length,
-            on_off(scrim_on.get()),
-            on_off(veto.get()),
-            opening.get(),
-            opened.get(),
-            closing.get(),
-            closed.get(),
-            item_clicks.get(),
-            trace.get(),
-        )
-    };
+    let sample = view()
+        .relative()
+        .w_full()
+        .h(px(300.0))
+        .overflow_hidden()
+        .bg(palette.canvas)
+        .role(AccessibilityRole::Group)
+        .label("SplitView sample")
+        .child(fluent_split_view(
+            is_open,
+            settings,
+            move |next| is_open.set(next),
+            pane(palette, page, is_open, mode, placement),
+            content(palette, page),
+        ));
 
-    let content = view()
-        .size_full()
+    let display = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .p(px(12.0))
+        .bg(palette.canvas)
+        .child(sample);
+
+    let options_background = if palette.high_contrast {
+        palette.surface
+    } else {
+        OPTIONS_BACKGROUND
+    };
+    let options_divider = if palette.high_contrast {
+        palette.border
+    } else {
+        OPTIONS_DIVIDER
+    };
+    let mode_items = vec![
+        SelectItem::new("Inline", "Inline"),
+        SelectItem::new("CompactInline", "CompactInline"),
+        SelectItem::new("Overlay", "Overlay"),
+        SelectItem::new("CompactOverlay", "CompactOverlay"),
+    ];
+    let background_items = vec![
+        SelectItem::new(PANE_BACKGROUND_DEFAULT, PANE_BACKGROUND_DEFAULT),
+        SelectItem::new("Red", "Red"),
+        SelectItem::new("Blue", "Blue"),
+        SelectItem::new("Green", "Green"),
+    ];
+    let options = view()
+        .flex_none()
+        .w(px(228.0))
+        .h_full()
         .flex_col()
         .items_start()
-        .gap(px(8.0))
-        .p(px(24.0))
-        .bg(CONTENT_BACKGROUND)
+        .px(px(16.0))
+        .py(px(16.0))
+        .bg(options_background)
+        .border_l_1()
+        .border_color(options_divider)
         .child(
-            fluent_button("Toggle pane", ButtonAppearance::Accent, false, move || {
-                open.update(|value| *value = !*value)
-            })
-            .element_ref(&toggle),
+            fluent_toggle_button("IsPaneOpen", is_open, false, move |next| is_open.set(next))
+                .element_ref(&toggle),
         )
-        .child(text(readout).text_size(px(13.0)).text_color(palette.ink));
-
-    let mode_button = |label: &'static str, value: SplitViewDisplayMode| {
-        fluent_toggle_button(
-            label,
-            computed(move || mode.get() == value),
-            false,
-            move |checked| {
-                if checked {
-                    mode.set(value);
-                }
-            },
-        )
-    };
-    let length_button = |label: &'static str, value: f32| {
-        fluent_toggle_button(
-            label,
-            computed(move || {
-                let current = length.get();
-                if value.is_nan() {
-                    current.is_nan()
-                } else {
-                    (current - value).abs() < 0.5
-                }
-            }),
-            false,
-            move |checked| {
-                if checked {
-                    length.set(value);
-                }
-            },
-        )
-    };
-
-    let controls = view()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(8.0))
-        .child(mode_button("Overlay mode", SplitViewDisplayMode::Overlay))
-        .child(mode_button("Inline mode", SplitViewDisplayMode::Inline))
-        .child(mode_button(
-            "CompactOverlay mode",
-            SplitViewDisplayMode::CompactOverlay,
-        ))
-        .child(mode_button(
-            "CompactInline mode",
-            SplitViewDisplayMode::CompactInline,
-        ))
-        .child(fluent_toggle_button(
-            "Right placement",
+        .child(view().mt(px(12.0)).child(fluent_toggle_switch_with_content(
+            "Placement",
+            Some(SharedString::from("Right")),
+            Some(SharedString::from("Left")),
             computed(move || placement.get() == SplitViewPanePlacement::Right),
             false,
-            move |checked| {
-                placement.set(if checked {
+            move |on| {
+                placement.set(if on {
                     SplitViewPanePlacement::Right
                 } else {
                     SplitViewPanePlacement::Left
                 });
             },
-        ))
-        .child(length_button("Length 320", 320.0))
-        .child(length_button("Length 256", 256.0))
-        .child(length_button("Auto length", f32::NAN))
-        .child(fluent_toggle_button(
-            "Light dismiss overlay",
-            scrim_on,
+        )))
+        .child(view().w(px(196.0)).mt(px(4.0)).child(fluent_combo_box(
+            "DisplayMode",
+            "Pick a display mode",
+            mode_items,
+            computed(move || Some(SharedString::from(mode_key(mode.get())))),
             false,
-            move |checked| scrim_on.set(checked),
-        ))
-        .child(fluent_toggle_button(
-            "Veto close",
-            veto,
+            move |value| mode.set(mode_value(value.as_ref())),
+        )))
+        .child(view().w(px(196.0)).mt(px(12.0)).child(fluent_combo_box(
+            "PaneBackground",
+            "Pick a pane background",
+            background_items,
+            computed(move || Some(background.get())),
             false,
-            move |checked| veto.set(checked),
-        ));
+            move |value| background.set(value),
+        )))
+        .child(view().w(px(196.0)).mt(px(12.0)).child(fluent_slider(
+            "OpenPaneLength",
+            open_length,
+            SliderSettings::new().range(128.0, 500.0).step(8.0),
+            move |value| open_length.set(value),
+        )))
+        .child(view().w(px(196.0)).child(fluent_slider(
+            "CompactPaneLength",
+            compact_length,
+            SliderSettings::new().range(24.0, 128.0).step(8.0),
+            move |value| compact_length.set(value),
+        )));
 
-    let sample = view()
-        .relative()
-        .w_full()
-        .h(px(360.0))
+    view()
+        .size_full()
+        .flex_row()
         .overflow_hidden()
-        .bg(SAMPLE_BACKGROUND)
-        .label("SplitView sample")
-        .child(fluent_split_view_with_events(
-            open,
-            settings,
-            move |next| open.set(next),
-            events,
-            pane_body(item_clicks, palette),
-            content,
-        ));
-
-    specimen(
-        view()
-            .flex_col()
-            .items_start()
-            .gap(px(16.0))
-            .child(
-                view()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(text("SplitView").text_size(px(28.0)).text_color(palette.ink))
-                    .child(
-                        text(
-                            "A pane that opens over or beside its content, with a compact rail, light dismiss and placement on either edge.",
-                        )
-                        .text_size(px(14.0))
-                        .text_color(palette.muted),
-                    ),
-            )
-            .child(controls)
-            .child(sample),
-    )
+        .bg(palette.canvas)
+        .child(display)
+        .child(options)
 }
 
 #[component]
@@ -290,7 +359,7 @@ fn main() -> impl std::process::Termination {
         FluentAppOptions {
             title: "SplitView".to_owned(),
             app_id: "dev.fluent.nsh.showcase.split_view".to_owned(),
-            size: (760, 720),
+            size: (736, 392),
             headless,
             ..Default::default()
         },
@@ -303,7 +372,8 @@ fn main() {}
 mod tests {
     use super::*;
     use nsh_core::{
-        ApproxTextEngine, Core, EventKind, EventPayload, MountItem, Points, Size,
+        AccessibilityValue, ApproxTextEngine, Checked, Core, EventKind, EventPayload, MountItem,
+        Points, Size,
         element::{JsEvent, Root},
     };
     use std::collections::HashMap;
@@ -318,6 +388,9 @@ mod tests {
     struct Tree {
         labels: HashMap<u32, Option<String>>,
         texts: HashMap<u32, String>,
+        roles: HashMap<u32, AccessibilityRole>,
+        states: HashMap<u32, AccessibilityState>,
+        values: HashMap<u32, Option<AccessibilityValue>>,
     }
 
     impl Tree {
@@ -327,6 +400,9 @@ mod tests {
                     MountItem::ViewProps { id, props } => {
                         self.labels
                             .insert(*id, props.accessibility.label.as_deref().map(str::to_owned));
+                        self.roles.insert(*id, props.accessibility.role);
+                        self.states.insert(*id, props.accessibility.state.clone());
+                        self.values.insert(*id, props.accessibility.value.clone());
                     }
                     MountItem::AccessibilityLabel { id, label } => {
                         self.labels.insert(*id, label.as_deref().map(str::to_owned));
@@ -337,6 +413,9 @@ mod tests {
                     MountItem::Delete { id } => {
                         self.labels.remove(id);
                         self.texts.remove(id);
+                        self.roles.remove(id);
+                        self.states.remove(id);
+                        self.values.remove(id);
                     }
                     _ => {}
                 }
@@ -351,6 +430,32 @@ mod tests {
             self.labels
                 .iter()
                 .find_map(|(id, current)| (current.as_deref() == Some(label)).then_some(*id))
+        }
+
+        fn role(&self, label: &str) -> Option<AccessibilityRole> {
+            self.by_label(label)
+                .and_then(|id| self.roles.get(&id).copied())
+        }
+
+        fn checked(&self, label: &str) -> Option<Checked> {
+            self.by_label(label)
+                .and_then(|id| self.states.get(&id))
+                .and_then(|state| state.checked.or(state.pressed))
+        }
+
+        fn value(&self, label: &str) -> Option<f32> {
+            self.by_label(label)
+                .and_then(|id| self.values.get(&id))
+                .and_then(|value| value.as_ref())
+                .and_then(|value| value.now)
+        }
+
+        fn selected_text(&self, label: &str) -> Option<String> {
+            let id = self.by_label(label)?;
+            self.values
+                .get(&id)
+                .and_then(|value| value.as_ref())
+                .and_then(|value| value.text.as_deref().map(str::to_owned))
         }
     }
 
@@ -381,60 +486,88 @@ mod tests {
         settle(core, tree);
     }
 
-    fn readout(tree: &Tree) -> String {
-        tree.texts
-            .values()
-            .find(|text| text.starts_with("open="))
-            .cloned()
-            .expect("readout")
+    fn toggle(core: &mut Core<ApproxTextEngine>, tree: &mut Tree, label: &str) {
+        press(core, tree, label);
+    }
+
+    fn choose(core: &mut Core<ApproxTextEngine>, tree: &mut Tree, header: &str, item: &str) {
+        let id = tree
+            .by_label(header)
+            .unwrap_or_else(|| panic!("no {header}"));
+        assert!(core.component_event(id, EventKind::Press, &EventPayload::None));
+        settle(core, tree);
+        let option = tree
+            .by_label(item)
+            .unwrap_or_else(|| panic!("no option {item}"));
+        assert!(core.component_event(option, EventKind::Press, &EventPayload::None));
+        settle(core, tree);
     }
 
     #[test]
-    fn gallery_sample_toggles_switches_modes_and_reports_events() {
+    fn gallery_sample_gallery_layout_and_controls() {
         let mut core = Core::new(
             ApproxTextEngine,
             Size {
                 width: Points(760.),
-                height: Points(720.),
+                height: Points(480.),
             },
         );
         let mut tree = Tree::default();
         core.mount_root(&Root::new::<GallerySample>(|| ()));
         settle(&mut core, &mut tree);
-        assert!(tree.has_text("SplitView"));
-        assert!(tree.by_label("SplitView sample").is_some());
-        assert!(readout(&tree).starts_with(
-            "open=false mode=Overlay placement=Left length=320 scrim=Off veto=Off opening=0 opened=0 closing=0 closed=0 items=0 events=-"
-        ));
-
-        // Open from the content's button; reduced motion settles at once.
-        press(&mut core, &mut tree, "Toggle pane");
-        assert!(readout(&tree).starts_with(
-            "open=true mode=Overlay placement=Left length=320 scrim=Off veto=Off opening=1 opened=1 closing=0 closed=0 items=0 events=-opening;opened;"
-        ));
-        // The pane content is interactive and does not dismiss.
-        press(&mut core, &mut tree, "Pane item");
-        let state = readout(&tree);
-        assert!(state.contains(" items=1 "), "{state}");
-        assert!(state.starts_with("open=true "), "{state}");
-
-        // PaneClosing vetoes a light dismiss but not an app-driven close.
-        press(&mut core, &mut tree, "Veto close");
-        press(&mut core, &mut tree, "Toggle pane");
-        assert!(readout(&tree).starts_with("open=false "));
-        assert!(
-            readout(&tree)
-                .contains("closing=1 closed=1 items=1 events=-opening;opened;closing;closed;")
+        assert!(tree.has_text("PANE CONTENT"));
+        assert!(tree.has_text("SPLITVIEW CONTENT"));
+        assert_eq!(
+            tree.role("SplitView sample"),
+            Some(AccessibilityRole::Group)
+        );
+        for control in [
+            "IsPaneOpen",
+            "Placement",
+            "DisplayMode",
+            "PaneBackground",
+            "OpenPaneLength",
+            "CompactPaneLength",
+        ] {
+            assert!(tree.by_label(control).is_some(), "missing {control}");
+        }
+        for (label, _) in NAV_LINKS {
+            assert!(tree.by_label(label).is_some(), "missing {label}");
+        }
+        assert_eq!(tree.checked("IsPaneOpen"), Some(Checked::False));
+        assert_eq!(tree.checked("Placement"), Some(Checked::False));
+        assert_eq!(tree.value("OpenPaneLength"), Some(256.0));
+        assert_eq!(tree.value("CompactPaneLength"), Some(48.0));
+        assert_eq!(
+            tree.selected_text("DisplayMode").as_deref(),
+            Some("CompactInline")
+        );
+        assert_eq!(
+            tree.selected_text("PaneBackground").as_deref(),
+            Some(PANE_BACKGROUND_DEFAULT)
         );
 
-        // Modes, placement and lengths feed the control.
-        press(&mut core, &mut tree, "Inline mode");
-        press(&mut core, &mut tree, "Right placement");
-        press(&mut core, &mut tree, "Length 256");
-        press(&mut core, &mut tree, "Auto length");
-        press(&mut core, &mut tree, "Light dismiss overlay");
-        assert!(readout(&tree).starts_with(
-            "open=false mode=Inline placement=Right length=auto scrim=On veto=On opening=1 opened=1 closing=1 closed=1 items=1"
-        ));
+        // IsPaneOpen opens the compact inline pane; the nav items set the page.
+        toggle(&mut core, &mut tree, "IsPaneOpen");
+        assert_eq!(tree.checked("IsPaneOpen"), Some(Checked::True));
+        press(&mut core, &mut tree, "People");
+        assert!(tree.has_text("People Page"));
+        press(&mut core, &mut tree, "Globe");
+        assert!(tree.has_text("Globe Page"));
+        toggle(&mut core, &mut tree, "IsPaneOpen");
+        assert_eq!(tree.checked("IsPaneOpen"), Some(Checked::False));
+
+        // Placement flips the pane side.
+        toggle(&mut core, &mut tree, "Placement");
+        assert_eq!(tree.checked("Placement"), Some(Checked::True));
+
+        // The two ComboBoxes pick another display mode and background.
+        choose(&mut core, &mut tree, "DisplayMode", "Overlay");
+        assert_eq!(
+            tree.selected_text("DisplayMode").as_deref(),
+            Some("Overlay")
+        );
+        choose(&mut core, &mut tree, "PaneBackground", "Red");
+        assert_eq!(tree.selected_text("PaneBackground").as_deref(), Some("Red"));
     }
 }
