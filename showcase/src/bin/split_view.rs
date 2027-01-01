@@ -401,7 +401,7 @@ mod tests {
                         self.labels
                             .insert(*id, props.accessibility.label.as_deref().map(str::to_owned));
                         self.roles.insert(*id, props.accessibility.role);
-                        self.states.insert(*id, props.accessibility.state.clone());
+                        self.states.insert(*id, props.accessibility.state);
                         self.values.insert(*id, props.accessibility.value.clone());
                     }
                     MountItem::AccessibilityLabel { id, label } => {
