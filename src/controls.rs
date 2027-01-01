@@ -37,6 +37,7 @@ mod picker;
 mod popup;
 mod radio;
 mod rating_control;
+mod relative_panel;
 mod rich_edit_box;
 mod rich_edit_math;
 mod rich_edit_math_edit;
@@ -44,6 +45,7 @@ mod rich_text_block;
 mod selection_pill;
 mod slider;
 mod split_button;
+mod split_view;
 mod stack_panel;
 mod switch;
 mod teaching_tip;
@@ -55,6 +57,7 @@ mod toggle_input;
 mod toggle_switch;
 mod variable_sized_wrap_grid;
 mod viewbox;
+mod wrap_panel;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
@@ -100,6 +103,9 @@ pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };
 pub use self::rating_control::{RatingControlSettings, fluent_rating_control};
+pub use self::relative_panel::{
+    RelativeConstraints, RelativePanelBuilder, RelativePanelSettings, fluent_relative_panel,
+};
 pub use self::rich_edit_box::{
     RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_delete_selection,
     rich_edit_get_latex, rich_edit_get_mathml, rich_edit_get_unicode_math, rich_edit_insert_math,
@@ -127,6 +133,10 @@ pub use self::slider::{
 pub use self::split_button::{
     fluent_split_button, fluent_toggle_split_button, fluent_toggle_split_button_with,
 };
+pub use self::split_view::{
+    SplitViewDisplayMode, SplitViewEvents, SplitViewPanePlacement, SplitViewSettings,
+    fluent_split_view, fluent_split_view_with_events,
+};
 pub use self::stack_panel::{
     StackPanelBuilder, StackPanelOrientation, StackPanelSettings, fluent_stack_panel,
 };
@@ -152,6 +162,10 @@ pub use self::variable_sized_wrap_grid::{
 };
 pub use self::viewbox::{
     Stretch, StretchDirection, ViewboxSettings, fluent_viewbox, fluent_viewbox_empty,
+};
+pub use self::wrap_panel::{
+    WrapPanelBuilder, WrapPanelItemsStretch, WrapPanelOrientation, WrapPanelSettings,
+    fluent_wrap_panel,
 };
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
