@@ -36,6 +36,7 @@ mod picker;
 mod popup;
 mod radio;
 mod rating_control;
+mod relative_panel;
 mod rich_edit_box;
 mod rich_edit_math;
 mod rich_edit_math_edit;
@@ -44,6 +45,7 @@ mod selection_pill;
 mod slider;
 mod split_button;
 mod split_view;
+mod stack_panel;
 mod switch;
 mod teaching_tip;
 mod text_block;
@@ -52,6 +54,9 @@ mod text_field;
 mod time_picker;
 mod toggle_input;
 mod toggle_switch;
+mod variable_sized_wrap_grid;
+mod viewbox;
+mod wrap_panel;
 
 pub use self::auto_suggest_box::{
     AutoSuggestBoxOptions, AutoSuggestItem, AutoSuggestSubmission, fluent_auto_suggest_box,
@@ -92,6 +97,9 @@ pub use self::radio::{
     RadioOption, fluent_radio, fluent_radio_buttons, fluent_radio_buttons_row, fluent_radio_group,
 };
 pub use self::rating_control::{RatingControlSettings, fluent_rating_control};
+pub use self::relative_panel::{
+    RelativeConstraints, RelativePanelBuilder, RelativePanelSettings, fluent_relative_panel,
+};
 pub use self::rich_edit_box::{
     RichEditBoxSettings, RichEditSession, fluent_rich_edit_box, rich_edit_delete_selection,
     rich_edit_get_latex, rich_edit_get_mathml, rich_edit_get_unicode_math, rich_edit_insert_math,
@@ -123,6 +131,9 @@ pub use self::split_view::{
     SplitViewDisplayMode, SplitViewEvents, SplitViewPanePlacement, SplitViewSettings,
     fluent_split_view, fluent_split_view_with_events,
 };
+pub use self::stack_panel::{
+    StackPanelBuilder, StackPanelOrientation, StackPanelSettings, fluent_stack_panel,
+};
 pub use self::switch::fluent_switch;
 pub use self::teaching_tip::{
     TeachingTipCloseReason, TeachingTipEvents, TeachingTipHeroContentPlacementMode,
@@ -139,5 +150,16 @@ pub use self::time_picker::{
     fluent_time_picker_with_open,
 };
 pub use self::toggle_switch::{fluent_toggle_switch, fluent_toggle_switch_with_content};
+pub use self::variable_sized_wrap_grid::{
+    HorizontalChildrenAlignment, VariableSizedWrapGridBuilder, VariableSizedWrapGridOrientation,
+    VariableSizedWrapGridSettings, VerticalChildrenAlignment, fluent_variable_sized_wrap_grid,
+};
+pub use self::viewbox::{
+    Stretch, StretchDirection, ViewboxSettings, fluent_viewbox, fluent_viewbox_empty,
+};
+pub use self::wrap_panel::{
+    WrapPanelBuilder, WrapPanelItemsStretch, WrapPanelOrientation, WrapPanelSettings,
+    fluent_wrap_panel,
+};
 
 const CLEAR: AdaptiveColor = AdaptiveColor::TRANSPARENT;
